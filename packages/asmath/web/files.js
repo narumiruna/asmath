@@ -51,7 +51,8 @@ function folder(entries, prefix, expanded) {
       item.append(group)
     } else {
       const button = document.createElement("button")
-      button.className = "choice"
+      button.className = "minimalist-choice"
+      button.setAttribute("aria-pressed", "false")
       button.title = path
       const label = document.createElement("span")
       for (const word of name.split(/(?<=[a-z])(?=[A-Z])|(?=\.lean$)/)) {
@@ -68,10 +69,13 @@ function folder(entries, prefix, expanded) {
 }
 
 function highlight() {
-  sidebar.querySelector("[aria-current]")?.removeAttribute("aria-current")
+  const current = sidebar.querySelector("[aria-current]")
+  current?.removeAttribute("aria-current")
+  current?.setAttribute("aria-pressed", "false")
   const button = selected ? files.get(selected) : follow
   if (!button) return
   button.setAttribute("aria-current", "page")
+  button.setAttribute("aria-pressed", "true")
   for (let group = button.closest("details"); group; group = group.parentElement.closest("details"))
     group.open = true
   button.scrollIntoView({ block: "nearest" })
@@ -102,7 +106,7 @@ export function setupFiles(open) {
   refresh.onclick = loadFiles
   void loadFiles()
   sidebar.addEventListener("click", async (event) => {
-    const button = event.target.closest(".choice")
+    const button = event.target.closest(".minimalist-choice")
     if (!button) return
     const path = button === follow ? null : button.title
     const id = ++request

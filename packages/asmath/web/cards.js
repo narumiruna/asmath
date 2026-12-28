@@ -82,7 +82,7 @@ export function sources(entry) {
 
 function latexPanel(tex) {
   const panel = el("div", "", "latex-panel")
-  const copy = el("button", "Copy LaTeX")
+  const copy = el("button", "Copy LaTeX", "minimalist-primary")
   const raw = el("pre", tex)
   copy.onclick = async () => {
     try {
