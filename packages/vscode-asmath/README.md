@@ -19,7 +19,7 @@ Use desktop VS Code 1.146 or later. Install Lean 4 and make sure `lean` is on th
      · exact h.1
    ```
 
-2. Click the preview icon in the editor title bar or run **AsMath: Open Preview to the Side**.
+2. Click the preview icon in the editor title bar or run **AsMath: Open Preview to the Side**. If you join the editor groups, run the command again from the Lean file to restore the split.
 3. Change `3` to `5` without saving. The formula in **Paper** updates first. The proof follows after Lean checks this revision.
 
 ## Reading a proof

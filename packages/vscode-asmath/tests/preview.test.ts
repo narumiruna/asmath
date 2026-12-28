@@ -54,6 +54,7 @@ async function setup(t: TestContext) {
     },
   }
   let panels = 0
+  const layout = { column: 2, reveals: [] as [number, boolean][] }
   const window = {
     activeTextEditor: first,
     tabGroups: {
@@ -82,7 +83,12 @@ async function setup(t: TestContext) {
       return {
         webview,
         onDidDispose: listen("dispose"),
-        reveal() {},
+        get viewColumn() {
+          return layout.column
+        },
+        reveal(column: number, preserveFocus: boolean) {
+          layout.reveals.push([column, preserveFocus])
+        },
         dispose() {
           events.emit("dispose")
         },
@@ -135,6 +141,7 @@ async function setup(t: TestContext) {
     jumps,
     workspace,
     webview,
+    layout,
     tabs: window.tabGroups.all[0].tabs,
     state,
     preview,
@@ -212,6 +219,19 @@ test("one panel follows the latest unsaved text and ignores late replies and jum
   preview.open()
   assert.equal(panels(), 2)
   assert.deepEqual((await state("checking")).labels, ["result5"])
+})
+
+test("reopening the preview restores a split after joining editor groups", async (t) => {
+  const { first, layout, panels, preview } = await setup(t)
+  preview.open()
+  preview.open()
+  layout.column = first.viewColumn
+  preview.open()
+  assert.equal(panels(), 1)
+  assert.deepEqual(layout.reveals, [
+    [2, true],
+    [-2, true],
+  ])
 })
 
 test("edits and switches invalidate proofs before the first filesystem await", async (t) => {

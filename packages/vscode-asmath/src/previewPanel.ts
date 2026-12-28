@@ -185,7 +185,8 @@ export function createPreviewPanel(api: typeof vscode, extension: vscode.Uri) {
       return
     }
     if (panel) {
-      panel.reveal(panel.viewColumn, true)
+      const target = panel.viewColumn
+      panel.reveal(target && target !== editor.viewColumn ? target : api.ViewColumn.Beside, true)
       follow(editor)
       return
     }
