@@ -1,8 +1,9 @@
 # AsMath
 
-**Write Lean. Read mathematics.** Preview Lean statements and proofs in a local browser without model calls.
+**Write Lean. Read mathematics.** Preview Lean statements and proofs in VS Code or a local browser without model calls.
 
 - [`asmath`](packages/asmath) reads Lean source, queries the Lean language server, watches files, and serves the preview. It does not require Pi.
+- [`vscode-asmath`](packages/vscode-asmath) shows a live preview beside the Lean editor. Open a `.lean` file in a trusted workspace and run **AsMath: Open Preview to the Side**. See the [VS Code guide](packages/vscode-asmath/README.md) for setup.
 - [`pi-asmath`](packages/pi-asmath) connects the preview to Pi commands, messages, and edits. See the [Pi guide](packages/pi-asmath/README.md) for setup and commands.
 
 Run `npm ci` at the repository root. In a trusted Pi session here, run `/reload` and then `/asmath`.
@@ -23,6 +24,8 @@ Open the printed URL and keep it private. Press Ctrl+C to stop the example. Only
 
 `open(path)` watches a project file and checks it on open and save. `open()` follows the latest snippet from `update(source)` or `updateFile(path)` without checking it. Call `check()` to check the current source once and `close()` to stop the server and watcher.
 
+For an editor integration without HTTP, import `createDocument` from `asmath/document`. Call `createDocument(cwd, onState)` and pass a trusted buffer to `show({ name, path, code }, true)`. The callback receives a version and declaration labels. Query `entry(version, index)` for a statement. Once the status is `checked`, query `paper(version, index)` or `goals(version, index, step)`. Indices start at zero. Ignore results from superseded versions. Call `close()` when you finish.
+
 ## Human workflow
 
 Install [prek](https://prek.j178.dev/installation/) and Lean 4 (`lean` on `PATH` for integration tests), then install dependencies and enable the Git hooks. prek manages the Biome and zizmor hook environments:
@@ -37,13 +40,14 @@ For an existing Husky checkout, run `git config --local --unset core.hooksPath` 
 
 ## Workspaces
 
-Run commands from the repository root. npm workspaces share a single `package-lock.json`. `npm run build` type-checks both workspaces. Node.js and Pi load the TypeScript sources directly.
+Run commands from the repository root. npm workspaces share a single `package-lock.json`. `npm run build` type-checks all workspaces and bundles the VS Code extension. Node.js and Pi load the TypeScript sources directly.
 
 `npm test` runs all workspace tests. To test one workspace:
 
 ```sh
 npm test --workspace asmath
 npm test --workspace pi-asmath
+npm test --workspace vscode-asmath
 ```
 
 The optional Optimlib test looks for compiled modules in the working directory. To run it from an Optimlib checkout after building `Optimlib.Cone.SecondOrder.Complementarity`:
@@ -59,6 +63,21 @@ To add a package:
 3. Run `npm install` at the root and commit the updated `package-lock.json`.
 
 Each package extends [`tsconfig.base.json`](tsconfig.base.json).
+
+## Paper rules
+
+Edit [paper.json](packages/asmath/src/paper.json) to change a fixed sentence or add a rule that uses an existing match. For example, this excerpt describes a closing tactic and a theorem used by `exact`:
+
+```json
+{
+  "finish": { "norm_num": "Direct calculation gives {target}." },
+  "exact": { "add_comm": "By commutativity, {target}." }
+}
+```
+
+Use nonempty plain text with at most one `{target}`. The renderer inserts the goal as a separate math fragment. `finish` matches a tactic only when the proof state calls for a conclusion. `exact` matches the theorem head, optionally qualified by `Nat.`, `Int.` or `Real.`. Keep the logic for local hypotheses, proof state changes and mathematical conditions in [paper.ts](packages/asmath/src/paper.ts), not in templates.
+
+Update the expected prose in [paper.test.ts](packages/asmath/tests/paper.test.ts) and run `node --test packages/asmath/tests/paper.test.ts`. Restart the preview process or rebuild the VS Code extension to load changed rules.
 
 ## Automation
 

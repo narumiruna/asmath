@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises"
-import type { PreviewSource, startServer } from "./preview.ts"
+import type { PreviewSource } from "./document.ts"
+import type { startServer } from "./preview.ts"
 import { projectFile, watchProjectFile } from "./project.ts"
 
-export type { PreviewSource } from "./preview.ts"
+export type { PreviewSource } from "./document.ts"
 export { leanBlock } from "./source.ts"
 
 type PreviewOptions = {

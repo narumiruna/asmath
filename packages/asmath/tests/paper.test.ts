@@ -5,9 +5,145 @@ import { join } from "node:path"
 import test from "node:test"
 import katex from "katex"
 import { LeanClient } from "../src/lean.ts"
+import rules from "../src/paper.json" with { type: "json" }
 import { type Block, compose } from "../src/paper.ts"
 import { parseSource } from "../src/source.ts"
-import { traceProof } from "../src/trace.ts"
+import { type Goal, type Trace, traceProof } from "../src/trace.ts"
+
+function checkTemplate(name: string, value: unknown) {
+  assert.ok(typeof value === "string" && value.trim(), `${name}: expected nonempty text`)
+  assert.doesNotMatch(value.replace("{target}", ""), /[{}]/, `${name}: unexpected placeholder`)
+}
+
+test("paper templates contain nonempty text and at most one {target}", () => {
+  for (const [section, table] of Object.entries(rules)) {
+    for (const [key, value] of Object.entries(table)) checkTemplate(`${section}.${key}`, value)
+  }
+  for (const value of ["", "  ", null, 42, "{goal}", "{target} and {target}", "{target"]) {
+    assert.throws(() => checkTemplate("finish.bad", value), /finish\.bad/)
+  }
+})
+
+function goal(target: string, facts: Record<string, string> = {}): Goal {
+  return { target, facts: new Map(Object.entries(facts)), branch: "" }
+}
+
+function step(text: string, before: Goal, ...after: Goal[]): Trace {
+  const start = { line: 6, character: 4 }
+  const end = { line: 6, character: 4 + text.length }
+  return { step: { text, start, end }, before, after, terms: [], rewrites: [] }
+}
+
+test("closing tactics preserve prose, punctuation and inline math", () => {
+  const definition = ["The two sides agree by definition."]
+  const expansion = [
+    "Expanding and collecting like terms gives ",
+    { math: "x + x = 2 \\cdot x" },
+    ".",
+  ]
+  const collection = [
+    "Collecting terms and combining coefficients gives ",
+    { math: "x - x = 0" },
+    ".",
+  ]
+  for (const [text, target, paragraph] of [
+    ["rfl", "x = x", definition],
+    ["exact rfl", "x = x", definition],
+    ["exact Iff.rfl", "P ↔ P", definition],
+    ["assumption", "x ≤ y", ["This is precisely the hypothesis ", { math: "x \\le y" }, "."]],
+    ["ring", "x + x = 2 * x", expansion],
+    ["ring_nf", "x + x = 2 * x", expansion],
+    ["norm_num", "2 + 2 = 4", ["Direct calculation gives ", { math: "2 + 2 = 4" }, "."]],
+    [
+      "linarith [h]",
+      "x ≤ y",
+      ["A linear combination of the given relations yields ", { math: "x \\le y" }, "."],
+    ],
+    ["abel", "x - x = 0", collection],
+    ["module", "x - x = 0", collection],
+    ["trivial", "True", ["The claim follows immediately."]],
+  ] as const) {
+    assert.deepEqual(compose([step(text, goal(target))]), [{ paragraph }], text)
+  }
+})
+
+test("exact recognizes commutativity by theorem head but prefers a local hypothesis", () => {
+  for (const prefix of ["", "Nat.", "Int.", "Real."]) {
+    for (const [body, target, math] of [
+      ["add_comm", "x + y = y + x", "x + y = y + x"],
+      ["mul_comm x y", "x * y = y * x", "x \\cdot y = y \\cdot x"],
+    ]) {
+      const text = `exact ${prefix}${body}`
+      assert.deepEqual(
+        compose([step(text, goal(target))]),
+        [{ paragraph: ["By commutativity, ", { math }, "."] }],
+        text,
+      )
+    }
+  }
+  assert.deepEqual(compose([step("exact add_comm", goal("P", { add_comm: "P" }))]), [
+    { paragraph: ["The hypotheses give ", { math: "P" }, "."] },
+  ])
+})
+
+test("norm_num and ring_nf simplify rather than conclude when a new goal remains", () => {
+  const next = goal("x = 4", { h: "x = 4" })
+  for (const text of ["norm_num", "ring_nf"]) {
+    assert.deepEqual(
+      compose([step(text, goal("x = 2 + 2"), next), step("assumption", next)]),
+      [
+        {
+          paragraph: [
+            "After simplification, it suffices to prove ",
+            { math: "x = 4" },
+            ".",
+            " ",
+            "This is precisely the hypothesis ",
+            { math: "x = 4" },
+            ".",
+          ],
+        },
+      ],
+      text,
+    )
+  }
+})
+
+test("have with an inline tactic concludes the new fact, not the outer goal", () => {
+  const next = goal("x = x", { h: "1 < 2" })
+  assert.deepEqual(
+    compose([step("have h : 1 < 2 := by norm_num", goal("x = x"), next), step("rfl", next)]),
+    [
+      {
+        paragraph: [
+          "Direct calculation gives ",
+          { math: "1 < 2" },
+          ".",
+          " ",
+          "The two sides agree by definition.",
+        ],
+      },
+    ],
+  )
+})
+
+test("unsupported targets, tactics and theorems preserve the source position", () => {
+  for (const text of ["rfl", "trivial", "norm_num", "exact Iff.rfl", "exact add_comm"]) {
+    assert.deepEqual(compose([step(text, goal("(x"))]), [{ missing: 7, character: 4 }], text)
+  }
+  for (const text of [
+    "unknown",
+    "toString",
+    "exact toString",
+    "exact unknown x",
+    "exact Other.add_comm",
+    "exact Nat.Int.mul_comm x y",
+    "exact rfl x",
+    "exact Iff.rfl P",
+  ]) {
+    assert.deepEqual(compose([step(text, goal("P"))]), [{ missing: 7, character: 4 }], text)
+  }
+})
 
 function complete(blocks: Block[]) {
   assert.ok(blocks.length > 0)
