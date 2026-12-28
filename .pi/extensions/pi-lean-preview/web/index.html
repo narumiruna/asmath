@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Lean Preview</title>
+  <meta name="description" content="Read Lean statements and proofs as typeset mathematics or inspect each proof step.">
+  <meta property="og:title" content="Lean Preview">
+  <meta property="og:description" content="Read Lean statements and proofs as typeset mathematics or inspect each proof step.">
+  <link rel="stylesheet" href="katex.min.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="katex.min.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="row brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="M6 13Q7.5 9 11 9H26L25 12H21L19 20Q18 24 23 21Q22 25 18 24Q15 23 16 19L18 12H14L12 21Q11 25 8 24Q6 23 9 20L12 12Q8 11.6 6 13" fill="white"/></svg>
+      <strong>Lean Preview</strong>
+      <span id="live" role="status">Connecting…</span>
+    </div>
+    <div class="row controls">
+      <button id="files" aria-expanded="false" aria-controls="browser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20V4h7l3 3h10v13Z"/></svg>Files</button>
+      <nav class="row" aria-label="Preview mode">
+        <button data-mode="paper" aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M4 2h8l4 4v12H4zM12 2v5h4M7 10h6M7 14h5"/></svg>Paper</button>
+        <button data-mode="proof" aria-pressed="false"><svg viewBox="0 0 20 20"><circle cx="5" cy="4" r="2"/><circle cx="15" cy="10" r="2"/><circle cx="5" cy="16" r="2"/><path d="M5 6v8m0-9q0 5 8 5"/></svg>Proof Steps</button>
+      </nav>
+    </div>
+  </header>
+  <div id="workspace">
+    <div id="shade" hidden></div>
+    <aside id="browser" aria-label="Files" hidden>
+      <div class="row files-title">
+        <strong>Files</strong>
+        <button id="refresh" title="Refresh files" aria-label="Refresh files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg></button>
+        <button id="close" title="Hide files" aria-label="Hide files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </div>
+      <button id="follow" class="choice" title="Preview the latest Lean code from Pi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Follow Pi</button>
+      <div id="files-error" class="bad" role="alert"></div>
+      <div id="tree">Loading files…</div>
+      <small>Open only files you trust. Lean checks them on open and save.</small>
+    </aside>
+    <main>
+      <div class="page">
+        <section id="toolbar" hidden>
+          <div class="row"><span id="path"></span><span id="count"></span><span id="status" role="status"></span></div>
+          <select id="declaration" aria-label="Select a declaration" hidden></select>
+        </section>
+        <section id="diagnostics"></section>
+        <section id="empty">
+          <h2>Choose a Lean file</h2>
+          <p>Open <strong>Files</strong> and select a <code>.lean</code> file to read its statements and proofs.</p>
+          <p>With <strong>Follow Pi</strong> selected, Lean code from Pi replies and edits appears here.</p>
+        </section>
+        <section id="cards" aria-label="Paper"></section>
+        <article id="proof" hidden></article>
+        <footer>Rendered locally · No model calls<span>Lean checks the source, not the formatting or explanations.</span></footer>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,156 @@
+:root {
+  --ink: #182c2d; --green: #076e5b; --muted: #5b6b6c; --rule: #dce3df;
+  --sheet: #fff; --wash: #f3f6f3; --tint: #e5f3eb; --alert: #975c0c; --error: #a3352c;
+  --mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
+  --serif: Georgia, 'Times New Roman', serif;
+  font: 15px/1.6 system-ui, sans-serif;
+  background: var(--wash); color: var(--ink);
+}
+* { box-sizing: border-box }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+[hidden] { display: none !important }
+button, select { font: inherit; color: inherit; cursor: pointer; background: none; border: 0 }
+button:disabled { opacity: .38; cursor: default }
+button:not(:disabled):hover, summary:hover { color: var(--green) }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
+header { background: var(--sheet); border-bottom: 1px solid var(--rule); padding-inline: 22px }
+.row { display: flex; align-items: center; gap: 10px }
+.brand { height: 62px; color: var(--green) }
+.brand strong { font: 600 23px/1 var(--serif); letter-spacing: -.7px; color: var(--ink) }
+#live { margin-left: auto; font-size: 13px; color: var(--muted) }
+#live::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; vertical-align: 2px; background: currentColor; border-radius: 50% }
+#live.online::before { color: var(--green); box-shadow: 0 0 0 4px var(--tint) }
+.controls, nav.row { gap: 20px }
+.controls button, aside button, aside summary { display: flex; align-items: center; gap: 7px }
+.controls svg, aside svg { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round }
+#files { border: 1px solid var(--rule); border-radius: 6px; padding: 5px 11px; color: var(--green); font-weight: 600; font-size: 14px }
+#files[aria-expanded=true] { background: var(--tint); border-color: transparent }
+nav::before { content: ""; height: 18px; border-left: 1px solid var(--rule) }
+nav button { height: 44px; padding: 0 3px; color: var(--muted); border-bottom: 2px solid transparent }
+nav button[aria-pressed=true] { color: var(--green); border-color: currentColor; font-weight: 650 }
+#workspace { display: flex; position: relative; min-height: 0; flex: 1 }
+#browser { display: flex; flex-direction: column; width: clamp(276px, 23vw, 340px); flex: none; background: var(--sheet); border-right: 1px solid var(--rule); padding: 12px 10px; font-size: 14px; z-index: 2 }
+.files-title { padding-left: 9px; gap: 2px; margin-bottom: 6px }
+.files-title strong { margin-right: auto }
+.files-title button { justify-content: center; width: 34px; height: 34px; color: var(--muted); border-radius: 6px }
+aside button:hover, aside summary:hover { background: var(--wash) }
+aside :focus-visible { outline-offset: -2px }
+aside small, #files-error { padding: 8px 9px 0; line-height: 1.5 }
+aside small { border-top: 1px solid var(--rule); color: var(--muted); font-size: 12px }
+#files-error:empty { display: none }
+#tree { overflow: auto; scrollbar-width: thin; flex: 1; overscroll-behavior: contain; margin-block: 8px; padding-top: 8px; border-top: 1px solid var(--rule) }
+#tree ul { list-style: none; padding: 0; margin: 0 }
+#tree ul ul { margin-left: 12px; border-left: 1px solid var(--rule); padding-left: 2px }
+#tree summary, .choice { width: 100%; min-height: 36px; padding: 7px; font-size: 13px; line-height: 1.4; border-radius: 6px; overflow-wrap: anywhere; text-align: left }
+#tree summary { font-weight: 550 }
+#tree summary::-webkit-details-marker { display: none }
+#tree summary::before { content: ""; flex: none; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; margin: 0 4px 0 2px; transform: rotate(-45deg) }
+#tree details[open] > summary::before { transform: rotate(45deg) translateY(-2px) }
+#tree summary svg, #follow svg { color: var(--green) }
+#follow { font-size: 14px; font-weight: 600; padding-left: 10px }
+#tree .choice { padding-left: 24px }
+#tree .choice svg { width: 15px; height: 15px }
+#tree .choice span { text-wrap: balance }
+.choice svg { color: var(--muted) }
+.choice[aria-current], .choice[aria-current] svg { color: var(--green); font-weight: 650; background: var(--tint) }
+.choice[aria-current]::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--green); margin: 0 5px 0 auto }
+main { flex: 1; min-width: 0; overflow: auto; padding: 22px clamp(16px, 2.5vw, 42px) 28px }
+.page { max-width: 900px; margin: auto; container-type: inline-size }
+#path, code, select, pre, .line { font-family: var(--mono) }
+#path, .line, footer, #status, #count { font-size: 13px; color: var(--muted) }
+#toolbar .row { flex-wrap: wrap; row-gap: 3px }
+#path { min-width: 0; overflow-wrap: anywhere }
+#path strong { display: inline-block; max-width: 100%; font-weight: 600; color: var(--ink) }
+#count { margin-left: auto }
+#status { white-space: nowrap }
+#status.ok { color: var(--green) }
+#status.warn, .warn summary { color: var(--alert) }
+#status.bad, .bad summary, .bad { color: var(--error) }
+select { max-width: 100%; border: 1px solid var(--rule); background: var(--sheet); border-radius: 7px; padding: 9px; font-size: 14px; text-overflow: ellipsis }
+#declaration { width: 100%; margin: 10px 0 0 }
+article, #empty { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; margin: 18px 0; padding: 20px clamp(16px,3cqi,30px); overflow-wrap: anywhere; box-shadow: 0 3px 10px #16332305 }
+#empty { padding-block: 48px; text-align: center; color: var(--muted) }
+#empty h2 { color: var(--ink); font-size: 1.2rem }
+.meta { flex-wrap: wrap; gap: 6px 9px; line-height: 1.4; margin-bottom: 14px }
+.meta h2 { margin: 0; color: var(--green); font-size: 14px; font-weight: 650; letter-spacing: .02em }
+.meta code, .line { font-size: 12.5px }
+.actions { margin-left: auto; gap: 6px }
+.actions button, .latex-panel button, .back, .steps button { border: 1px solid var(--rule); border-radius: 6px; padding: 5px 9px; font-size: 13px; font-weight: 500; color: var(--muted) }
+.actions button:hover, .actions button[aria-expanded=true], .latex-panel button:hover, .back:hover, .steps button:not(:disabled):hover { background: var(--tint); border-color: var(--tint); color: var(--green) }
+.latex-panel { padding: 12px; border-radius: 8px; background: var(--wash); margin-bottom: 16px }
+.latex-panel pre { margin: 0 0 10px; padding: 0; user-select: all }
+.latex-panel button { background: var(--sheet) }
+.sources { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 12px }
+.sources details { border: 0; padding: 0; font-size: 13px; min-width: 0 }
+.sources details[open] { width: 100% }
+.back { margin-top: 16px }
+.step-view { padding: 6px 0 10px }
+.equation { font-size: 18px; padding: 18px 3px; text-align: center; overflow-x: auto }
+.katex-display { margin: .6em 0; width: max-content; min-width: 100% }
+.katex { font-size: 1.16em }
+.paper { font: 17px/1.75 var(--serif); overflow-wrap: anywhere }
+.paper p { margin: 0 0 .75em; text-wrap: pretty }
+.paper p .katex { overflow-wrap: normal }
+.paper .equation { padding: 2px 0 12px }
+.paper b { color: var(--green); margin-right: .7em }
+.manuscript { display: flow-root }
+.manuscript > b { float: left; font-style: italic }
+.manuscript .equation { padding: 0 0 .55em; font-size: 17px }
+.manuscript .equation:has(+ .qed) { margin-right: 1.4em }
+.manuscript .hint, .gap { font: 14px/1.9 system-ui, sans-serif; color: var(--muted) }
+.gap button { color: var(--green); text-decoration: underline; text-underline-offset: 3px }
+.qed { float: right; margin-top: -2.4em; font-size: 17px }
+.manuscript > p:has(+ .qed) { padding-right: 1.6em }
+.paper code { font-size: 14px }
+.steps { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 8px }
+.steps select { width: 100% }
+.steps button { font-size: 16px; padding-inline: 14px }
+.hint { margin: .7em 0 1em; color: var(--muted); overflow-wrap: anywhere }
+.state { margin-top: 18px; padding: 14px 18px; background: var(--wash); border-radius: 8px }
+.state h3 { margin: 0; color: var(--green); font-size: 14px }
+.state .equation { padding: 0; font-size: 16px }
+.state:has(+ .state) { margin-bottom: 8px }
+.state details { padding-bottom: 0; margin-top: 12px }
+main details { border-top: 1px solid var(--rule); padding: 12px 0; color: var(--muted); font-size: 14px }
+summary { cursor: pointer }
+pre { padding: 14px; border-radius: 7px; background: var(--wash); color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 13px; margin-bottom: 0; line-height: 1.7 }
+#diagnostics details { margin-top: 12px }
+#diagnostics pre { background: var(--sheet) }
+footer { display: flex; gap: 4px 18px; flex-wrap: wrap; justify-content: space-between; font-size: 12px }
+@container (max-width: 660px) {
+  .meta code { order: 4; flex: 1 0 100% }
+  .actions button { font-size: 12px; padding: 6px }
+  .meta h2 { font-size: 13px }
+  #path { width: 100% }
+  #count { margin: 0 auto 0 0 }
+}
+@container (max-width: 360px) {
+  .meta, .actions { gap: 4px }
+  .line { font-size: 11px }
+  .actions button { padding-inline: 5px }
+}
+@media (max-width: 760px) {
+  header { padding-inline: 13px }
+  #shade { position: absolute; inset: 0; background: #0f23203b; z-index: 1 }
+  #browser { position: absolute; inset: 0 auto 0 0; width: min(314px, 92%); box-shadow: 10px 0 30px #0f312816 }
+  #tree summary, .choice { min-height: 40px }
+  main { padding: 16px 14px }
+}
+@media (max-width: 500px) {
+  .brand { height: 54px }
+  .brand strong { font-size: 20px }
+  .controls, nav.row { justify-content: space-between; gap: 6px }
+  nav.row { flex: 1; justify-content: space-evenly }
+  nav svg, nav::before { display: none }
+  #files { padding: 5px 8px }
+  #toolbar .row { flex-wrap: wrap; gap: 4px }
+  #path, #count, #status { font-size: 12px }
+  main { padding: 14px 10px }
+  .equation, .manuscript .equation { font-size: 15px }
+  .paper { font-size: 16px }
+  nav button { font-size: 14px; gap: 5px }
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --ink: #ebf2ef; --green: #65cfb1; --muted: #abbcb8; --rule: #334241; --sheet: #192423; --wash: #111b1a; --tint: #214039; --alert: #f4c676; --error: #ff998c }
+  .brand svg { color: #076e5b }
+}

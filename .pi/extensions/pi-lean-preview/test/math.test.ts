@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import katex from "katex";
+import { formula, typeset } from "../math.ts";
+import { leanBlock, parseSource } from "../source.ts";
+
+function check(tex: string | null) {
+  assert.ok(tex);
+  katex.renderToString(tex, { displayMode: true, strict: "error" });
+  return tex;
+}
+
+test("a partial Lean fence is live; prose and other languages stay out", () => {
+  assert.equal(leanBlock("```ts\ntheorem\n```"), undefined);
+  assert.equal(leanBlock("```lean\n1\n```\n```lean4\n∀ x ∈ K,"), "∀ x ∈ K,");
+  assert.equal(leanBlock("~~~lean\r\n⟪x, y⟫\r\n~~~\nignore"), "⟪x, y⟫");
+  assert.equal(formula("⟪x, "), null);
+  assert.equal(check(formula("∀ x ∈ K, ⟪x, y⟫ ≥ 0")), "\\forall x \\in K , \\left\\langle x , y \\right\\rangle \\ge 0");
+});
+
+test("goal notation handles implicit membership binders, absolute values and nested powers", () => {
+  const forall = check(formula("∀ ⦃w : WithLp 2 (ℝ × E)⦄, w ∈ ↑(secondOrderCone E) → 0 ≤ ⟪w, x⟫"));
+  assert.match(forall, /^\\forall w \\in K_\{E\} , 0 \\le/);
+  assert.match(check(formula("|⟪x, y⟫| ≤ ‖x‖ * ‖y‖")), /lvert.*rvert.*\\le.*lVert/);
+  assert.match(check(formula("‖x‖⁻¹ ^ 2")), /\\left\(.*\^\{-1\}\\right\) \^\{2\}/);
+});
+
+test("projection uses the right cone and preserves all three conditions", () => {
+  const [d] = parseSource(`theorem project (x y : WithLp 2 (ℝ × E)) :
+    coneProjection (secondOrderCone E) (x - y) = x ↔
+      x ∈ secondOrderCone E ∧ y ∈ secondOrderCone E ∧ ⟪x, y⟫ = 0 := by
+  rw [coneProjection_sub_eq_iff, innerDual_secondOrderCone]`);
+  const hover = "```lean\nproject.{u_1} {E : Type u_1} [NormedAddCommGroup E] [InnerProductSpace ℝ E] [CompleteSpace E] (x y : WithLp 2 (ℝ × E)) : …\n```";
+  const { assumptions, display } = typeset(d, hover);
+  assert.equal(assumptions.length, 2);
+  assert.match(check(assumptions[0]), /be a real Hilbert space/);
+  assert.match(check(assumptions[1]), /x, y \\in/);
+  assert.match(check(display), /\\Pi_\{K_\{E\}\}.*\\iff.*cases.*x \\in.*y \\in.*\\langle.* = 0/);
+  assert.equal(check(formula("ProperCone.innerDual (K : Set H)")), "{K}^{*}");
+  assert.equal(check(formula("ProperCone.innerDual ↑K")), "{K}^{*}");
+});
+
+test("variable scopes, definitions, let bindings and nested comments", () => {
+  const ds = parseSource(`/- /- nested -/ theorem fake : False -/
+section
+variable (n : ℕ)
+/-- A square. -/
+def square : ℕ := n ^ 2
+variable (h : n = 0) in
+theorem zero : let x := n
+  x = 0 := by exact h
+#check ∑ i ∈ s, i ^ 2
+end
+example : True := by trivial`);
+  assert.equal(ds.length, 4);
+  assert.equal(ds[0].doc, "A square.");
+  assert.match(check(typeset(ds[0]).display), /square.*n.*:= n \^\{2\}/);
+  assert.equal(check(typeset(ds[1]).display), "x = 0");
+  assert.equal(typeset(ds[1]).assumptions.at(-1), "x := n");
+  assert.equal(ds[2].context.length, 1);
+  assert.match(check(typeset(ds[2]).display), /\\sum_\{i \\in s\} i \^\{2\}/);
+  assert.deepEqual(ds[3].context, []);
+});
+
+test("step positions use UTF-16; comments and multi-line arguments do not create steps", () => {
+  const src = `example : True ∧ True := by /- 🦆 -/ constructor; trivial -- ignore
+  · exact (by
+      trivial)`;
+  const [d] = parseSource(src);
+  assert.equal(d.steps.length, 3);
+  assert.deepEqual(d.steps[0].start, { line: 0, character: src.indexOf("constructor") });
+  assert.deepEqual(d.steps[2].start, { line: 1, character: 4 });
+  assert.deepEqual(d.steps[2].end, { line: 2, character: 14 });
+  assert.equal(parseSource("example : True ∧ True := by constructor <;> trivial")[0].steps.length, 1);
+});
+
+test("unknown names and string literals cannot inject raw TeX", () => {
+  assert.match(check(formula("MyModule.some_name x")), /some\\_name/);
+  const literal = check(formula(String.raw`"\href{https://example.org}{x}"`));
+  assert.ok(!literal.includes("\\href"));
+  assert.equal(typeset(parseSource("theorem foo : ‖x")[0]).display, null);
+});
