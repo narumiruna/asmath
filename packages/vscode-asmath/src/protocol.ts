@@ -18,6 +18,7 @@ export type Request =
 
 export type Message =
   | Snapshot
+  | { type: "invalidate"; revision: number }
   | { type: "cursor"; revision: number; cursor: number }
   | (Query & { type: "entry"; entry: Result<"entry"> | null })
   | (Query & { type: "paper"; paper: Result<"paper"> | null })

@@ -38,6 +38,9 @@ body.minimalist {
 #live.bad {
   color: var(--error);
 }
+main[aria-busy="true"] {
+  visibility: hidden;
+}
 main summary {
   min-height: 40px;
 }

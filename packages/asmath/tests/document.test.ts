@@ -51,6 +51,22 @@ test("a buffer supplies statements before Lean and proofs only for the checked r
   assert.equal(doc.check(), false)
 })
 
+test("Lean checks the same text that was parsed even if the caller reuses its buffer", async (t) => {
+  const checked = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(process.cwd(), (state) => {
+    if (state.status !== "checking") checked.resolve(state)
+  })
+  t.after(() => doc.close())
+  const source = { name: "Example", code: "example : 1 = 2 := by rfl" }
+  doc.show(source, true)
+  source.code = "example : 1 = 1 := by rfl"
+  const state = await checked.promise
+  assert.equal(state.status, "checked", state.error)
+  assert.equal((await doc.entry(state.version, 0))?.display, "1 = 2")
+  assert.deepEqual((await doc.paper(state.version, 0))?.blocks, [])
+  assert.ok(state.diagnostics.some((d) => d.severity === 1))
+})
+
 test("unavailable Lean keeps the current statement and never supplies a proof", async (t) => {
   const failure = Promise.withResolvers<DocumentState>()
   const doc = createDocument(join(import.meta.filename, "missing"), (state) => {

@@ -80,7 +80,7 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     )
       return
     clearTimeout(timer)
-    current = source
+    current = { name, code, path, watching, error }
     entries = parseSource(code)
     const version = state.version + 1
     state = {

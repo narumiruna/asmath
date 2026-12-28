@@ -76,6 +76,7 @@ main.append(page, proof)
 document.getElementById("root")?.append(toolbar, main)
 
 let snapshot: Snapshot
+let invalidated = -1
 let slots: Slot[] = []
 type Selection = {
   index: number
@@ -274,6 +275,7 @@ function update(data: Snapshot) {
     return { card, latexOpen }
   })
   snapshot = data
+  main.removeAttribute("aria-busy")
   markCursor(data.cursor)
   describe(data)
   cards.replaceChildren(...slots.map((s) => s.card))
@@ -326,7 +328,17 @@ function load() {
 }
 
 window.addEventListener("message", ({ data }: MessageEvent<Message>) => {
-  if (!data) return
+  if (!data || data.revision <= invalidated) return
+  if (data.type === "invalidate") {
+    if (snapshot && data.revision <= snapshot.revision) return
+    invalidated = data.revision
+    openPaper(false)
+    main.setAttribute("aria-busy", "true")
+    steps.disabled = true
+    status.textContent = "Checking…"
+    status.className = "minimalist-muted"
+    return
+  }
   if (data.type === "state") return update(data)
   if (data.revision !== snapshot?.revision) return
   if (data.type === "cursor") return markCursor(data.cursor)

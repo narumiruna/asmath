@@ -18,6 +18,13 @@ function uri(path: string) {
   }
 }
 
+class TextTab {
+  uri: ReturnType<typeof uri>
+  constructor(resource: ReturnType<typeof uri>) {
+    this.uri = resource
+  }
+}
+
 async function setup(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "asmath-panel-"))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -49,6 +56,10 @@ async function setup(t: TestContext) {
   let panels = 0
   const window = {
     activeTextEditor: first,
+    tabGroups: {
+      all: [{ tabs: [{ input: new TextTab(first.document.uri) }] }],
+      onDidChangeTabs: listen("tabs"),
+    },
     visibleTextEditors: [],
     onDidChangeActiveTextEditor: listen("active"),
     onDidChangeTextEditorSelection: listen("cursor"),
@@ -90,6 +101,8 @@ async function setup(t: TestContext) {
     window,
     workspace,
     ViewColumn: { Beside: -2 },
+    TabInputText: TextTab,
+    TabInputTextDiff: class {},
     Uri: {
       joinPath: (base: { path: string }, ...parts: string[]) => uri(join(base.path, ...parts)),
     },
@@ -122,6 +135,7 @@ async function setup(t: TestContext) {
     jumps,
     workspace,
     webview,
+    tabs: window.tabGroups.all[0].tabs,
     state,
     preview,
     panels: () => panels,
@@ -200,6 +214,40 @@ test("one panel follows the latest unsaved text and ignores late replies and jum
   assert.deepEqual((await state("checking")).labels, ["result5"])
 })
 
+test("edits and switches invalidate proofs before the first filesystem await", async (t) => {
+  const { editor, first, events, preview, state, messages } = await setup(t)
+  const second = await editor("other/B.lean", "example : True := by trivial")
+  first.document.getText = () => "example : 1 = 1 := by rfl"
+  preview.open()
+  const checked = await state("checked")
+  events.emit("edit", { document: first.document, contentChanges: [{}] })
+  const edit = messages.at(-1)
+  assert.equal(edit?.type, "invalidate")
+  assert.ok(edit.revision > checked.revision)
+  events.emit("active", second)
+  const change = messages.at(-1)
+  assert.equal(change?.type, "invalidate")
+  assert.ok(change.revision > edit.revision)
+  assert.equal((await state("checking")).name, "B.lean")
+})
+
+test("only closing the final tab for a retained source clears the preview", async (t) => {
+  const { tabs, events, messages, preview, state } = await setup(t)
+  preview.open()
+  const current = await state("checking")
+  const closed = [tabs[0]]
+  events.emit("active", undefined)
+  events.emit("tabs", { closed })
+  assert.deepEqual(messages.at(-1), current)
+  tabs.pop()
+  events.emit("tabs", { closed })
+  const last = messages.at(-1)
+  assert.equal(last?.type, "state")
+  assert.equal(last.status, "idle")
+  assert.deepEqual(last.labels, [])
+  assert.ok(last.revision > current.revision)
+})
+
 test("untrusted, virtual, outside and symlinked sources cannot start a check", async (t) => {
   const { root, first, workspace, preview, panels, messages, state, events } = await setup(t)
   workspace.isTrusted = false
@@ -217,7 +265,10 @@ test("untrusted, virtual, outside and symlinked sources cannot start a check", a
   preview.open()
   const rejected = await state("unavailable")
   assert.deepEqual(rejected.labels, [])
-  assert.equal(messages.length, 1)
+  assert.deepEqual(
+    messages.map((message) => message.type),
+    ["invalidate", "state"],
+  )
   events.emit("receive", { type: "ready" })
   assert.deepEqual(messages.at(-1), rejected)
 })

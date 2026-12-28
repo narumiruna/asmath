@@ -52,7 +52,8 @@ export function createPreviewPanel(api: typeof vscode, extension: vscode.Uri) {
   }
 
   function post(message: Message) {
-    if (message.revision === revision && !resolving) void panel?.webview.postMessage(message)
+    if (message.revision === revision && (!resolving || message.type === "invalidate"))
+      void panel?.webview.postMessage(message)
   }
 
   function snapshot() {
@@ -91,6 +92,7 @@ export function createPreviewPanel(api: typeof vscode, extension: vscode.Uri) {
     // TextDocument.version is not unique across files, reopened editors or workspaces.
     const id = ++revision
     resolving = true
+    post({ type: "invalidate", revision: id })
     const file = await projectFile(dir, doc.uri.fsPath).catch(() => undefined)
     if (id !== revision) return
     if (!file || doc.isClosed || folder(doc) !== dir) {
@@ -114,6 +116,34 @@ export function createPreviewPanel(api: typeof vscode, extension: vscode.Uri) {
     line = editor.selection.active.line
     if (editor.document !== source) void refresh(editor.document)
     else if (session) post({ type: "cursor", revision, cursor: session.declarationAt(line) })
+  }
+
+  function closeSource(doc: vscode.TextDocument) {
+    if (doc !== source) return
+    clear()
+    const other = window.visibleTextEditors.find(
+      (e) => e.document !== doc && !e.document.isClosed && folder(e.document),
+    )
+    if (other) follow(other)
+    else snapshot()
+  }
+
+  // VS Code can retain a document after its last editor tab has closed.
+  function tabsChanged({ closed }: vscode.TabChangeEvent) {
+    if (!source || !closed.length) return
+    const uri = source.uri.toString()
+    const showsSource = ({ input }: vscode.Tab) => {
+      if (input instanceof api.TabInputText) return input.uri.toString() === uri
+      return (
+        input instanceof api.TabInputTextDiff &&
+        (input.original.toString() === uri || input.modified.toString() === uri)
+      )
+    }
+    if (
+      closed.some(showsSource) &&
+      !window.tabGroups.all.some((group) => group.tabs.some(showsSource))
+    )
+      closeSource(source)
   }
 
   async function receive(input: unknown) {
@@ -184,15 +214,8 @@ export function createPreviewPanel(api: typeof vscode, extension: vscode.Uri) {
       workspace.onDidChangeWorkspaceFolders(() => {
         if (source) void refresh(source)
       }),
-      workspace.onDidCloseTextDocument((doc) => {
-        if (doc !== source) return
-        clear()
-        const other = window.visibleTextEditors.find(
-          (e) => e.document !== doc && folder(e.document),
-        )
-        if (other) follow(other)
-        else snapshot()
-      }),
+      workspace.onDidCloseTextDocument(closeSource),
+      window.tabGroups.onDidChangeTabs(tabsChanged),
     )
     panel.webview.html = html(panel.webview, root)
     follow(editor)
