@@ -71,6 +71,8 @@ example : Nat := by
   })
   const declarations = commands.flatMap((c) => c.declarations)
   assert.ok(declarations.every((d) => typeof d.proof === "boolean"))
+  assert.equal(declarations.find((d) => d.userName === "Law.ok")?.projectionOf, "Law")
+  assert.equal(declarations.find((d) => d.userName === "h")?.projectionOf, undefined)
   const proof = new Map(declarations.map((d) => [d.userName, d.proof]))
   for (const name of ["h", "reflProof", "opaqueProof", "Law.mk", "Law.ok", "law"])
     assert.equal(proof.get(name), true, name)

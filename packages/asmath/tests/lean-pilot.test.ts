@@ -23,6 +23,7 @@ const decode = (changes = {}) =>
 const command: Inventory["commands"][number] = {
   ...range,
   kind: "Lean.Parser.Command.declaration",
+  identifier: selection,
   items: [{ ...range, kind: "Lean.Parser.Command.theorem" }],
   declarations: [
     {
@@ -80,11 +81,28 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
     assert.ok(bad.issues.length)
     assert.ok(bad.theorems.length && bad.theorems.every((t) => "reason" in t))
   }
-  const generated = alignTheorems(
-    [{ ...command, items: [{ ...range, kind: "Lean.Parser.Command.structure" }] }],
-    rows,
-  )
+  const parent = {
+    ...command.declarations[0],
+    name: "N",
+    userName: "N",
+    kind: "inductive",
+    selection: { start: { line: 0, character: 2 }, end: { line: 0, character: 3 } },
+    proof: false,
+  }
+  const field = { ...command.declarations[0], projectionOf: parent.name }
+  const structure = {
+    ...command,
+    identifier: parent.selection,
+    items: [{ ...range, kind: "Lean.Parser.Command.structure" }],
+    declarations: [parent, field],
+  }
+  const generated = alignTheorems([structure], rows)
   assert.deepEqual(generated, { issues: [], theorems: [], other: rows, unlocated: [] })
+  assert.ok(alignTheorems([structure], []).issues.some((issue) => issue.includes(name)))
+  for (const projectionOf of [undefined, "M"]) {
+    const wrong = { ...structure, declarations: [parent, { ...field, projectionOf }] }
+    assert.ok(alignTheorems([wrong], rows).issues.some((issue) => issue.includes(name)))
+  }
 })
 
 const nested = {
@@ -126,8 +144,8 @@ test("an aligned theorem does not hide a theorem without a selection", () => {
     rows: [{ ...row, conclusion: { ...row.conclusion, name: other.name } }],
   })
   const mixed = { ...command, declarations: [unselected, other] }
-  const report = alignTheorems([mixed], rows)
-  assert.ok(report.theorems.some((t) => t.id.fullName === other.name && "ir" in t))
+  const report = alignTheorems([{ ...mixed, identifier: undefined }], rows)
+  assert.ok(report.theorems.every((theorem) => "reason" in theorem))
   assert.ok(report.issues.some((issue) => issue.includes(name)))
 
   const known = alignTheorems([{ ...mixed, identifier: selection }], rows)
@@ -166,4 +184,39 @@ test("one aligned theorem does not account for another selection outside its syn
     assert.ok(report.theorems.some((theorem) => theorem.id.fullName === name && "ir" in theorem))
     assert.ok(report.issues.some((issue) => issue.includes(second.name)))
   }
+})
+
+test("a nested definition cannot explain a stale theorem selection with or without output", () => {
+  const stale = { start: { line: 0, character: 20 }, end: { line: 0, character: 21 } }
+  const parsed = {
+    ...command,
+    identifier: selection,
+    items: [{ ...nested, kind: "Lean.Parser.Command.definition" }],
+    declarations: [{ ...command.declarations[0], selection: stale }],
+  }
+  const { rows } = decode({ rows: [{ ...row, selection: stale }] })
+  for (const output of [[], rows]) {
+    const report = alignTheorems([parsed], output)
+    assert.ok(report.issues.some((issue) => issue.includes(name)))
+    assert.ok(report.theorems.every((theorem) => "reason" in theorem))
+    const lemma = alignTheorems([{ ...parsed, kind: "lemma", items: [] }], output)
+    assert.ok(lemma.issues.some((issue) => issue.includes(name)))
+    assert.ok(lemma.theorems.every((theorem) => "reason" in theorem))
+  }
+})
+
+test("two theorem commands cannot claim the same identifier under different names", () => {
+  const first = { ...command, identifier: selection }
+  const other = { ...command.declarations[0], name: "N.u", userName: "N.u" }
+  const second = { ...first, declarations: [other] }
+  const { rows } = decode({
+    rows: [row, { ...row, conclusion: { ...row.conclusion, name: other.name } }],
+  })
+  const report = alignTheorems([first, second], rows)
+  assert.deepEqual(
+    report.theorems.map((theorem) => theorem.id.fullName),
+    [name, other.name],
+  )
+  assert.ok(report.theorems.every((theorem) => "reason" in theorem && !("ir" in theorem)))
+  assert.ok(report.issues.length)
 })

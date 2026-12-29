@@ -16,11 +16,39 @@ function encloses(outer: Range, inner: Range) {
   return before(outer.start, inner.start) && before(inner.end, outer.end)
 }
 
+function location({ start }: Range) {
+  return `${start.line}:${start.character}`
+}
+
+// A structure and its constructor can share a selection. Only the inductive
+// declaration owns the fields, and Lean supplies the projection's parent.
+function outerDeclaration(cmd: Command) {
+  const { identifier } = cmd
+  if (!identifier || !encloses(cmd, identifier)) return
+  const items =
+    cmd.kind === "lemma"
+      ? [cmd]
+      : cmd.items.filter((i) => isDeclarationItem(i) && encloses(cmd, i) && encloses(i, identifier))
+  if (items.length !== 1) return
+  const [item] = items
+  const structure = item.kind === "Lean.Parser.Command.structure"
+  const kind = item.kind === "lemma" ? "Lean.Parser.Command.theorem" : item.kind
+  const owners = cmd.declarations.filter(
+    (c) =>
+      !c.auxiliary &&
+      isDeepStrictEqual(c.selection, identifier) &&
+      (structure ? c.kind === "inductive" : kind === `Lean.Parser.Command.${c.kind}`),
+  )
+  if (owners.length === 1) return { item, owner: owners[0], structure }
+}
+
 // The inventory, not the extractor, determines how many named source theorems to expect.
 export function alignTheorems(commands: Command[], rows: Rows) {
-  const names = Map.groupBy(
-    commands.flatMap((cmd) => cmd.declarations),
-    (c) => c.name,
+  const all = commands.flatMap((cmd) => cmd.declarations)
+  const names = Map.groupBy(all, (c) => c.name)
+  const selections = Map.groupBy(
+    all.flatMap((c) => (c.kind === "theorem" && !c.auxiliary && c.selection ? [c.selection] : [])),
+    location,
   )
   const byName = Map.groupBy(rows, (row) => row.conclusion.name)
   const claimed = new Set<Rows[number]>()
@@ -28,42 +56,32 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const unlocated: { commandIndex: number; fullName: string }[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
     const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
-    const ordinary = cmd.kind === "Lean.Parser.Command.declaration"
-    const syntax = cmd.items.filter((item) => isDeclarationItem(item) && encloses(cmd, item))
-    // A single declaration can emit extra theorems (e.g. equation lemmas).
-    // Account for the actual parsed name before setting any unlocated results aside.
-    const { identifier } = cmd
-    const owners = cmd.declarations.filter(
-      (c) => !c.auxiliary && c.selection && isDeepStrictEqual(c.selection, identifier),
-    )
-    const identified =
-      ordinary &&
-      identifier &&
-      owners.length === 1 &&
-      syntax.some(
-        (item) =>
-          item.kind === `Lean.Parser.Command.${owners[0].kind}` &&
-          isDeepStrictEqual(item.end, cmd.end) &&
-          encloses(item, identifier),
-      )
-    for (const c of constants) {
-      const range = c.selection
-      if (!range) {
-        unlocated.push({ commandIndex, fullName: c.name })
-        if (!identified) issues.push(`${commandIndex}/${c.name}: missing theorem selection`)
-      } else if (
-        ordinary &&
-        (!syntax.some((item) => encloses(item, range)) ||
-          (isDeepStrictEqual(range, identifier) && !identified))
-      ) {
-        issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
-      }
-    }
+    const outer = outerDeclaration(cmd)
     // Mathlib's `lemma` is a command macro, not a Lean declaration item.
     const items =
       cmd.kind === "lemma"
         ? [cmd]
         : cmd.items.filter((item) => item.kind === "Lean.Parser.Command.theorem")
+    for (const c of constants) {
+      const range = c.selection
+      if (!range) {
+        unlocated.push({ commandIndex, fullName: c.name })
+        if (!outer || !isDeepStrictEqual(outer.item.end, cmd.end))
+          issues.push(`${commandIndex}/${c.name}: missing theorem selection`)
+      } else if (!items.some((item) => encloses(item, range))) {
+        if (
+          !outer?.structure ||
+          c.projectionOf !== outer.owner.name ||
+          !isDeepStrictEqual(outer.item.end, cmd.end) ||
+          !encloses(outer.item, range) ||
+          selections.get(location(range))?.length !== 1
+        ) {
+          issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
+        } else if (!byName.has(c.name)) {
+          issues.push(`${commandIndex}/${c.name}: missing projection output`)
+        }
+      }
+    }
     return items.map((item) => {
       const candidates = constants.filter((c) => c.selection && encloses(item, c.selection))
       const c = candidates.length === 1 ? candidates[0] : undefined
@@ -78,7 +96,11 @@ export function alignTheorems(commands: Command[], rows: Rows) {
       }
       if (!c?.selection || !encloses(cmd, item) || names.get(c.name)?.length !== 1)
         return fail("missing or ambiguous declaration")
-      if (ordinary && identifier && !isDeepStrictEqual(c.selection, identifier))
+      if (selections.get(location(c.selection))?.length !== 1) return fail("duplicate selection")
+      if (
+        (cmd.kind === "Lean.Parser.Command.declaration" || cmd.kind === "lemma") &&
+        outer?.owner !== c
+      )
         return fail("wrong declaration identifier")
       if (items.filter((it) => c.selection && encloses(it, c.selection)).length !== 1)
         return fail("ambiguous source")

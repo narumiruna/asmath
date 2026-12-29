@@ -199,8 +199,10 @@ node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.l
 ```
 
 The JSON report pairs explicit `theorem` and `lemma` declarations with extractor
-results by source blob, command, full name and UTF-16 selection. It lists generated
-projections separately. The `unlocated` list records theorem constants without
+results by source blob, command, full name and UTF-16 selection. Two theorems
+cannot claim the same identifier. Lean identifies the parent structure of each
+projection so the pilot can list these separately from source theorems.
+The `unlocated` list records theorem constants without
 a source selection, including compiler-generated results. They do not count
 as source theorems. If the pilot cannot match the parsed declaration name to
 one checked constant, it reports the missing selection as an issue. It also

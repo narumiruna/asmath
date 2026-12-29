@@ -11,6 +11,7 @@ type Constant = {
   userName: string
   kind: string
   selection: Range | null
+  projectionOf?: string
   auxiliary: boolean
   internal: boolean
   instance: boolean

@@ -32,7 +32,10 @@ private def declaration (env : Environment) (c : ConstantInfo) : Json :=
     (Lsp.DeclInfo.ofDeclarationRanges r).selectionRange
   -- Only explicit Lean recognizers. A false flag is not evidence of a source declaration.
   let aux := isAuxRecursor env n || isNoConfusion env n || isRecCore env n || Meta.isMatcherCore env n
-  Json.mkObj [("name", toJson n.toString), ("kind", toJson (constantKind c)),
+  let projection := match env.getProjectionStructureName? n with
+    | some owner => [("projectionOf", toJson owner.toString)]
+    | none => []
+  Json.mkObj <| projection ++ [("name", toJson n.toString), ("kind", toJson (constantKind c)),
     ("userName", toJson user.toString), ("selection", toJson selection),
     ("instance", toJson (Meta.isInstanceCore env n)), ("proof", toJson (isProof? env c)),
     ("auxiliary", toJson aux), ("internal", toJson user.isInternal), ("sorry", toJson (hasSorry c))]
@@ -76,7 +79,8 @@ private partial def collectItems (map : FileMap) (stx : Syntax) (items : Array I
 
 -- The parsed name survives even when the elaborator omits a declaration range.
 private def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
-  guard (stx.isOfKind ``Parser.Command.declaration)
+  -- Mathlib’s `lemma` uses the same declaration group before macro expansion.
+  guard (stx.isOfKind ``Parser.Command.declaration || stx.isOfKind `lemma)
   let ref := Elab.getDeclarationSelectionRef stx[1]
   guard ref.isIdent
   map.lspRangeOfStx? ref
