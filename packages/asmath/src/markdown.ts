@@ -12,6 +12,13 @@ const titles: Record<string, string> = {
   proof_wanted: "Proof needed",
 }
 
+function codeSpan(name: string) {
+  let width = 1
+  for (const [ticks] of name.matchAll(/`+/g)) width = Math.max(width, ticks.length + 1)
+  const fence = "`".repeat(width)
+  return `${fence}${name}${fence}`
+}
+
 function markdown(block: Block) {
   if ("display" in block) return `$$\n${block.display}\n$$`
   if ("missing" in block) return `*Translation gap at line ${block.missing}.*`
@@ -44,7 +51,7 @@ export async function fileToMarkdown(input: string): Promise<string> {
       if (!entry) throw Error(`Could not read ${state.labels[index]}.`)
       const { kind, name, paragraphs, assumptions, display } = entry
       const title = titles[kind] ?? kind[0].toUpperCase() + kind.slice(1)
-      parts.push(`## ${title}${name ? ` \`${name}\`` : ""}`)
+      parts.push(name ? `## ${title} ${codeSpan(name)}` : `## ${title}`)
       if (paragraphs) {
         if (paragraphs.length) parts.push(...paragraphs.map(markdown))
         else parts.push("*Declaration unavailable.*")

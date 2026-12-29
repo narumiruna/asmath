@@ -25,6 +25,18 @@ test("files use the nearest Lake project, or their own directory outside a proje
   assert.equal(projectRoot(join(dep, "Mathlib", "Example.lean")), root)
 })
 
+test("a quoted declaration name stays in one Markdown code span", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "asmath-markdown-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, "Names.lean")
+  await writeFile(path, "def «a`b» : Nat := 1\ndef «a``b`c» : Nat := 2")
+  const article = await fileToMarkdown(path)
+  assert.deepEqual(article.match(/^## .+$/gm), [
+    "## Definition ``«a`b»``",
+    "## Definition ```«a``b`c»```",
+  ])
+})
+
 test("Markdown retains fallback formulas and marks unsupported and incomplete proofs", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "asmath-markdown-"))
   t.after(() => rm(dir, { recursive: true, force: true }))
