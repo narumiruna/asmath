@@ -1,8 +1,9 @@
 import { join } from "node:path"
 import { type Diagnostic, LeanClient } from "./lean.ts"
 import { formula, typeset } from "./math.ts"
+import { expectedProof, hasProof, idempotence, idempotenceProof } from "./obligation.ts"
 import { type Block, compose } from "./paper.ts"
-import { type Declaration, parseSource } from "./source.ts"
+import { asClaim, type Declaration, parseSource } from "./source.ts"
 import { statementBlocks } from "./statements.ts"
 import { traceProof } from "./trace.ts"
 
@@ -29,12 +30,15 @@ export type DocumentState = {
   error: string
   diagnostics: Diagnostic[]
   labels: string[]
+  numbers?: number[]
+  changedIndex?: number
 }
 
 /** One source at a time. A stale or unavailable query returns undefined. */
 export function createDocument(cwd: string, publish: (state: DocumentState) => void) {
   type Manuscript = { blocks: Block[]; reason?: string }
   const manuscripts = new WeakMap<Declaration, Promise<Manuscript>>()
+  const inspections = new WeakMap<Declaration, ReturnType<typeof checked>>()
   let closed = false
   let lean: LeanClient | undefined
   let timer: NodeJS.Timeout | undefined
@@ -82,8 +86,16 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     )
       return
     clearTimeout(timer)
+    const previous = current.path === path && current.name === name ? entries : undefined
     current = { name, code, path, watching, error }
     entries = parseSource(code)
+    const counts = new Map<string, number>()
+    const numbers = entries.map(({ kind }) => {
+      const number = (counts.get(kind) ?? 0) + 1
+      counts.set(kind, number)
+      return number
+    })
+    const changedIndex = previous ? entries.findIndex((d, i) => d.code !== previous[i]?.code) : -1
     const version = state.version + 1
     state = {
       version,
@@ -93,23 +105,46 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
       error,
       diagnostics: [],
       labels: entries.map((d) => d.name || `${d.kind} · L${d.position.line + 1}`),
+      numbers,
+      ...(changedIndex >= 0 && { changedIndex }),
     }
     if (check) timer = setTimeout(() => void analyze(version), 250)
     publish(state)
   }
 
+  function inspect(d: Declaration, version: number) {
+    if (state.status !== "checked" || !lean)
+      return { hover: null, proof: expectedProof(d), law: undefined }
+    let pending = inspections.get(d)
+    if (!pending) {
+      pending = checked(d, version, lean)
+      inspections.set(d, pending)
+    }
+    return pending
+  }
+
+  async function checked(d: Declaration, version: number, lean: LeanClient) {
+    const [hover, proof] = await Promise.all([
+      d.name ? lean.hover(d.position, version).catch(() => null) : null,
+      hasProof(d, lean, version).catch(() => expectedProof(d)),
+    ])
+    const law = proof
+      ? await idempotence(d, hover, lean, version).catch(() => undefined)
+      : undefined
+    return { hover, proof, law }
+  }
+
   async function entry(version: number, index: number) {
     const d = entries[index]
     if (!d || version !== state.version) return
-    const hover =
-      state.status === "checked" && d.name
-        ? await lean?.hover(d.position, version).catch(() => null)
-        : null
+    const { hover, proof, law } = await inspect(d, version)
     if (version !== state.version) return
-    const paragraphs = statementBlocks(d, hover)
+    const claim = proof && !expectedProof(d) ? asClaim(d) : d
+    const paragraphs = law?.paragraphs ?? statementBlocks(claim, hover)
     return {
       ...d,
-      ...typeset(d, hover),
+      hasProof: proof,
+      ...typeset(claim, hover),
       ...(paragraphs && { paragraphs }),
       hover: hover
         ?.split("```")[1]
@@ -120,14 +155,12 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
 
   async function paper(version: number, index: number): Promise<Manuscript | undefined> {
     const d = entries[index]
-    if (
-      !d ||
-      version !== state.version ||
-      !lean ||
-      state.status !== "checked" ||
-      !["theorem", "lemma", "example"].includes(d.kind)
-    )
-      return
+    if (!d || version !== state.version || !lean || state.status !== "checked") return
+    const { proof, law } =
+      d.kind === "theorem" || d.kind === "lemma"
+        ? { proof: true, law: undefined }
+        : await inspect(d, version)
+    if (version !== state.version || !proof) return
     const end = (d.bodyStart ?? d.position).line + d.body.split("\n").length
     const incomplete =
       /\b(?:sorry|admit)\b/.test(d.body) ||
@@ -144,13 +177,15 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
         blocks: [],
         reason: "This proof is incomplete. Finish it in Lean to see the full proof here.",
       }
+    if (d.kind === "instance" && !law && !/^by\b/.test(d.body))
+      return { blocks: [], reason: "The proof of this instance is not yet supported." }
     let pending = manuscripts.get(d)
     if (!pending) {
       let at = d.bodyStart ?? d.position
       pending = traceProof(d, lean, version, (position) => {
         at = position
       }).then((trace) => {
-        const blocks = compose(trace, d)
+        const blocks = law ? idempotenceProof(law, trace) : compose(trace, d)
         if (blocks.length) return { blocks }
         return {
           blocks,

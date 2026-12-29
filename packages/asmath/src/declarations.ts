@@ -1,3 +1,4 @@
+import type { Structural } from "./equations.ts"
 import { type Part, parts } from "./math.ts"
 import { ambiguousName, type Declaration, resolveName } from "./source.ts"
 
@@ -25,10 +26,12 @@ export type Expr =
   | { kind: "apply"; head: Reference; args: Expr[] }
   | { kind: "binary"; op: string; left: Expr; right: Expr }
   | { kind: "binder"; op: string; variable: Binding; body: Expr }
+  | { kind: "singleton"; element: Expr }
   | { kind: "raw"; tokens: Part[]; grouped?: boolean; reason: "unsupported" }
 
 type Field = NonNullable<Declaration["fields"]>[number]
 type Content =
+  | Structural
   | { kind: "definition"; value: Expr; result?: Expr }
   | { kind: "claim"; conclusion: Expr }
   | {
@@ -39,7 +42,8 @@ type Content =
     }
 export type Statement = { source: Declaration; bindings: Binding[]; content: Content }
 
-type Scope = {
+export type Scope = {
+  structural?: boolean
   source: Declaration
   names: Map<string, Binding>
   reserved: Set<string>
@@ -108,7 +112,7 @@ export function nonemptyReceiver(e: Expr) {
     return e.receiver
 }
 
-function expression(xs: Part[], scope: Scope, depth = 0): Expr {
+export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   const [first] = xs
   if (depth > 80 || !first) return raw(xs, scope)
   const parse = (tokens: Part[], inner = scope) => expression(tokens, inner, depth + 1)
@@ -126,6 +130,8 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
       return inner.kind === "raw" ? { ...inner, grouped: true } : inner
     }
     if (first.open === "{" && first.args.includes("|")) return parse(["setOf", ...first.args])
+    if (scope.structural && first.open === "{" && first.args.length === 1)
+      return { kind: "singleton", element: parse(first.args) }
   }
   if (typeof first === "string" && (quantifiers.has(first) || first === "setOf")) {
     const end = xs.findIndex((x) =>
@@ -174,6 +180,19 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
         right: parse(xs.slice(i + 1)),
       }
   }
+  if (scope.structural) {
+    const i = prefix.findIndex((x) => x === "∪" || x === "∩")
+    // Require explicit grouping for mixed set operations.
+    if (i > 0 && i < xs.length - 1) {
+      if (prefix.some((x) => (x === "∪" || x === "∩") && x !== prefix[i])) return raw(xs, scope)
+      return {
+        kind: "binary",
+        op: String(xs[i]),
+        left: parse(xs.slice(0, i)),
+        right: parse(xs.slice(i + 1)),
+      }
+    }
+  }
   if (xs.length === 3 && xs[1] === "." && xs[2] === "Nonempty") {
     const receiver = parse([first])
     if (
@@ -195,7 +214,7 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
 }
 
 export function isCondition(e?: Expr): boolean {
-  if (!e) return false
+  if (!e || e.kind === "singleton") return false
   if (e.kind === "binary")
     return (
       relations.has(e.op) ||
@@ -224,7 +243,7 @@ export function isCondition(e?: Expr): boolean {
   )
 }
 
-function context(d: Declaration, hover?: string | null) {
+export function context(d: Declaration, hover?: string | null) {
   const scope: Scope = {
     source: d,
     names: new Map(),
@@ -414,6 +433,8 @@ function substitute(expr: Expr, env: Map<Binding, Reference>, used: Set<string>)
   switch (expr.kind) {
     case "raw":
       throw Error("Opaque alias")
+    case "singleton":
+      return { ...expr, element: sub(expr.element) }
     case "ref": {
       if (expr.receiver) {
         const receiver = env.get(expr.receiver)?.binding
@@ -542,7 +563,25 @@ export function minimizer(stmt: Statement) {
   return { f, set, variable }
 }
 
-function compatible(f: Binding, set: Binding, x?: Binding) {
+export function monotonicity(type: Expr) {
+  if (type.kind !== "apply") return
+  const { head, args } = type
+  const on = builtin(head, "MonotoneOn") || builtin(head, "AntitoneOn")
+  if (!on && !builtin(head, "Monotone") && !builtin(head, "Antitone")) return
+  if (args.length !== (on ? 2 : 1)) return
+  const [fn, set] = args
+  if (fn.kind !== "ref" || !fn.binding) return
+  const arrow = fn.binding.type
+  if (arrow?.kind !== "binary" || !["→", "->"].includes(arrow.op)) return
+  if (on && (set.kind !== "ref" || !set.binding || !compatible(fn.binding, set.binding))) return
+  return {
+    fn,
+    domain: on ? set : arrow.left,
+    increasing: builtin(head, "Monotone") || builtin(head, "MonotoneOn"),
+  }
+}
+
+export function compatible(f: Binding, set: Binding, x?: Binding) {
   if (
     set.type?.kind !== "apply" ||
     !builtin(set.type.head, "Set") ||
@@ -561,7 +600,7 @@ function compatible(f: Binding, set: Binding, x?: Binding) {
   return same(set.type.args[0]) && (!x || same(x.type))
 }
 
-function application(e: Expr, f: Binding, x: Binding) {
+export function application(e: Expr, f: Binding, x: Binding) {
   return e.kind === "apply" && refers(e.head, f) && e.args.length === 1 && refers(e.args[0], x)
 }
 

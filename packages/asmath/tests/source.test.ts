@@ -111,6 +111,203 @@ example : True := by`
   assert.deepEqual(ds[10].steps, [])
 })
 
+test("inductives retain their constructors, namespace and adjacent equations", () => {
+  const source = `namespace Outer.«Ops.and Data»
+inductive Tree (X : Type) where
+  | empty
+  | point (x : X)
+  | fork (l r : Tree X)
+namespace Tree
+variable {X : Type}
+def first : Tree X → Option X
+  | .empty => none
+  | .point x => some x
+  | .fork l _ => l.first
+end Tree
+class inductive Flag : Nat → Prop
+  | base : Flag 0
+  | step {n : Nat} (h : Flag n) : Flag (n + 1)
+instance (priority := low) flagBase : Flag 0 := .base
+instance (priority := high) {n : Nat} [h : Flag n] : Flag (n + 1) := .step h
+end Outer.«Ops.and Data»
+example : True := True.intro`
+  const ds = parseSource(source)
+  const [tree, first, flag, base, step, example] = ds
+  assert.deepEqual(
+    ds.map((d) => d.kind),
+    ["inductive", "def", "class inductive", "instance", "instance", "example"],
+  )
+  assert.equal(tree.signature, "(X : Type)")
+  assert.equal(tree.body, "| empty\n  | point (x : X)\n  | fork (l r : Tree X)")
+  assert.equal(first.namespace, "Outer.«Ops.and Data».Tree")
+  assert.equal(resolveName(first, "Tree"), tree)
+  assert.equal(first.conclusion, "Tree X → Option X")
+  assert.match(first.body, /^\| .empty => none[\s\S]*l.first$/)
+  assert.equal(flag.namespace, "Outer.«Ops.and Data»")
+  assert.deepEqual(flag.context, [])
+  assert.equal(flag.conclusion, "Nat → Prop")
+  assert.equal(flag.body, "| base : Flag 0\n  | step {n : Nat} (h : Flag n) : Flag (n + 1)")
+  assert.equal(base.name, "flagBase")
+  assert.equal(base.signature, ": Flag 0")
+  assert.equal(resolveName(base, "Flag"), flag)
+  assert.equal(step.name, "")
+  assert.equal(step.signature, "{n : Nat} [h : Flag n] : Flag (n + 1)")
+  assert.equal(step.body, ".step h")
+  assert.equal(example.namespace, "")
+  for (const d of ds) {
+    assert.equal(d.fields, undefined)
+    assert.ok(d.bodyStart && d.end)
+    assert.equal(source.slice(offset(source, d.bodyStart), offset(source, d.end)), d.body)
+    assert.ok(source.startsWith(d.name || d.signature, offset(source, d.position)))
+  }
+})
+
+test("instance attributes, priorities and where bodies do not spill into adjacent entries", () => {
+  const source = `@[to_dual]
+instance : Std.LawfulOrderSup α where
+  max_le_iff _ _ _ := max_le_iff
+/-- Original documentation. -/
+@[to_dual /-- Alternate documentation. -/]
+instance max_idem : Std.IdempotentOp (α := α) max where
+  idempotent := by simp
+theorem min_lt_max : min a b < max a b ↔ a ≠ b := inf_lt_sup
+local instance (priority := 100) [Inhabited X] : Inhabited (List X) where
+  default := []
+instance (priority : Nat) : Flag priority := by exact h
+example : True := by trivial
+example : True := by trivial`
+  const [anonymous, named, next, local, binder, left, right] = parseSource(source)
+  assert.equal(anonymous.name, "")
+  assert.equal(anonymous.body, "max_le_iff _ _ _ := max_le_iff")
+  assert.equal(named.kind, "instance")
+  assert.equal(named.name, "max_idem")
+  assert.equal(named.doc, "Original documentation.")
+  assert.match(named.code, /^@\[to_dual \/-- Alternate documentation/)
+  assert.equal(named.conclusion, "Std.IdempotentOp (α := α) max")
+  assert.equal(named.body, "idempotent := by simp")
+  assert.equal(named.steps[0].text, "simp")
+  assert.equal(named.steps[0].start.character, 19)
+  assert.equal(named.fields, undefined)
+  assert.equal(named.end?.line, 6)
+  assert.equal(next.name, "min_lt_max")
+  assert.equal(next.body, "inf_lt_sup")
+  assert.equal(local.signature, "[Inhabited X] : Inhabited (List X)")
+  assert.equal(local.body, "default := []")
+  assert.equal(binder.signature, "(priority : Nat) : Flag priority")
+  assert.equal(binder.steps[0].text, "exact h")
+  assert.equal(left.code, right.code)
+  assert.notDeepEqual(left.position, right.position)
+})
+
+test("explicit conclusions point at their first token in the original UTF-16 buffer", () => {
+  const source = [
+    "instance (priority := low) /- 🐈 -/ named (a : α) : /- 🍃 -/ C a where",
+    "  field := a",
+    "instance (priority := high) [C α] : -- comment",
+    "  /- 😺 -/ D α := build",
+    "opaque annotated.{u} (X : Type u) : Type u := X",
+    "theorem «a 🐈» : True := True.intro",
+    "class Law : Prop extends Base where",
+    "def inferred := (1 : Nat)",
+    "#check (1 : Nat)",
+    "def editing :",
+  ].join("\r\n")
+  const ds = parseSource(source)
+  assert.equal(ds.length, 8)
+  assert.equal(ds[2].name, "annotated")
+  assert.equal(ds[2].signature, "(X : Type u) : Type u")
+  for (const [i, expected] of ["C a", "D α", "Type u", "True", "Prop"].entries()) {
+    const d = ds[i]
+    assert.equal(d.conclusion, expected)
+    assert.ok(d.conclusionStart)
+    assert.ok(source.startsWith(expected, offset(source, d.conclusionStart)))
+  }
+  for (const d of ds.slice(5)) assert.equal(d.conclusionStart, undefined)
+})
+
+test("a mutual block keeps command-local context and restores its enclosing namespace", () => {
+  const source = `namespace Outer
+variable (n : Nat)
+opaque secret : Nat
+open Nat in
+mutual
+  partial def ping : Nat → Bool
+    | 0 => true
+    | n + 1
+        => pong n
+  partial def pong : Nat → Bool
+    | 0 | 1 => false
+    | n + 2 => ping n
+end
+example : True := True.intro
+end Outer
+example : True := by trivial`
+  const [secret, ping, pong, inside, outside] = parseSource(source)
+  assert.equal(secret.kind, "opaque")
+  assert.equal(secret.conclusion, "Nat")
+  assert.equal(secret.body, "")
+  assert.equal(ping.kind, "def")
+  assert.equal(ping.name, "ping")
+  assert.equal(ping.namespace, "Outer")
+  assert.deepEqual(ping.context, ["variable (n : Nat)", "open Nat"])
+  assert.deepEqual(pong.context, ping.context)
+  assert.equal(ping.body, "| 0 => true\n    | n + 1\n        => pong n")
+  assert.equal(pong.body, "| 0 | 1 => false\n    | n + 2 => ping n")
+  assert.equal(inside.namespace, "Outer")
+  assert.deepEqual(inside.context, ["variable (n : Nat)"])
+  assert.equal(resolveName(inside, "pong"), pong)
+  assert.equal(outside.namespace, "")
+  assert.deepEqual(outside.context, [])
+})
+
+test("strings, syntax quotations and nested attributes are not source declarations", () => {
+  const source = `namespace Real
+opaque text : String := r##"a " /-
+instance fake : False := sorry
+end
+"##
+macro_rules
+  | \`(m) => \`(command|
+    inductive Generated where
+      | x)
+/-- Kept. -/
+@[nested [one [two [three]]] "]"
+  instance]
+private opaque «value--🦋» : Nat := 2
+@[unfinished
+instance : Inhabited Nat := ⟨0⟩
+end Real
+example : True := by trivial`
+  const ds = parseSource(source)
+  assert.deepEqual(
+    ds.map((d) => d.name),
+    ["text", "«value--🦋»", "", ""],
+  )
+  assert.match(ds[0].body, /^r##"[\s\S]*"##$/)
+  assert.equal(ds[1].doc, "Kept.")
+  assert.match(ds[1].code, /^@\[nested/)
+  assert.equal(ds[1].body, "2")
+  assert.equal(ds[2].namespace, "Real")
+  assert.equal(ds[2].body, "⟨0⟩")
+  assert.equal(ds[3].namespace, "")
+})
+
+test("a multiline first equation is distinct from a match in the result type", () => {
+  const [equations, claim, next] = parseSource(`def choose : Option Nat → Nat
+  | some n
+      => n
+  | none => other
+where
+  other := 0
+example (b : Bool) : match b with | true => True | false => True := by cases b <;> trivial
+opaque next : Nat`)
+  assert.equal(equations.conclusion, "Option Nat → Nat")
+  assert.equal(equations.body, "| some n\n      => n\n  | none => other\nwhere\n  other := 0")
+  assert.equal(claim.conclusion, "match b with | true => True | false => True")
+  assert.equal(claim.body, "by cases b <;> trivial")
+  assert.equal(next.name, "next")
+})
+
 test("fields preserve parameters, parents, defaults and unsupported syntax without becoming proofs", () => {
   const source = `structure Pair (X : Type) extends Base X, Extra (X × X) where
   /-- First entry. -/

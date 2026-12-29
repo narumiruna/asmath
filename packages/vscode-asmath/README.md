@@ -26,6 +26,8 @@ Use desktop VS Code 1.146 or later. Install Lean 4 and make sure `lean` is on th
 
 - **Paper** shows definitions, abbreviations, theorems, lemmas, examples, structures and classes in source order. It introduces the objects and conditions of a statement and reuses supported notation from earlier declarations. Use **LaTeX** to view the main formula source. Click a line number to return to the editor.
 - **Proof Steps** shows the goals before and after the selected tactic. Use **Back to Paper** to return to your reading position.
+- The preview loads the cursor's declaration, the edited declaration and visible cards first. Cards keep their source order and numbering while other statements and proofs load.
+- Paper shows some inductive definitions by cases. After checking, a definition or instance that proves a proposition can have a **Proof** section. An example that produces data need not have one.
 - The preview follows the most recent eligible Lean editor. An edit or file switch hides the previous proof immediately. Switching to a non-Lean tab keeps the preview open.
 - Close the last tab for the source file to preview another visible Lean file or return to the empty page. Close the preview to stop its Lean server.
 

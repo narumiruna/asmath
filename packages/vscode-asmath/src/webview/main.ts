@@ -1,4 +1,5 @@
 import {
+  cardQueue,
   cardState,
   details,
   el,
@@ -19,6 +20,7 @@ type Slot = {
   card: HTMLElement
   entry?: Entry | null
   manuscript?: HTMLElement
+  canShowSteps?: boolean
   expanded?: ReturnType<typeof cardState>
   lastStep?: number
 }
@@ -46,10 +48,9 @@ paper.prepend(icon("M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1zM12 6v14"))
 const steps = button("Proof Steps", () => {
   if (selection) return
   const current = slots[snapshot.cursor]
-  const target =
-    current?.entry?.steps.length || current?.manuscript
-      ? current
-      : (slots.find((s) => s.entry?.steps.length) ?? slots.find((s) => s.manuscript))
+  const target = current?.canShowSteps
+    ? current
+    : (slots.find((s) => s.entry?.steps.length) ?? slots.find((s) => s.canShowSteps))
   if (target) openSteps(slots.indexOf(target))
 })
 steps.prepend(
@@ -95,11 +96,7 @@ type Selection = {
   goals: HTMLElement
 }
 let selection: Selection | undefined
-const numbers = new Map<string, number>()
-let requested = 0
-let rendered = 0
-let nextProof = 0
-let pendingProofs = 0
+let queue: ReturnType<typeof cardQueue> | undefined
 
 function showMode() {
   paper.ariaPressed = String(!selection)
@@ -269,6 +266,7 @@ function markCursor(index: number) {
 function update(data: Snapshot) {
   if (snapshot && data.revision <= snapshot.revision) return
   const same = snapshot?.name === data.name
+  queue?.stop()
   openPaper(false)
   const heights = same ? slots.map((s) => s.card.offsetHeight) : []
   slots = data.labels.map((label, index) => {
@@ -288,22 +286,26 @@ function update(data: Snapshot) {
   cards.replaceChildren(...slots.map((s) => s.card))
   if (!same) main.scrollTop = 0
   steps.disabled = true
-  numbers.clear()
-  requested = rendered = nextProof = pendingProofs = 0
-  load()
+  queue = cardQueue(
+    main,
+    cards,
+    data,
+    (type: "entry" | "paper", index: number) =>
+      host.postMessage({ type, revision: data.revision, index }),
+    render,
+  )
 }
 
-function render(index: number) {
+function render(index: number, entry: Entry | null, number?: number) {
   const slot = slots[index]
-  const { card, entry } = slot
+  slot.entry = entry
+  const { card } = slot
   if (!entry) {
     card.replaceChildren(
       el("code", snapshot.labels[index]),
       el("p", "Could not load this declaration.", "bad"),
     )
   } else {
-    const number = (numbers.get(entry.kind) ?? 0) + 1
-    numbers.set(entry.kind, number)
     const hint = proofHint(snapshot.status)
     slot.manuscript = renderCard(card, entry, number, hint, () => openSteps(index), slot.expanded)
     card.querySelector(".sources")?.remove()
@@ -312,25 +314,12 @@ function render(index: number) {
     const jump = card.querySelector<HTMLButtonElement>(".show-steps")
     if (jump) {
       jump.disabled = snapshot.status !== "checked"
-      if (!jump.disabled) steps.disabled = false
+      slot.canShowSteps = !jump.disabled
+      if (slot.canShowSteps) steps.disabled = false
     }
   }
   if (!slot.manuscript || snapshot.status !== "checked") card.style.minHeight = ""
-}
-
-// Bound both the out-of-order statement buffer and simultaneous Lean proof traces.
-function load() {
-  while (slots[rendered]?.entry !== undefined) render(rendered++)
-  while (requested < slots.length && requested < rendered + 4) {
-    host.postMessage({ type: "entry", revision: snapshot.revision, index: requested++ })
-  }
-  if (snapshot.status !== "checked") return
-  while (nextProof < rendered && pendingProofs < 2) {
-    const index = nextProof++
-    if (!slots[index].manuscript) continue
-    pendingProofs++
-    host.postMessage({ type: "paper", revision: snapshot.revision, index })
-  }
+  return slot.manuscript
 }
 
 window.addEventListener("message", ({ data }: MessageEvent<Message>) => {
@@ -338,6 +327,7 @@ window.addEventListener("message", ({ data }: MessageEvent<Message>) => {
   if (data.type === "invalidate") {
     if (snapshot && data.revision <= snapshot.revision) return
     invalidated = data.revision
+    queue?.stop()
     openPaper(false)
     main.setAttribute("aria-busy", "true")
     steps.disabled = true
@@ -347,13 +337,15 @@ window.addEventListener("message", ({ data }: MessageEvent<Message>) => {
   }
   if (data.type === "state") return update(data)
   if (data.revision !== snapshot?.revision) return
-  if (data.type === "cursor") return markCursor(data.cursor)
+  if (data.type === "cursor") {
+    markCursor(data.cursor)
+    return queue?.focus(data.cursor)
+  }
   const slot = slots[data.index]
   if (!slot) return
   if (data.type === "goals") return showGoals(data)
-  if (data.type === "entry") slot.entry = data.entry
-  else if (data.type === "paper" && slot.manuscript) {
-    pendingProofs--
+  if (data.type === "entry") return queue?.entry(data.index, data.entry)
+  if (data.type === "paper" && slot.manuscript && queue?.paper(data.index)) {
     if (data.paper) {
       const { blocks, reason } = data.paper
       renderManuscript(slot.manuscript, slot.entry, { blocks, reason }, (step: number) =>
@@ -362,7 +354,6 @@ window.addEventListener("message", ({ data }: MessageEvent<Message>) => {
     } else slot.manuscript.replaceChildren(el("p", "Could not load this proof.", "bad"))
     slot.card.style.minHeight = ""
   }
-  load()
 })
 
 showMode()

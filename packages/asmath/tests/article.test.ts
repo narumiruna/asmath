@@ -216,6 +216,78 @@ test("Optimlib: a definition, theorem and example read as one article after chec
   assert.doesNotMatch(JSON.stringify(proof), /f\(0\) = 0|global minimizer/)
 })
 
+test("library articles follow unsaved definitions, assumptions and both directions of a proof", {
+  skip,
+}, async (t) => {
+  let ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(project, (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  async function show(file: string, code: string, invalid = false) {
+    const previous = doc.state.version
+    ready = Promise.withResolvers<DocumentState>()
+    doc.show({ name: file, path: join(project, file), code }, true)
+    assert.equal(await doc.paper(previous, 0), undefined)
+    const { status, error, diagnostics, labels, version } = await ready.promise
+    assert.equal(status, "checked", error)
+    assert.equal(
+      diagnostics.some((d) => d.severity === 1),
+      invalid,
+      JSON.stringify(diagnostics),
+    )
+    return async (name: string, reason?: RegExp) => {
+      const i = labels.indexOf(name)
+      const entry = await doc.entry(version, i)
+      assert.ok(entry, name)
+      const proof = await doc.paper(version, i)
+      if (invalid) {
+        assert.deepEqual(proof?.blocks, [])
+        return ""
+      }
+      if (reason) {
+        assert.ok(entry.hasProof, name)
+        assert.match(article(proof?.blocks), reason, name)
+      }
+      return article(entry.paragraphs)
+    }
+  }
+  const basic = "Optimlib/Problem/Basic.lean"
+  const original = await readFile(join(project, basic), "utf8")
+  for (const label of ["cost", "optimalValue"]) {
+    const read = await show(basic, original.replaceAll("optimalValue", label))
+    assert.match(await read(label), /infimum in the extended real line/)
+    await read(`${label}_empty`, /Every extended real number.*lower bound.*greatest/s)
+    await read(`le_${label}_iff`, /Conversely.*greatest lower bound/)
+    await read(`mem_minimizers_iff_${label}`, /feasible.*lower bound.*Conversely.*minimality/s)
+  }
+  const minmax = `${mathlib}/Order/MinMax.lean`
+  const order = await readFile(join(project, minmax), "utf8")
+  const changed = order.replace("(hf : MonotoneOn f s)", "(hf : AntitoneOn f s)")
+  assert.notEqual(changed, order)
+  const invalid = await show(minmax, changed, true)
+  await invalid("MonotoneOn.map_max")
+  const ordered = await show(minmax, order)
+  assert.match(
+    await ordered("MonotoneOn.map_max", /a \\le b.*b \\le a.*monotonicity.*If .*If /s),
+    /nondecreasing.*on/,
+  )
+  await ordered("min_cases", /linear order.*minimum/s)
+  await ordered("max_idem", /reflexivity/)
+  const tree = "Optimlib/Algorithm/BranchAndBound.lean"
+  const branching = await show(tree, await readFile(join(project, tree), "utf8"))
+  assert.match(await branching("BranchTree"), /split/)
+  assert.match(
+    await branching("points"),
+    /empty.*singleton.*union of .*points.*\(l\).*points.*\(r\)/s,
+  )
+  assert.match(
+    await branching("ValidBounds"),
+    /b \\le f\(x\).*for every.*\\cup.*ValidBounds.*ValidBounds/s,
+  )
+  await branching("points_finite", /empty.*singleton.*induction hypotheses.*union is finite/s)
+})
+
 test("Optimlib and Mathlib: retain the original eleven proofs and check the new reasons", {
   skip,
 }, async (t) => {
@@ -253,6 +325,12 @@ test("Optimlib and Mathlib: retain the original eleven proofs and check the new 
     await basic(name)
   await basic("optimalValue_le", /infimum/)
   await basic("eq_of_mem_minimizers", /two inequalities/)
+  const expansion = await load("Optimlib/Analysis/RightExpansion")
+  await expansion("neg", /coefficient by coefficient/)
+  const shortStep = await load("Optimlib/Algorithm/InteriorPoint/ShortStep")
+  await shortStep("tendsto_gap", /geometric sequence.*fixed factor/s)
+  const tangent = await load("OptimlibTest/PreimageTangent")
+  await tangent("square_zero_derivative", /power rule.*zero linear map/s)
   const existence = await load("Optimlib/Problem/Existence")
   await existence(
     "minimizers_nonempty_of_isCompact_sublevel",

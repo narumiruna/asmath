@@ -16,8 +16,17 @@ export type Declaration = {
   body: string
   bodyStart?: Position
   conclusion?: string
+  conclusionStart?: Position
   code: string
   steps: Step[]
+}
+
+// Comments, command keywords and delimiters inside these tokens are inert.
+const literal =
+  /'(?:\\.|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
+
+function maskLiterals(text: string) {
+  return text.replace(literal, (str) => "x".repeat(str.length))
 }
 
 // Keep offsets in UTF-16 code units, the coordinate system used by LSP.
@@ -26,13 +35,10 @@ function maskComments(source: string) {
   const docs = new Map<number, string>()
   let comment = 0
   let depth = 0
-  let quoted = false
+  const skip = new RegExp(literal.source, "uy")
   for (let i = 0; i < source.length; i++) {
-    if (quoted) {
-      if (source[i] === "\\") i++
-      else if (source[i] === '"') quoted = false
-    } else if (!depth && source.startsWith(`'"'`, i)) i += 2
-    else if (!depth && source[i] === '"') quoted = true
+    skip.lastIndex = i
+    if (!depth && skip.test(source)) i = skip.lastIndex - 1
     else if (!depth && source.startsWith("--", i)) {
       while (i < source.length && source[i] !== "\n") chars[i++] = " "
     } else if (source.startsWith("/-", i)) {
@@ -76,8 +82,8 @@ type Locate = (offset: number) => Position
 // field, equation, tactic, etc. Keep offsets into the original buffer.
 function* topLevel(text: string) {
   let depth = 0
-  for (const token of text.matchAll(
-    /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|<;>|[()[\]{}⟨⟩⦃⦄;\n,]|:=?|\b(?:extends|where|let)\b|(?<!\S)\|(?=\s[^\n]*=>)/g,
+  for (const token of maskLiterals(text).matchAll(
+    /<;>|[()[\]{}⟨⟩⦃⦄;\n,↦]|:=?|=>|(?<![\p{L}\p{M}\p{N}_'.])(?:extends|where|let|match|fun)(?![\p{L}\p{M}\p{N}_'.])|(?<!\S)\|(?![|>])/gu,
   )) {
     const t = token[0]
     if ("([{⟨⦃".includes(t)) depth++
@@ -126,16 +132,37 @@ function proofSteps(body: string, offset: number, position: Locate) {
   return steps
 }
 
-// Attributes may contain nested brackets and multi-line documentation.
-// A dangling attribute still ends the previous declaration.
+// A syntax quotation can contain an entire command. Attributes can contain
+// nested lists. Only hide closed groups, so drafts don't hide later declarations.
+function maskGroups(text: string, prefix: "@[" | "`(") {
+  const close = prefix === "@[" ? "]" : ")"
+  let masked = ""
+  let start = 0
+  for (let i = text.indexOf(prefix); i >= 0; i = text.indexOf(prefix, start)) {
+    let end = i + 2
+    let depth = 1
+    while (depth && end < text.length) {
+      if (text[end] === prefix[1]) depth++
+      if (text[end] === close) depth--
+      end++
+    }
+    if (depth) break
+    masked += text.slice(start, i + 2) + "x".repeat(end - i - 3) + close
+    start = end
+  }
+  return masked + text.slice(start)
+}
+
 const command =
-  /(?:^[ \t]*|(?<=\bin)[ \t]+)(?:@\[(?:[^[\]]|\[[^[\]]*\])*\]\s*)*(?:(?:private|protected|public|noncomputable|unsafe|partial|local|scoped)\s+)*(class\s+inductive\b|(?:theorem|lemma|def|abbrev|example|axiom|def_wanted|proof_wanted|variables?|notation|infix[lr]?|prefix|postfix|namespace|section|end|open|import|attribute|set_option|include|omit|instance|structure|inductive|class|syntax|macro|alias|export|universes?|deriving|#\w+)\b|(?<=^)@\[)/gm
+  /(?:^[ \t]*|(?<=\bin)[ \t]+)(?:@\[x*\]\s*)*(?:(?:private|protected|public|noncomputable|unsafe|partial|meta|local|scoped)\s+)*(class\s+inductive|theorem|lemma|def|abbrev|example|axiom|opaque|def_wanted|proof_wanted|variables?|notation|infix[lr]?|prefix|postfix|namespace|section|mutual|end|open|import|attribute|set_option|include|omit|instance|structure|inductive|class|syntax|macro|macro_rules|elab|elab_rules|run_cmd|alias|export|universes?|deriving|#\w+)(?![\p{L}\p{M}\p{N}_'.])|^(@\[)/gmu
 const declaration =
-  /^(theorem|lemma|def|abbrev|example|axiom|def_wanted|proof_wanted|structure|class)$/
+  /^(theorem|lemma|def|abbrev|example|axiom|opaque|def_wanted|proof_wanted|structure|class|inductive|class inductive|instance)$/
 const contextual = /^(variables?|notation|infix[lr]?|prefix|postfix|include|omit|open)$/
 
-function headerParts(header: string, record: boolean) {
+function headerParts(header: string, record: boolean, inductive = false) {
   let lets = 0
+  let pipe = -1
+  let patterns = true
   let colon = -1
   let boundary = header.length
   let body = boundary
@@ -145,18 +172,31 @@ function headerParts(header: string, record: boolean) {
     if (t[0] === ":" && colon < 0 && parent < 0) colon = t.index
     else if (t[0] === "let") lets++
     else if (t[0] === ":=" && lets) lets--
-    else if (record && t[0] === "extends") {
+    else if (t[0] === "match" || t[0] === "fun") {
+      // A pattern match in the type is not the declaration's equations.
+      patterns = false
+    } else if (patterns && t[0] === "|") {
+      if (inductive) {
+        boundary = body = t.index
+        break
+      }
+      if (pipe < 0) pipe = t.index
+    } else if (patterns && pipe >= 0 && (t[0] === "=>" || t[0] === "↦")) {
+      // Patterns may span lines or share a right-hand side.
+      boundary = body = pipe
+      break
+    } else if (record && t[0] === "extends") {
       boundary = t.index
       parent = t.index + t[0].length
     } else if (parent >= 0 && t[0] === ",") {
       parents.push(header.slice(parent, t.index).trim())
       parent = t.index + 1
-    } else if (t[0] === ":=" || t[0] === "where" || t[0] === "|") {
+    } else if (t[0] === ":=" || t[0] === "where") {
       if (parent >= 0) {
         parents.push(header.slice(parent, t.index).trim())
         parent = -1
       } else boundary = t.index
-      body = t.index + (t[0] === "|" ? 0 : t[0].length)
+      body = t.index + t[0].length
       break
     }
   }
@@ -199,6 +239,12 @@ function recordFields(body: string, offset: number, position: Locate) {
   return fields
 }
 
+// Quoted components may contain spaces and dots. The universe suffix .{u}
+// is not part of the name used for lookup or the mathematical signature.
+function nameParts(text: string) {
+  return Array.from(text.matchAll(/(?:^|\.)(«[^»]*»|[^\s.:«({⦃[]+)/gy), (m) => m[1])
+}
+
 export function parseSource(source: string): Declaration[] {
   const { clean, docs } = maskComments(source)
   const lines = [0]
@@ -217,29 +263,29 @@ export function parseSource(source: string): Declaration[] {
   let namespace = ""
   const scopes: { context: string[]; namespace: string }[] = []
   let local: string[] = []
-  const commands = [
-    ...clean
-      .replace(/'"'|"(?:\\[\s\S]|[^"\\])*"/g, (str) => "x".repeat(str.length))
-      .matchAll(command),
-  ]
+  const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
   const names = new Map<string, Declaration[]>()
   for (const [i, match] of commands.entries()) {
-    const kind = match[1]
+    const kind = (match[1] ?? match[2]).replace(/\s+/, " ")
     const start = match.index
     const end = commands[i + 1]?.index ?? clean.length
     const code = clean.slice(start, end).trimEnd()
-    const rest = code.slice(match[0].length).trimStart()
+    let rest = code.slice(match[0].length).trimStart()
     if (contextual.test(kind) && /\s+in$/.test(code)) {
       local.push(code.replace(/\s+in$/, "").trim())
       continue
     }
-    if (kind === "set_option" && /\s+in$/.test(code)) continue
+    if ((kind === "set_option" || kind === "attribute") && /\s+in$/.test(code)) continue
     const visible = local.length ? [...context, ...local] : context
     local = []
-    if (kind === "section") scopes.push({ context, namespace })
+    if (kind === "section" || kind === "mutual") {
+      scopes.push({ context, namespace })
+      context = visible
+    }
     if (kind === "namespace" || kind === "end") {
-      for (const part of rest.split(/\s/)[0].split(".")) {
+      const path = nameParts(rest)
+      for (const part of path.length ? path : [""]) {
         if (kind === "namespace") {
           scopes.push({ context, namespace })
           namespace = qualify(namespace, part)
@@ -253,10 +299,11 @@ export function parseSource(source: string): Declaration[] {
     if (contextual.test(kind)) context = [...context, code.trim()]
     if (!declaration.test(kind) && kind !== "#check") continue
     const check = kind === "#check"
-    const name =
-      kind === "example" || check ? "" : (rest.match(/^(?:«[^»]*»|[^\s({[:]+)/)?.[0] ?? "")
+    if (kind === "instance") rest = rest.replace(/^\(\s*priority\s*:=\s*[^()]+\)\s*/, "")
+    const name = kind === "example" || check ? "" : nameParts(rest).join(".")
+    const header = rest.slice(name.length).replace(/^\.\{[^{}]*\}/, "")
     const record = kind === "structure" || kind === "class"
-    const parts = headerParts(rest.slice(name.length), record)
+    const parts = headerParts(header, record, kind.endsWith("inductive"))
     const finish = start + code.length
     const bodyStart = finish - parts.body.length
     let docEnd = start
@@ -271,10 +318,20 @@ export function parseSource(source: string): Declaration[] {
       end: position(finish),
       signature: check ? rest : parts.signature,
       conclusion: check ? undefined : parts.conclusion,
+      conclusionStart:
+        !check && parts.conclusion
+          ? position(finish - header.slice(parts.colon + 1).trimStart().length)
+          : undefined,
       code: source.slice(start, finish),
       body: record || check ? "" : parts.body,
       bodyStart: record || check ? undefined : position(bodyStart),
       steps: record || check ? [] : proofSteps(parts.body, bodyStart, position),
+    }
+    // A single tactic-valued field has its own initial goal, starting after :=.
+    if (kind === "instance" && !/\n\s*[\p{L}_][\p{L}\p{N}_']*\s*:=/u.test(d.body)) {
+      const field = d.body.match(/^[\p{L}_][\p{L}\p{N}_']*\s*:=\s*(?=by\b)/u)
+      if (field)
+        d.steps = proofSteps(d.body.slice(field[0].length), bodyStart + field[0].length, position)
     }
     if (record) {
       d.parents = parts.parents
@@ -308,6 +365,14 @@ export function parseSource(source: string): Declaration[] {
 
 // Keep a single name index per buffer, outside the serializable declarations.
 const files = new WeakMap<Declaration, Map<string, Declaration[]>>()
+
+// Treat a checked proof-bearing definition as a claim without losing its scope.
+export function asClaim(d: Declaration) {
+  const claim = { ...d, kind: "theorem" }
+  const names = files.get(d)
+  if (names) files.set(claim, names)
+  return claim
+}
 
 function qualify(namespace: string, name: string) {
   if (name.startsWith("_root_.")) return name.slice(7)
@@ -344,7 +409,7 @@ function matches(d: Declaration, name: string) {
   if (name.startsWith("_root_.")) return prior(name.slice(7))
   // A declaration in the current namespace shadows those in its parents.
   function local(key: string) {
-    for (let ns = d.namespace; ns; ns = ns.split(".").slice(0, -1).join(".")) {
+    for (let ns = d.namespace; ns; ns = nameParts(ns).slice(0, -1).join(".")) {
       const candidates = prior(qualify(ns, key))
       if (candidates.length) return candidates
     }

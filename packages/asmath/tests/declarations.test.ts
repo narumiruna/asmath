@@ -274,6 +274,42 @@ example (s : V) : s = s := rfl`)
   assert.match(result, /\\max.*\\min.* = \\min.*\\max.*\\max/)
 })
 
+test("monotonicity keeps the actual domain, order direction, and membership assumptions", () => {
+  const variables = `variable {α β : Type w} [LinearOrder α] [LinearOrder β]
+variable {g : α → β} {T : Set α} {u v : α}`
+  for (const [property, direction] of [
+    ["Monotone", "nondecreasing"],
+    ["Antitone", "nonincreasing"],
+  ]) {
+    const [local, global] = parseSource(`${variables}
+theorem sample (h : ${property}On g T) (hu : u ∈ T) (hv : v ∈ T) : g u = g u := rfl
+example (h : ${property} g) : g u = g u := rfl`)
+    const expected = `Suppose that g is ${direction} on T, u \\in T, and v \\in T.`
+    assert.ok(text(local).includes(expected))
+    const hover = `\`\`\`lean\nsample {α β : Type w} [LinearOrder α] [LinearOrder β] {g : α → β} {T : Set α} {u v : α} (h : ${property}On g T) (hu : u ∈ T) (hv : v ∈ T) : g u = g u\n\`\`\``
+    assert.ok(text(local, hover).includes(expected))
+    assert.ok(text(global).includes(`Suppose that g is ${direction} on α.`))
+  }
+})
+
+test("an overloaded name, shadowed function, or different set type cannot justify monotonicity", () => {
+  const s = "example (f : ℕ → ℕ) (s : Set ℕ) (h : MonotoneOn f s) : True := trivial"
+  for (const change of [
+    `def MonotoneOn (g : ℕ → ℕ) (s : Set ℕ) := False\n${s}`,
+    `local notation "MonotoneOn" => AntitoneOn\n${s}`,
+    s.replace("(h :", "(MonotoneOn : (ℕ → ℕ) → Set ℕ → Prop) (h :"),
+    s.replace("(h :", "(f : ℕ) (h :"),
+    s.replace("Set ℕ", "Set ℝ"),
+    s.replace("f s)", "f)"),
+  ]) {
+    const d = parseSource(change).at(-1)
+    assert.ok(d)
+    assert.doesNotMatch(text(d), /nondecreasing|nonincreasing/)
+  }
+  const [d] = parseSource(s.replace(": True", "(f : ℕ) : True"))
+  assert.match(text(d), /Suppose that f' is nondecreasing on s/)
+})
+
 test("referenced instances keep their names even when the class also describes the space", () => {
   const [named, order, unused] = parseSource(`example (α : Type) [i : Inhabited α] (x : α)
     (h : x = i.default) : x = i.default := h

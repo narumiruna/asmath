@@ -1,4 +1,5 @@
 import {
+  cardQueue,
   cardState,
   details,
   el,
@@ -20,6 +21,7 @@ const proof = $("#proof")
 const declarations = new Map()
 const entries = new Map()
 let snapshot
+let queue
 let returnTo
 let mode = "paper"
 let step = 0
@@ -28,6 +30,7 @@ let reading = new AbortController()
 
 function cancelReads() {
   stepRequest++
+  queue?.stop()
   reading.abort()
   reading = new AbortController()
   entries.clear()
@@ -42,23 +45,16 @@ setupFiles(async (path) => {
     throw Error("Could not change source")
   }
 })
-async function getEntry(index, suffix = "") {
+async function getEntry(index, suffix = "", signal = reading.signal) {
   const url = `entry/${snapshot.version}/${index}${suffix}`
-  const response = await fetch(url, { signal: reading.signal })
+  const response = await fetch(url, { signal })
   if (!response.ok) throw Error("Preview changed")
   return response.json()
 }
-function declaration(index) {
-  if (!entries.has(index)) entries.set(index, getEntry(index))
-  return entries.get(index)
-}
-
-async function loadCards(changed) {
+function loadCards(changed) {
   const { signal } = reading
   const { labels, status } = snapshot
   const hint = proofHint(status, snapshot.checkHint)
-  const numbers = new Map()
-  const proofs = []
   while (cards.childElementCount > labels.length) cards.lastElementChild.remove()
   // Keep layout and disclosure choices, never the previous version's content or links.
   const heights = changed ? [...cards.children].map((card) => card.offsetHeight) : []
@@ -75,41 +71,45 @@ async function loadCards(changed) {
     return { card, expanded }
   })
 
-  // Show statements in source order before starting expensive Lean proof traces.
-  for (let start = 0; start < slots.length; start += 4) {
-    const batch = slots.slice(start, start + 4)
-    const items = batch.map((_, i) => declaration(start + i).catch(() => undefined))
-    for (const [i, { card, expanded }] of batch.entries()) {
-      const entry = await items[i]
-      if (signal.aborted) return
+  function render(index, entry, number) {
+    const { card, expanded } = slots[index]
+    entries.set(index, entry)
+    if (!entry) {
       card.style.minHeight = ""
-      const index = start + i
-      if (!entry) {
-        card.replaceChildren(
-          el("code", labels[index]),
-          el("p", "Could not load this declaration.", "bad"),
-        )
-        continue
-      }
-      const number = (numbers.get(entry.kind) || 0) + 1
-      numbers.set(entry.kind, number)
-      const jump = (n) => openSteps(index, n)
-      const section = renderCard(card, entry, number, hint, jump, expanded)
-      if (section && status === "checked")
-        proofs.push(async () => {
-          try {
-            const result = await getEntry(index, "/paper")
-            if (!signal.aborted) renderManuscript(section, entry, result, jump)
-          } catch {
-            if (!signal.aborted)
-              section.replaceChildren(el("p", "Could not load this proof.", "bad"))
-          }
-        })
+      card.replaceChildren(
+        el("code", labels[index]),
+        el("p", "Could not load this declaration.", "bad"),
+      )
+      return
     }
+    const jump = (n) => openSteps(index, n)
+    const section = renderCard(card, entry, number, hint, jump, expanded)
+    if (!section || status !== "checked") card.style.minHeight = ""
+    slots[index].section = section
+    return section
   }
-  for (let i = 0; !signal.aborted && i < proofs.length; i += 2) {
-    await Promise.all(proofs.slice(i, i + 2).map((load) => load()))
+  function request(type, index) {
+    const controller = type === "entry" ? new AbortController() : undefined
+    void read(type, index, controller?.signal ?? signal)
+    return controller
   }
+  async function read(type, index, active) {
+    const item = await getEntry(index, type === "entry" ? "" : "/paper", active).catch(() => null)
+    // An interrupted entry may already have a new request for this same index.
+    if (active.aborted) return
+    if (type === "entry") {
+      queue.entry(index, item)
+      if (!proof.hidden && picker.selectedIndex === index) void loadSteps()
+      return
+    }
+    if (!queue.paper(index)) return
+    const { card, section } = slots[index]
+    if (item) renderManuscript(section, entries.get(index), item, (n) => openSteps(index, n))
+    else section.replaceChildren(el("p", "Could not load this proof.", "bad"))
+    card.style.minHeight = ""
+  }
+  const cursor = proof.hidden ? undefined : picker.selectedIndex
+  queue = cardQueue(main, cards, { ...snapshot, cursor }, request, render)
 }
 
 const reasons = new Map(
@@ -169,15 +169,13 @@ async function loadSteps(focus = false) {
   const id = ++stepRequest
   const index = picker.selectedIndex
   proof.replaceChildren(el("p", "Reading declaration…", "hint"))
-  let entry
-  try {
-    entry = await declaration(index)
-  } catch {
-    if (id === stepRequest)
-      proof.replaceChildren(el("p", "Could not load this declaration.", "bad"))
+  queue.focus(index)
+  if (!entries.has(index)) return
+  const entry = entries.get(index)
+  if (!entry) {
+    proof.replaceChildren(el("p", "Could not load this declaration.", "bad"))
     return
   }
-  if (id !== stepRequest) return
   const view = el("div", "", "step-view")
   const backToPaper = el("button", "← Back to Paper", "back")
   backToPaper.onclick = openPaper
@@ -263,6 +261,7 @@ function openPaper() {
   const index = picker.selectedIndex
   mode = "paper"
   stepRequest++
+  queue?.focus(undefined)
   showMode()
   const card = cards.children[index]
   if (!card) return
@@ -352,7 +351,7 @@ function update(data) {
   else if (selected && data.labels.includes(selected)) picker.value = selected
   if (!same || selected !== picker.value) step = 0
   showMode()
-  void loadCards(changed)
+  loadCards(changed)
   if (!proof.hidden) void loadSteps()
 }
 const events = new EventSource("events")

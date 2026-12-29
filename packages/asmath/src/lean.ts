@@ -173,12 +173,17 @@ export class LeanClient {
     return result
   }
 
+  // The same cursor may describe an identifier, its receiver, or the whole
+  // application. Proof evidence needs Lean's range as well as the markdown.
+  hoverInfo(position: Position, version: number) {
+    return this.query<{
+      contents: { value: string }
+      range?: { start: Position; end: Position }
+    }>("textDocument/hover", position, version)
+  }
+
   async hover(position: Position, version: number): Promise<string | null> {
-    const result = await this.query<{ contents: { value: string } }>(
-      "textDocument/hover",
-      position,
-      version,
-    )
+    const result = await this.hoverInfo(position, version)
     return result?.contents.value ?? null
   }
 
