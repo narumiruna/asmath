@@ -118,6 +118,67 @@ To add a package:
 
 Each package extends [`tsconfig.base.json`](tsconfig.base.json).
 
+## Try the Lean order experiment
+
+[`packages/asmath-lean`](packages/asmath-lean) is a standalone Lake project, not an npm
+workspace. It reads trusted Lean source from stdin and returns JSON for named theorem
+conclusions and selected proof steps. TypeScript renders the supported cases.
+This experiment does not change the CLI or live previews.
+
+From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
+Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,
+`Mathlib.Order.Disjoint`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
+`Mathlib.Algebra.Order.Ring.Nat` and `Mathlib.Tactic.GCongr` in that checkout first.
+Replace the checkout path as needed:
+
+```sh
+asmath_root="$PWD"
+(cd packages/asmath-lean && lake build)
+(cd ~/src/mathlib4 && node --test "$asmath_root/packages/asmath/tests/ir.test.ts")
+```
+
+The integration tests print [sample conclusions](packages/asmath-lean/Tests/Order.lean)
+and [proof explanations](packages/asmath-lean/Tests/Proof.lean). They skip outside
+a Mathlib checkout. For inequalities, Lean inspects the proof term. It reports
+a direct hypothesis or a tree of transitivity and [addition steps](packages/asmath-lean/Tests/Mixed.lean).
+For natural numbers, the experiment distinguishes adding a common quantity on
+the left or right from adding two inequalities. It checks the order, addition
+and numeral instances, including on aliases of `Nat`. TypeScript checks that
+each step connects its premises to its conclusion, then explains each intermediate
+inequality before using it. For example, `le_trans (le_trans ab bc) cd` derives
+`a ≤ c` first, while `le_trans ab (le_trans bc cd)` derives `b ≤ d` first.
+
+The [tactic examples](packages/asmath-lean/Tests/Tactics.lean) compare proofs of the
+same statement. The experiment uses the resolved lemmas, not the tactic names.
+For example, `gcongr` can prove a common summand unchanged by reflexivity.
+For selected [arithmetic certificates](packages/asmath-lean/Tests/Arithmetic.lean)
+from `omega`, the experiment follows the proof of contradiction to the inequalities
+it uses. Lean and TypeScript independently check the weighted sums and integer
+rounding steps. A contradiction requires all variables to cancel and a strictly
+impossible constant inequality to remain. This summarizes the certificate, not
+the tactic script. A certificate can use a proved inequality or establish a
+premise of a later step. In either case the explanation gives the intermediate
+result before using it.
+
+The experiment expands local `have` bindings and [theorem references](packages/asmath-lean/Tests/References.lean)
+when Lean supplies a proof body. It substitutes the actual arguments and keeps
+the name of each expanded theorem. In a Lean `module`, a regular import can hide
+the proof body. The tests compare this case with `import all` of the defining
+module. The extractor never changes the imports.
+
+For example, `usingTrans` and `usingGiven` pass different functions to the
+same theorem. The first uses transitivity. The second ignores both arguments
+and returns a hypothesis. If the function itself is a parameter, as in
+`passingThrough`, its type does not say which proof it implements. The module
+test also compiles two versions of one theorem. Their public `.olean` files are
+byte-identical despite the different proofs. The public file alone cannot
+recover those steps. Keep the matching build artifacts, including
+`.olean.private`, or use the original source.
+
+The extractor omits the proof explanation if a branch is unsupported or the
+expanded proof exceeds 64 steps. This limit includes rule applications and
+arithmetic constraint nodes across all branches.
+
 ## Replay trusted Lean sources
 
 Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `1dc357b` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.

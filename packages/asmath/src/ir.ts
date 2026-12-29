@@ -1,0 +1,192 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { resolve } from "node:path"
+import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
+import {
+  expression,
+  type Hypothesis,
+  inequality,
+  type Operand,
+  type Pair,
+  pair,
+} from "./ir-terms.ts"
+
+const kinds = ["leastUpperBound", "greatestLowerBound", "meetEqBot", "disjoint"] as const
+
+type Premise = Hypothesis | { args: Pair; proof: Step }
+type Step =
+  | { rule: "transitivity" | "addBoth"; premises: [Premise, Premise] }
+  | { rule: "addLeft" | "addRight"; premises: [Premise] }
+  | { rule: "reference"; theorem: string; premises: [Premise] }
+  | Arithmetic<Premise>
+type Proof = Step | { rule: "assumption"; premises: [Hypothesis] }
+
+type Conclusion = { name: string } & (
+  | { kind: (typeof kinds)[number]; args: [string, string] }
+  | { kind: "le"; args: Pair; proof?: Proof }
+  | { kind: "unsupported"; args: [] }
+)
+
+function summands(value: Operand) {
+  assert(typeof value === "object" && "add" in value)
+  return value.add
+}
+
+function decodePremise(value: unknown, spend: () => void): Premise {
+  assert(value && typeof value === "object" && "args" in value)
+  const args = pair(value.args)
+  if ("proof" in value) {
+    assert(!("name" in value))
+    const proof = decodeProof(value.proof, args, spend)
+    assert(proof.rule !== "assumption")
+    return { args, proof }
+  }
+  assert("name" in value && typeof value.name === "string")
+  return { name: value.name, args }
+}
+
+function decodeProof(value: unknown, goal: Pair, spend: () => void): Proof {
+  assert(value && typeof value === "object" && "rule" in value)
+  const { rule } = value
+  const premise = (v: unknown) => decodePremise(v, spend)
+  if (rule !== "assumption") spend()
+  if (rule === "sumContradiction") {
+    assert("certificate" in value && !("premises" in value))
+    return decodeArithmetic(value.certificate, goal, premise, spend)
+  }
+  assert("premises" in value && Array.isArray(value.premises))
+  const { premises } = value
+  if (rule === "assumption") {
+    assert.equal(premises.length, 1)
+    const fact = premise(premises[0])
+    assert("name" in fact)
+    assert.deepEqual(fact.args, goal)
+    return { rule, premises: [fact] }
+  }
+  if (rule === "reference") {
+    assert("theorem" in value && typeof value.theorem === "string" && value.theorem.length > 0)
+    assert.equal(premises.length, 1)
+    const body = premise(premises[0])
+    assert.deepEqual(body.args, goal)
+    return { rule, theorem: value.theorem, premises: [body] }
+  }
+  if (rule === "addLeft" || rule === "addRight") {
+    assert.equal(premises.length, 1)
+    const fact = premise(premises[0])
+    const [left, right] = goal.map(summands)
+    const fixed = rule === "addLeft" ? 0 : 1
+    assert.deepEqual(left[fixed], right[fixed])
+    assert.deepEqual([left[1 - fixed], right[1 - fixed]], fact.args)
+    return { rule, premises: [fact] }
+  }
+  assert(rule === "transitivity" || rule === "addBoth")
+  assert.equal(premises.length, 2)
+  const [first, second] = premises.map(premise)
+  if (rule === "addBoth") {
+    assert.deepEqual(goal.map(summands), [
+      [first.args[0], second.args[0]],
+      [first.args[1], second.args[1]],
+    ])
+  } else {
+    assert.deepEqual(first.args[1], second.args[0])
+    assert.deepEqual([first.args[0], second.args[1]], goal)
+  }
+  return { rule, premises: [first, second] }
+}
+
+export function decodeConclusions(json: string): Conclusion[] {
+  const rows: unknown = JSON.parse(json)
+  assert(Array.isArray(rows))
+  return rows.map(({ name, kind, args, proof }) => {
+    assert(typeof name === "string" && Array.isArray(args))
+    if (proof !== undefined) {
+      assert.equal(kind, "le")
+      const goal = pair(args)
+      let remaining = 64
+      const spend = () => assert(remaining-- > 0)
+      return { name, kind, args: goal, proof: decodeProof(proof, goal, spend) }
+    }
+    if (kind === "unsupported") {
+      assert.equal(args.length, 0)
+      return { name, kind, args: [] }
+    }
+    if (kind === "le") return { name, kind, args: pair(args) }
+    assert(kinds.includes(kind) && args.length === 2 && args.every((v) => typeof v === "string"))
+    return { name, kind, args: [args[0], args[1]] }
+  })
+}
+
+// Offline experiment only. Both the Lake project and the source must be trusted.
+export function extractConclusions(input: string, project: string) {
+  const exe = resolve(import.meta.dirname, "../../asmath-lean/.lake/build/bin/asmath-order")
+  const output = execFileSync("lake", ["env", exe], {
+    cwd: project,
+    input,
+    encoding: "utf8",
+    timeout: 120_000,
+    stdio: "pipe",
+  })
+  return decodeConclusions(output)
+}
+
+export function renderConclusion(row: Conclusion) {
+  if (row.kind === "unsupported") return undefined
+  if (row.kind === "le") return inequality(row.args)
+  const [left, right] = row.args
+  switch (row.kind) {
+    case "leastUpperBound":
+      return `${right} is a least upper bound of ${left}.`
+    case "greatestLowerBound":
+      return `${right} is a greatest lower bound of ${left}.`
+    case "meetEqBot":
+      return `${left} ⊓ ${right} = ⊥`
+    case "disjoint":
+      return `Disjoint(${left}, ${right})`
+  }
+}
+
+export function renderProof(row: Conclusion) {
+  if (row.kind !== "le" || !row.proof) return undefined
+  if (row.proof.rule === "assumption")
+    return `The inequality ${renderConclusion(row)} is a hypothesis.`
+  const root = row.proof
+  const steps: string[] = []
+  function explain(proof: Step, args: Pair) {
+    if (proof.rule === "reference") {
+      const [body] = proof.premises
+      steps.push(`Expanding ${proof.theorem}:`)
+      if ("proof" in body) explain(body.proof, args)
+      else steps.push(`The inequality ${inequality(args)} is a hypothesis.`)
+      return
+    }
+    for (const premise of proof.premises) {
+      if ("proof" in premise) explain(premise.proof, premise.args)
+    }
+    const goal = inequality(args)
+    if (proof.rule === "sumContradiction") {
+      steps.push(renderArithmetic(proof, args))
+      if (proof !== root) steps.push(`Thus ${goal}.`)
+      return
+    }
+    const [first, second] = proof.premises.map((h) => inequality(h.args))
+    const derived = proof.premises.some((h) => "proof" in h)
+    if (proof.rule === "addLeft" || proof.rule === "addRight") {
+      const k = summands(args[0])[proof.rule === "addLeft" ? 0 : 1]
+      steps.push(
+        `Adding ${expression(k)} to both sides${derived ? "" : ` of ${first}`} gives ${goal}.`,
+      )
+      return
+    }
+    if (proof.rule === "addBoth") {
+      steps.push(`Adding ${first} and ${second} gives ${goal}.`)
+      return
+    }
+    steps.push(
+      derived
+        ? `Combining ${first} with ${second}, we obtain ${goal}.`
+        : `Since ${first} and ${second}, transitivity gives ${goal}.`,
+    )
+  }
+  explain(row.proof, row.args)
+  return steps.join(" ")
+}
