@@ -1,15 +1,7 @@
 import AsMath.Extremum
-import AsMath.Operand
 
 open Lean Meta
 namespace AsMath
-
-private def Extremum.preorder (e : Extremum) : Expr :=
-  mkApp2 (mkConst `PartialOrder.toPreorder [e.level]) e.carrier (e.atOrder `LinearOrder.toPartialOrder)
-
-private def Extremum.relation (e : Extremum) (strict : Bool) : Expr :=
-  let projection := if strict then `Preorder.toLT else `Preorder.toLE
-  mkApp2 (mkConst projection [e.level]) e.carrier e.preorder
 
 private structure Bound where
   e : Extremum
@@ -108,13 +100,7 @@ def orderBound? (thm : TheoremVal) (incomplete : Bool) : MetaM (Option Json) := 
     let some e ← extremum? α ord op | return unsupported
     let order := e.relation strict
     unless (← isDefEq cmp order) && (← isDefEq hypCmp order) do return unsupported
-    let mut binders := orderBinders
-    for v in elements do
-      unless (← inferType v) == α do return unsupported
-      let some name ← binderName? v | return unsupported
-      if name == "max" || name == "min" then return unsupported
-      binders := binders.push (Json.mkObj [("kind", toJson "element"), ("domain", toJson 0),
-        ("name", toJson name)])
+    let some binders ← e.elementBinders? elements | return unsupported
     let id := fun v => toJson (vars.idxOf v)
     let operation := [("op", toJson e.symbol), ("order", toJson 1), ("operands", Json.arr #[id a, id b])]
     let name := ("name", toJson thm.name.toString)

@@ -265,11 +265,18 @@ give a bound on the extremum. From `a < b` we get `a < b ≤ max(b, c)`, not
 theorem, Lean independently checks the intermediate comparison. The
 explanation does not rely on access to the imported theorem's proof.
 
+For [monotonicity](packages/asmath-lean/Tests/Monotonicity.lean), Lean checks
+which arguments change and which stay fixed. For example, if `a ≤ b`, then
+`c ≤ max(c, b)` and `a ≤ b ≤ max(c, b)`. These two bounds give
+`max(c, a) ≤ max(c, b)`. For minima, the proof uses a common lower bound.
+Lean checks these bounds separately from the cited lattice theorem. A different
+proof of the same statement can still leave a proof gap.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the Optimlib example took 6.9 seconds including
 the independent inventory. It explained one of ten theorems. The MinMax example
-explains two idempotence laws and twelve bounds, not the whole file. Neither
-test changes live previews.
+explains two idempotence laws, twelve bounds and six monotonicity results
+at Mathlib `a75e65f` (20 of 60 targets). Neither test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved
@@ -298,9 +305,9 @@ asmath_root="$PWD"
 The server runs with read-only project files and no network. The test changes
 in-memory text, not the files on disk. It checks that changing only the proof
 changes the explanation, rejects stale or incomplete evidence, and records
-30 warm edits. For both idempotence and bounds, it adds a generated minimum
-law, changes the proof so only the statement remains, then restores the
-original explanation. It closes the server before running the offline
+30 warm edits. For idempotence, bounds and monotonicity, it checks a generated
+minimum law, changes the proof so only the statement remains, then restores
+the original explanation. It closes the server before running the offline
 comparisons. The JSON timings end at the rendered strings, not at a visible
 UI update.
 

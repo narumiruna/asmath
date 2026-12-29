@@ -228,7 +228,9 @@ async function live() {
       if (doc.expectedOp) {
         if (c.kind === "orderIdempotence") assert.equal(c.args[0].op, doc.expectedOp)
         else if (c.kind === "orderBound") assert.equal(c.binders[5].op, doc.expectedOp)
-        else {
+        else if (c.kind === "extremumMonotonicity") {
+          for (const term of c.args) assert.equal(term.op, doc.expectedOp)
+        } else {
           assert.equal(c.kind, "extremumBound")
           const term = c.args.find((arg) => typeof arg === "object")
           assert.equal(term?.op, doc.expectedOp)

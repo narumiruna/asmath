@@ -83,6 +83,17 @@ end Extremes
   const weak = component(": x ≤ z → x ≤ max y z", "le_sup_of_le_right")
   const strict = component("(h : x < z) : x < max y z", "h.trans_le (le_max_right y z)")
   const byReference = strict.replace("h.trans_le (le_max_right y z)", "lt_max_of_lt_right h")
+  const monotone = (type: string, proof: string) => `${imports}
+
+namespace Shift
+@[to_dual lowerMin]
+theorem raiseMax {α : Type*} [LinearOrder α] ${type} :=
+  ${proof}
+end Shift
+`
+  const fixed = monotone("{a b : α} (c : α) (h : a ≤ b) : max c a ≤ max c b", "sup_le_sup_left h c")
+  const referenced = fixed.replace("sup_le_sup_left h c", "max_le_max_left c h")
+  const both = monotone("{a b c d : α} : a ≤ c → b ≤ d → max a b ≤ max c d", "sup_le_sup")
   const disjoint = "Mathlib.Order.Disjoint"
   const minMax = "Mathlib.Order.MinMax"
   const original = "AsMathProbe.minimumValue"
@@ -114,5 +125,11 @@ end Extremes
     fixture(minMax, 22, strict, "Extremes.dualRight", "strictTransitivity", "min"),
     fixture(minMax, 23, byReference, "Extremes.dualRight", "extremumBound", "min"),
     fixture(minMax, 24, strict, "Extremes.dualRight", "strictTransitivity", "min"),
+    fixture(minMax, 25, fixed, "Shift.raiseMax", "latticeMonotonicity", "max"),
+    fixture(minMax, 26, fixed, "Shift.lowerMin", "latticeMonotonicity", "min"),
+    fixture(minMax, 27, referenced, "Shift.lowerMin", "extremumMonotonicity", "min"),
+    fixture(minMax, 28, fixed, "Shift.lowerMin", "latticeMonotonicity", "min"),
+    fixture(minMax, 29, both, "Shift.raiseMax", "latticeMonotonicity", "max"),
+    fixture(minMax, 30, both, "Shift.lowerMin", "latticeMonotonicity", "min"),
   ]
 }

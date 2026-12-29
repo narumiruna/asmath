@@ -48,6 +48,8 @@ After `npm ci`, build the native extractor from the AsMath root. You can run the
 node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinMax.lean > MinMax.md
 ```
 
+In this example, look for `max_le_max_left` and its generated dual, `min_le_min_left`. The article explains why increasing the second argument cannot decrease the maximum or minimum. It uses an upper bound for the maximum and a lower bound for the minimum.
+
 For a standalone file, AsMath runs in the file's directory. If Elan would select another version there, specify the toolchain:
 
 ```sh

@@ -1,17 +1,23 @@
 import assert from "node:assert/strict"
 
 type Local = 2 | 3 | 4
-type Element = { kind: "element"; domain: 0; name: string }
+export type Element = { kind: "element"; domain: 0; name: string }
 type Lemma = { lemma: "le_max_left" | "le_max_right" | "min_le_left" | "min_le_right" }
 type Hypothesis = { hypothesis: 5 }
 
-type Prefix = [{ kind: "type" }, { kind: "linearOrder"; domain: 0 }, Element, Element, Element]
+export type OrderPrefix = [
+  { kind: "type" },
+  { kind: "linearOrder"; domain: 0 },
+  Element,
+  Element,
+  Element,
+]
 
 export type OrderBound = {
   name: string
   kind: "orderBound"
   binders: [
-    ...Prefix,
+    ...OrderPrefix,
     { kind: "bound"; order: 1; op: "max" | "min"; operands: [Local, Local]; bound: Local },
   ]
   args: [Local, Local]
@@ -28,7 +34,10 @@ type Extremum = { op: "max" | "min"; order: 1; operands: [Local, Local] }
 export type ExtremumBound = {
   name: string
   kind: "extremumBound"
-  binders: [...Prefix, { kind: "comparison"; order: 1; relation: Relation; args: [Local, Local] }]
+  binders: [
+    ...OrderPrefix,
+    { kind: "comparison"; order: 1; relation: Relation; args: [Local, Local] },
+  ]
   relation: Relation
   args: [Local, Extremum] | [Extremum, Local]
   proof?:
@@ -54,28 +63,35 @@ function local(value: unknown): Local {
   return value
 }
 
-function decodePrefix(value: unknown) {
+export function decodeOrderPrefix(value: unknown) {
   assert(
     value && typeof value === "object" && "name" in value && "args" in value && "binders" in value,
   )
   const { name, args, binders } = value
   assert(typeof name === "string" && name.trim().length > 0)
   assert(Array.isArray(args) && args.length === 2)
-  assert(Array.isArray(binders) && binders.length === 6)
+  assert(Array.isArray(binders) && (binders.length === 6 || binders.length === 8))
   const names = new Set(["max", "min"])
-  function element(name: unknown): Element {
+  const element = (index: number): Element => {
+    const name: unknown = binders[index]?.name
     assert(typeof name === "string" && /^_?[A-Za-z][A-Za-z0-9_']*$/.test(name) && !names.has(name))
     names.add(name)
     return { kind: "element", domain: 0, name }
   }
 
-  const prefix: Prefix = [
+  const prefix: OrderPrefix = [
     { kind: "type" },
     { kind: "linearOrder", domain: 0 },
-    element(binders[2]?.name),
-    element(binders[3]?.name),
-    element(binders[4]?.name),
+    element(2),
+    element(3),
+    element(4),
   ]
+  return { value, name, args, binders, prefix, element }
+}
+
+function decodePrefix(input: unknown) {
+  const { value, name, args, binders, prefix } = decodeOrderPrefix(input)
+  assert.equal(binders.length, 6)
   return { value, name, args, prefix, last: binders[5] }
 }
 
