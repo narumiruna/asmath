@@ -1,6 +1,6 @@
-import { unwatchFile, watchFile } from "node:fs"
+import { existsSync, unwatchFile, watchFile } from "node:fs"
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 type TreeEntry = { name: string; children?: TreeEntry[] }
 type ProjectFile = { name: string; path: string }
@@ -26,6 +26,22 @@ export async function projectTree(dir: string): Promise<TreeEntry[]> {
   return tree.sort(
     (a, b) => Number(!!b.children) - Number(!!a.children) || a.name.localeCompare(b.name),
   )
+}
+
+function lakeProject(dir: string) {
+  return existsSync(join(dir, "lakefile.lean")) || existsSync(join(dir, "lakefile.toml"))
+}
+
+export function projectRoot(path: string) {
+  const dir = dirname(path)
+  let root = dir
+  while (!lakeProject(root)) {
+    if (root === dirname(root)) return dir
+    root = dirname(root)
+  }
+  // A Lake dependency uses the imports built by its enclosing project.
+  const owner = resolve(root, "../../..")
+  return dirname(root) === join(owner, ".lake", "packages") && lakeProject(owner) ? owner : root
 }
 
 export async function projectFile(

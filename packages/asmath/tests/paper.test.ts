@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import test from "node:test"
+import { fileToMarkdown } from "asmath/markdown"
 import katex from "katex"
 import { LeanClient } from "../src/lean.ts"
 import rules from "../src/paper.json" with { type: "json" }
@@ -260,4 +261,14 @@ test("Optimlib: self-duality and projection become continuous mathematical proof
   assert.match(dual.displays[0], /\\iff.*langle y , x.*\\iff.*langle x , y.*\\iff x \\in/)
   const projection = await (await load("Complementarity"))("secondOrderCone_projection_sub_eq_iff")
   assert.match(projection.displays[0], /\\Pi_.*\\iff.*\^\{\*\}.*\\iff.*y \\in K_.*= 0/)
+
+  const article = await fileToMarkdown(join(soc, "Complementarity.lean"))
+  const theorem = article
+    .split("## ")
+    .find((section) => section.startsWith("Theorem `secondOrderCone_projection_sub_eq_iff`"))
+  assert.ok(theorem)
+  assert.match(
+    theorem.split("**Proof.**")[0],
+    /Define the second-order cone.*metric projection.*\\Pi_\{K_\{E\}/s,
+  )
 })
