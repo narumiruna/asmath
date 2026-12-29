@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import test, { type TestContext } from "node:test"
+import { extractorPath } from "../src/extractor.ts"
 import { decodeConclusions, extractConclusions, renderConclusion, renderProof } from "../src/ir.ts"
 
 test("order IR rejects unknown kinds, malformed arguments and incomplete output", () => {
@@ -428,7 +429,7 @@ function compileModule(t: TestContext, name: string, source: string) {
     timeout: 120_000,
   })
   function run(input: string) {
-    const json = execFileSync("lake", ["env", ".lake/build/bin/asmath-order"], {
+    const json = execFileSync("lake", ["env", extractorPath(root)], {
       cwd: root,
       input,
       timeout: 120_000,

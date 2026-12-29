@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { delimiter, join, resolve, sep } from "node:path"
+import { extractorPath } from "../src/extractor.ts"
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", ["--no-replace-objects", ...args], {
@@ -91,7 +92,7 @@ export function extractorRuntime(root: string) {
       assert.equal(realpathSync(path), path, `Expected a local extractor input: ${file}`)
       return [file, digest(readFileSync(path))]
     }),
-    executable: executableDigest(join(root, ".lake/build/bin/asmath-order")),
+    executable: executableDigest(extractorPath(root)),
   }
 }
 

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { createDocument, type DocumentState } from "./document.ts"
+import { extractTheorems, renderConclusion, renderProof } from "./ir.ts"
 import type { Block } from "./paper.ts"
 import { projectFile, projectRoot } from "./project.ts"
 
@@ -25,12 +26,50 @@ function markdown(block: Block) {
   return block.paragraph.map((run) => (typeof run === "string" ? run : `$${run.math}$`)).join("")
 }
 
-/** Check one trusted Lean file and render its Paper article without starting a preview server. */
-export async function fileToMarkdown(input: string): Promise<string> {
+async function readSource(input: string) {
   const path = resolve(input)
   const cwd = projectRoot(path)
   const file = await projectFile(cwd, path)
-  const code = await readFile(file.path, "utf8")
+  return { cwd, file, code: await readFile(file.path, "utf8") }
+}
+
+// Quoted Lean identifiers can contain Markdown syntax, even in a proof step.
+function plainText(text: string) {
+  return text.replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]~$|]|[<&](?=\S)/g, "\\$&")
+}
+
+/** Check one trusted file with the native Lean extractor, without starting the language server. */
+export async function leanFileToMarkdown(input: string): Promise<string> {
+  const { cwd, file, code } = await readSource(input)
+  const rows = extractTheorems(code, file.path, cwd)
+  if (!rows.length) return "*No theorems with source locations to translate.*\n"
+
+  const parts = ["*Theorems only. Definitions and examples are not included.*"]
+  const gaps: string[] = []
+  const unfinished = "*Incomplete theorem or local dependency.*"
+  for (const { conclusion, incomplete } of rows) {
+    const name = codeSpan(conclusion.name.replace(/[\r\n]+/g, " "))
+    const statement = renderConclusion(conclusion)
+    if (!statement) {
+      gaps.push(`- ${name}${incomplete ? ` — ${unfinished}` : ""}`)
+      continue
+    }
+    parts.push(`## Theorem ${name}`)
+    const prefix = "binders" in conclusion ? "" : "**Conclusion only** (hypotheses not shown): "
+    parts.push(prefix + plainText(statement))
+    if (incomplete) parts.push(unfinished)
+    else {
+      const proof = renderProof(conclusion)
+      parts.push(proof ? `**Proof.** ${plainText(proof)}` : "*Proof not translated.*")
+    }
+  }
+  if (gaps.length) parts.push("## Untranslated theorems", gaps.join("\n"))
+  return `${parts.join("\n\n")}\n`
+}
+
+/** Check one trusted Lean file and render its Paper article without starting a preview server. */
+export async function fileToMarkdown(input: string): Promise<string> {
+  const { cwd, file, code } = await readSource(input)
   const ready = Promise.withResolvers<DocumentState>()
   const doc = createDocument(cwd, (state) => {
     if (state.status !== "checking") ready.resolve(state)

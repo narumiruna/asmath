@@ -1,8 +1,26 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
 import { resolve } from "node:path"
+import { extractorPath } from "./extractor.ts"
 import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
+import {
+  boundProof,
+  boundStatement,
+  decodeBound,
+  decodeExtremumBound,
+  type ExtremumBound,
+  extremumProof,
+  extremumStatement,
+  type OrderBound,
+} from "./ir-bound.ts"
+import {
+  decodeIdempotence,
+  idempotenceProof,
+  idempotenceStatement,
+  type OrderIdempotence,
+} from "./ir-idempotence.ts"
 import {
   decodeMinimum,
   type MinimumEquality,
@@ -31,6 +49,9 @@ type Proof = Step | { rule: "assumption"; premises: [Hypothesis] }
 
 type Conclusion = { name: string } & (
   | MinimumEquality
+  | OrderIdempotence
+  | OrderBound
+  | ExtremumBound
   | { kind: (typeof kinds)[number]; args: [string, string] }
   | { kind: "le"; args: Pair; proof?: Proof }
   | { kind: "unsupported"; args: [] }
@@ -108,6 +129,9 @@ function conclusions(rows: unknown): Conclusion[] {
   return rows.map((row) => {
     const { name, kind, args, proof } = row
     if (kind === "minimumEquality") return decodeMinimum(row)
+    if (kind === "orderIdempotence") return decodeIdempotence(row)
+    if (kind === "orderBound") return decodeBound(row)
+    if (kind === "extremumBound") return decodeExtremumBound(row)
     assert(typeof name === "string" && Array.isArray(args))
     if (proof !== undefined) {
       assert.equal(kind, "le")
@@ -130,9 +154,12 @@ export function decodeConclusions(json: string): Conclusion[] {
   return conclusions(JSON.parse(json))
 }
 
-// Offline experiment only. Both the Lake project and the source must be trusted.
+// Both the Lake project and the source must be trusted.
 function run(input: string, project: string, ...args: string[]) {
-  const exe = resolve(import.meta.dirname, "../../asmath-lean/.lake/build/bin/asmath-order")
+  const exe = extractorPath(resolve(import.meta.dirname, "../../asmath-lean"))
+  if (!existsSync(exe)) {
+    throw Error("Build the Lean extractor first: (cd packages/asmath-lean && lake build)")
+  }
   return execFileSync("lake", ["env", exe, ...args], {
     cwd: project,
     input,
@@ -182,18 +209,46 @@ export function decodeFile(json: string, file: string, request: string, expected
   }
 }
 
-export function extractFile(input: string, file: string, project: string, expectedModule?: string) {
+function runFile(
+  input: string,
+  file: string,
+  project: string,
+  expectedModule: string | undefined,
+  ...args: string[]
+) {
   const path = resolve(project, file)
   const request = createHash("sha256").update(input).digest("hex")
   const start = performance.now()
-  const json = run(input, project, path, request)
+  const json = run(input, project, ...args, path, request)
   const received = performance.now()
   const result = decodeFile(json, path, request, expectedModule)
   return { ...result, request, elapsedMs: received - start, decodeMs: performance.now() - received }
 }
 
+export function extractFile(input: string, file: string, project: string, expectedModule?: string) {
+  return runFile(input, file, project, expectedModule)
+}
+
+export function extractTheorems(input: string, file: string, project: string) {
+  try {
+    return runFile(input, file, project, undefined, "--theorems").rows
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw Error("Could not start Lake. Check that lake is on your PATH.", { cause: error })
+    }
+    if (error instanceof Error && "stderr" in error && typeof error.stderr === "string") {
+      const message = error.stderr.trim().replace(/^uncaught exception: /, "")
+      if (message) throw Error(message, { cause: error })
+    }
+    throw error
+  }
+}
+
 export function renderConclusion(row: Conclusion) {
   if (row.kind === "minimumEquality") return minimumStatement(row)
+  if (row.kind === "orderIdempotence") return idempotenceStatement(row)
+  if (row.kind === "orderBound") return boundStatement(row)
+  if (row.kind === "extremumBound") return extremumStatement(row)
   if (row.kind === "unsupported") return undefined
   if (row.kind === "le") return inequality(row.args)
   const [left, right] = row.args
@@ -211,6 +266,9 @@ export function renderConclusion(row: Conclusion) {
 
 export function renderProof(row: Conclusion) {
   if (row.kind === "minimumEquality") return minimumProof(row)
+  if (row.kind === "orderIdempotence") return idempotenceProof(row)
+  if (row.kind === "orderBound") return boundProof(row)
+  if (row.kind === "extremumBound") return extremumProof(row)
   if (row.kind !== "le" || !row.proof) return undefined
   if (row.proof.rule === "assumption")
     return `The inequality ${renderConclusion(row)} is a hypothesis.`

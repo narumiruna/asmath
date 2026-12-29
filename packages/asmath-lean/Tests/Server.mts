@@ -225,6 +225,17 @@ async function live() {
       assert.equal(("proof" in c && c.proof?.rule) || c.kind, expect)
       const statement = renderConclusion(c) ?? null
       const proof = renderProof(c) ?? null
+      if (doc.expectedOp) {
+        if (c.kind === "orderIdempotence") assert.equal(c.args[0].op, doc.expectedOp)
+        else if (c.kind === "orderBound") assert.equal(c.binders[5].op, doc.expectedOp)
+        else {
+          assert.equal(c.kind, "extremumBound")
+          const term = c.args.find((arg) => typeof arg === "object")
+          assert.equal(term?.op, doc.expectedOp)
+        }
+        assert(statement)
+        assert.equal(proof !== null, expect !== c.kind)
+      }
       const done = performance.now()
       const proofMs = done - query
       const result = { row, statement, proof }

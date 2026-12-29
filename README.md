@@ -40,6 +40,19 @@ asmath Example.lean > Example.md
 
 Lean can execute code. Only check files and projects you trust. The [CLI guide](packages/asmath-cli/README.md) describes the output and exit codes. In Node.js, import `fileToMarkdown` from `asmath/markdown` and call `await fileToMarkdown("Example.lean")` to get the same text without starting a browser or file watcher.
 
+### Translate theorems with Lean
+
+Use `asmath --lean <file.lean>` for English with Unicode symbols instead of the default Paper article with LaTeX. This mode needs `lake` on your `PATH` and the Lean version in [lean-toolchain](packages/asmath-lean/lean-toolchain) (`v4.38.0-rc2`). Use a trusted project with its imports built under that version.
+
+After `npm ci`, run this example from the AsMath root without linking the CLI:
+
+```sh
+(cd packages/asmath-lean && lake build)
+node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinMax.lean > MinMax.md
+```
+
+In Node.js, import `leanFileToMarkdown` from `asmath/markdown` and call `await leanFileToMarkdown("Example.lean")`. Only theorems with source locations are included. **Conclusion only** may omit hypotheses. See the [CLI guide](packages/asmath-cli/README.md#translate-theorems-with-lean) for limits and standalone files.
+
 ## Reading a mathematical article
 
 **Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure`, `class`, `inductive`, `class inductive`, `instance` and `opaque`, including individual members of `mutual` blocks. Recognition does not guarantee a translation. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.
@@ -123,7 +136,7 @@ Each package extends [`tsconfig.base.json`](tsconfig.base.json).
 [`packages/asmath-lean`](packages/asmath-lean) is a standalone Lake project, not an npm
 workspace. It reads trusted Lean source from stdin and returns JSON for named theorem
 conclusions and selected proof steps. TypeScript renders the supported cases.
-This experiment does not change the CLI or live previews.
+Only `asmath --lean` uses this extractor in the CLI. Live previews do not use it.
 
 From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
 Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,
@@ -233,10 +246,30 @@ At Mathlib `a75e65f`, this file has 31 source declarations, 29 generated duals
 and eight internal proofs. The extractor can process modules that do not import
 `Real`; it does not apply the minimizer rule there.
 
+For these [two order laws](packages/asmath-lean/Tests/Idempotence.lean), Lean
+checks that the operation comes from the given linear order. It finds
+`max_self` in the first proof and `min_self` in the generated proof. It checks
+`max_def` and `min_def` separately to explain why both laws hold: each operation
+selects one of two arguments, and both arguments are the same element. A
+different proof of the same law can yield a statement without an explanation.
+
+For [bounds on a maximum or minimum](packages/asmath-lean/Tests/Bounds.lean),
+the experiment keeps the hypothesis and follows the actual argument used.
+For example, if `c ≤ min(a, b)`, then `c ≤ a` because
+`c ≤ min(a, b) ≤ a`. Lean checks the operation, order and both steps of the
+chain, even when the generated proof uses transitivity in reverse order.
+
+[Bounds on one argument](packages/asmath-lean/Tests/Extremum.lean) can also
+give a bound on the extremum. From `a < b` we get `a < b ≤ max(b, c)`, not
+`a < b < max(b, c)`. For a non-strict bound proved by an imported lattice
+theorem, Lean independently checks the intermediate comparison. The
+explanation does not rely on access to the imported theorem's proof.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the Optimlib example took 6.9 seconds including
 the independent inventory. It explained one of ten theorems. The MinMax example
-checks identity, not complete explanations. Neither test changes live previews.
+explains two idempotence laws and twelve bounds, not the whole file. Neither
+test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved
@@ -265,8 +298,11 @@ asmath_root="$PWD"
 The server runs with read-only project files and no network. The test changes
 in-memory text, not the files on disk. It checks that changing only the proof
 changes the explanation, rejects stale or incomplete evidence, and records
-30 warm edits. It closes the server before running the offline comparisons.
-The JSON timings end at the rendered strings, not at a visible UI update.
+30 warm edits. For both idempotence and bounds, it adds a generated minimum
+law, changes the proof so only the statement remains, then restores the
+original explanation. It closes the server before running the offline
+comparisons. The JSON timings end at the rendered strings, not at a visible
+UI update.
 
 ## Replay trusted Lean sources
 
