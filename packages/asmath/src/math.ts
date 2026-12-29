@@ -1,4 +1,11 @@
-import type { Declaration } from "./source.ts"
+import {
+  type Declaration,
+  literal,
+  mathOperators,
+  nameKey,
+  notationOperators,
+  usedAliases,
+} from "./source.ts"
 
 const tex = String.raw
 const symbols = new Map(
@@ -29,6 +36,8 @@ const symbols = new Map(
     "↔": "\\iff",
     "<->": "\\iff",
     "→": "\\to",
+    "→L[ℝ]": tex`\xrightarrow{\text{cont. linear}/\mathbb{R}}`,
+    "→L[ℂ]": tex`\xrightarrow{\text{cont. linear}/\mathbb{C}}`,
     "->": "\\to",
     "⇒": "\\Rightarrow",
     "=>": "\\mapsto",
@@ -59,6 +68,8 @@ const symbols = new Map(
     "|": "\\mid",
     "‖": "\\Vert",
     "↑": "\\uparrow",
+    "↓": "\\downarrow",
+    "↓∩": "\\downarrow \\cap",
     "²": "^{2}",
     "³": "^{3}",
     "⁻¹": "^{-1}",
@@ -66,6 +77,7 @@ const symbols = new Map(
     "∣": "\\mid",
     "∥": "\\parallel",
     "≃": "\\simeq",
+    "≃o": tex`\simeq_{\mathrm{ord}}`,
     "⊕": "\\oplus",
     "∘": "\\circ",
     "⟶": "\\longrightarrow",
@@ -114,14 +126,19 @@ const delimiters = new Map(
     "⌊": ["\\lfloor", "\\rfloor"],
   }),
 )
+// Keep literals and contiguous operators intact before discarding whitespace.
+const termToken = new RegExp(
+  [
+    literal.source,
+    /''|↓∩|→L\[[ℝℂ]\]|≃o(?![\p{L}\p{M}\d_'])|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/u
+      .source,
+  ].join("|"),
+  "gu",
+)
+
 export function parts(source: string) {
   const stack: Group[] = [{ open: "", args: [] }]
-  const tokens =
-    source
-      .replace(/❰([\w.]+)❱/g, "$1")
-      .match(
-        /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/gu,
-      ) ?? []
+  const tokens = source.replace(/❰([\w.]+)❱/g, "$1").match(termToken) ?? []
   for (const token of tokens) {
     const top = stack.at(-1)!
     if (pairs.get(top.open) === token) stack.pop()
@@ -134,6 +151,13 @@ export function parts(source: string) {
   }
   if (stack.length !== 1) throw Error("Incomplete expression")
   return stack[0].args
+}
+
+// Quoting an ordinary variable need not change its appearance. A spelling
+// such as «forall», however, must not be rendered as a mathematical symbol.
+export function displayName(spelling: string) {
+  const key = nameKey(spelling)
+  return symbols.has(key) ? spelling : key
 }
 
 function identifier(s: string): string {
@@ -160,12 +184,55 @@ function arg(p: Part, ungroup = false): string {
   return tex`\left${left} ${render(p.args)} \right${right}`
 }
 
+const boundary = new Set("= ≠ ∈ ∉ ⊆ ⊂ ⊇ ∩ ∪ \\ + - ∧ ∨ → ↔ => ↦ , := |".split(" "))
+
+function operand(x: Part) {
+  if (typeof x === "object") return x.open === "("
+  return (
+    /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u.test(x) && !/^(if|then|else|fun|match|with|let|by)$/.test(x)
+  )
+}
+
+// A set argument may itself be an application, e.g. Metric.closedBall 0 r.
+// Do not guess precedence for ungrouped chains, postfixes or unknown operators.
+function setApplication(xs: Part[], i: number) {
+  if (i && !boundary.has(String(xs[i - 1]))) return
+  const left = xs[i]
+  if (!operand(left)) return
+  const start = i + 2
+  let end = start
+  while (end < xs.length && !boundary.has(String(xs[end]))) {
+    const x = xs[end]
+    if (!operand(x) && !(typeof x === "object" ? x.open === "{" : /^(?:\d+|∅)$/.test(x))) return
+    end++
+  }
+  if (end === start) return
+  const f = xs[i + 1] === "↓∩" ? tex`\mathrm{incl}_{${arg(left)}}^{-1}` : arg(left)
+  return { text: tex`${f}\left[${render(xs.slice(start, end))}\right]`, end }
+}
+
 export function render(xs: Part[]): string {
   const out: string[] = []
   for (let i = 0; i < xs.length; i++) {
     const x = xs[i]
     const y = xs[i + 1]
     const z = xs[i + 2]
+    if (y === "''" || y === "↓∩") {
+      const app = setApplication(xs, i)
+      if (app) {
+        out.push(app.text)
+        i = app.end - 1
+        continue
+      }
+    }
+    if (
+      x === "fun" &&
+      typeof y === "string" &&
+      operand(y) &&
+      (z === "=>" || z === "↦") &&
+      xs[i + 3]
+    )
+      continue
     if (
       x === "∀" &&
       typeof y === "object" &&
@@ -378,8 +445,25 @@ function contextOf(binders: Part[]) {
   return { assumptions, params }
 }
 
+// These operators have domain-specific renderings. A locally defined
+// notation can have the same operands but a different meaning.
+export function customOperator(d: Declaration, hover?: string | null) {
+  const operators = new Set(d.context.flatMap(notationOperators))
+  if (!operators.size) return false
+  const conflict = (s: string) => mathOperators(s).some((op) => operators.has(op))
+  return (
+    conflict(d.code) ||
+    (!!hover && conflict(hover)) ||
+    d.context.some((s) => /^variables?\s/.test(s) && conflict(s)) ||
+    [...usedAliases(d, hover).rules.values()].some(conflict)
+  )
+}
+
 export function typeset(d: Declaration, hover?: string | null) {
   const assumptions: string[] = []
+  // The legacy renderer cannot disambiguate names or recover a hidden alias target.
+  const aliases = usedAliases(d, hover)
+  if (aliases.collision || customOperator(d, hover)) return { assumptions, display: null }
   const definition = ["def", "def_wanted", "abbrev"].includes(d.kind)
   try {
     const lets: string[] = []
@@ -394,10 +478,8 @@ export function typeset(d: Declaration, hover?: string | null) {
     const ctx = contextOf(binders(d, header, hover))
     const params = ctx.params
     assumptions.push(...ctx.assumptions)
-    for (const entry of d.context) {
-      const notation = entry.match(/notation\s+"([^"]+)"\s*=>\s*(.*)/)
-      if (notation) assumptions.push(`${identifier(notation[1])} := ${render(parts(notation[2]))}`)
-    }
+    for (const [name, value] of aliases.rules)
+      assumptions.push(`${identifier(name)} := ${render(parts(value))}`)
     const target = colon < 0 && d.kind !== "expr" ? [] : signature.slice(colon + 1)
     let display = statement(target)
     if (definition) {

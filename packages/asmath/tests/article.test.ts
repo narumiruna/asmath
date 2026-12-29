@@ -317,19 +317,32 @@ test("Optimlib and Mathlib: retain the original eleven proofs and check the new 
     }
   }
   const basic = await load("Optimlib/Problem/Basic")
-  for (const name of [
-    "mem_minimizers_iff",
-    "mem_minimizers_neg_iff",
-    "optimalValue_empty",
-    "mem_localMinimizers_iff",
-  ])
+  for (const name of ["mem_minimizers_iff", "optimalValue_empty", "mem_localMinimizers_iff"])
     await basic(name)
+  await basic("mem_minimizers_neg_iff", /Negation reverses order.*feasibility/s)
+  await basic("minimizers_subset_localMinimizers", /neighborhood.*local minimizer/s)
+  await basic("minimizers_nonempty_of_isCompact", /nonempty and compact.*extreme value/s)
   await basic("optimalValue_le", /infimum/)
   await basic("eq_of_mem_minimizers", /two inequalities/)
   const expansion = await load("Optimlib/Analysis/RightExpansion")
   await expansion("neg", /coefficient by coefficient/)
   const shortStep = await load("Optimlib/Algorithm/InteriorPoint/ShortStep")
   await shortStep("tendsto_gap", /geometric sequence.*fixed factor/s)
+  await shortStep("LPNewtonDirection.product_shift", /Expanding.*linearized equation.*cancels/s)
+  await shortStep("step_eq", /surjectivity.*unique solution.*given direction.*coincide/s)
+  await shortStep("gap_iterate", /preserves neighborhood membership.*gap identity/s)
+  const support = await load("Optimlib/Problem/Robust")
+  await support("supportFunction_le_coe_iff", /extended-real supremum.*every term/s)
+  await support("robustAffine_iff_supportFunction_le", /adjoint.*pointwise criterion/s)
+  await support("affineBall_subset_halfspace_iff", /affine ball criterion/)
+  await support("robustBox_values", /projection identity.*first coordinates/s)
+  await support("robustBox_optimalValue", /first coordinates.*infima agree/s)
+  const sets = await load("Optimlib/Cone/SecondOrder/Robust")
+  for (const shape of ["ClosedBall", "AffineBall"]) {
+    await sets(`robust${shape}_values`, /hypothesis.*image under/s)
+    await sets(`robust${shape}_optimalValue`, /infima agree.*attained/)
+  }
+  await sets("robustAffineBall_minimizers", /feasibility.*same points/s)
   const tangent = await load("OptimlibTest/PreimageTangent")
   await tangent("square_zero_derivative", /power rule.*zero linear map/s)
   const existence = await load("Optimlib/Problem/Existence")
@@ -347,10 +360,22 @@ test("Optimlib and Mathlib: retain the original eleven proofs and check the new 
   await order("lt_max_of_lt_left", /a &< b .*&\\le/)
   await order("max_min_distrib_left", /Either b .* or c .* smaller/)
   const ring = await load(mathlib + "/Algebra/Order/Ring/Basic")
-  for (const name of [
-    "Even.pow_le_pow_of_nonpos",
-    "Even.pow_lt_pow_of_nonpos",
-    "Odd.pow_nonpos_iff",
-  ])
-    await ring(name)
+  for (const name of ["Even.pow_le_pow_of_nonpos", "Even.pow_lt_pow_of_nonpos"])
+    await ring(name, /Negating reverses.*exponent is even/s)
+  await ring("Odd.pow_nonpos_iff", /odd.*cannot be zero.*negative/s)
+  await ring("add_pow_le", /induction.*At zero.*At one.*step/s)
+  await ring("Even.add_pow_le", /square bound.*preserves order.*commutes/s)
+  const convex = await load(mathlib + "/Analysis/Convex/Extrema")
+  await convex("IsMinOn.of_isLocalMinOn_of_convexOn_Icc")
+  await convex("IsMinOn.of_isLocalMinOn_of_convexOn", /entire segment.*neighborhood.*global/s)
+  await convex("IsMinOn.of_isLocalMin_of_convex_univ", /whole space.*global minimizer/s)
+  const bounds = await load(mathlib + "/Order/Bounds/Basic")
+  for (const name of ["upperBounds_empty", "not_bddAbove_iff", "isLeast_union_iff"])
+    await bounds(name)
+  const atoms = await load(mathlib + "/Order/Atoms")
+  for (const name of ["IsAtom.disjoint_of_ne", "bot_covBy_iff", "IsAtom.le_sSup"]) await atoms(name)
+  await atoms("IsAtom.ne_bot_iff_eq", /mutually exclusive/)
+  const antichain = await load(mathlib + "/Order/Antichain")
+  await antichain("eq'", /distinct.*could not relate/)
+  await antichain("isAntichain_preimage_subtypeVal", /distinct/)
 })

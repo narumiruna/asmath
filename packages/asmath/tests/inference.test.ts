@@ -84,7 +84,6 @@ test("bounds require the matching premise, order, operation and endpoints", () =
       "max (min a b) c = min (max c a) (max b c)",
     ],
     ["iInf₂_le x hx", "infimum f S ≤ ↑(f x)", "infimum f T ≤ ↑(f x)"],
-    ["hS.exists_isMinOn ne hf", "(solutions f S).Nonempty", "(solutions g S).Nonempty"],
   ]) {
     const proof = (target: string) => {
       const before = goal(target)
@@ -102,6 +101,14 @@ test("bounds require the matching premise, order, operation and endpoints", () =
     }
     assert.doesNotMatch(JSON.stringify(compose([proof(valid)])), /missing/, body)
     assert.deepEqual(compose([proof(invalid)]), [gap], body)
+  }
+  for (const fn of ["f", "g"]) {
+    const before = goal(`(solutions ${fn} S).Nonempty`)
+    before.facts = new Map(
+      Object.entries({ hS: "IsCompact S", ne: "S.Nonempty", hf: "ContinuousOn f S" }),
+    )
+    // Compactness says nothing about an unresolved set-valued function.
+    assert.deepEqual(compose([step("exact hS.exists_isMinOn ne hf", before)]), [gap])
   }
   const max = step("exact sup_inf_left _ _ _", goal("max a (min b c) = min (max a b) (max a c)"))
   assert.deepEqual(compose([max]), [gap])
@@ -229,10 +236,11 @@ test("an unavailable final goal is not a closed goal, and a failed hover is not 
     const client = {
       goals: async (pos: unknown) =>
         pos === d.steps[0].start ? ["a b : Nat\n⊢ a + b = b + a"] : end,
-      hover: async () => {
+      termGoal: async () => null,
+      hoverInfo: async () => {
         throw Error("unavailable")
       },
-    } as LeanClient
+    }
     let line: number | undefined
     const trace = await traceProof(d, client, 1, (pos) => {
       line = pos.line

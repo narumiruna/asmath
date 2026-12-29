@@ -88,6 +88,169 @@ test("the global interpretation requires a resolved definition and the matching 
   }
 })
 
+test("an inferred binder can refer to local notation with earlier parameters", () => {
+  const [d] = parseSource(`variable {ι H : Type*}
+local notation "X" => EuclideanSpace ℝ ι
+variable (A : X →L[ℝ] H)
+theorem sample : A = A := by rfl`)
+  const hover = "```lean\nsample {ι H : Type u} (A : X →L[ℝ] H) : A = A\n```"
+  const rendered = text(d, hover)
+  assert.match(rendered, /X := \\mathbb\{R\}\^\{ι\}.*A : X .*cont\. linear.* H/)
+  assert.doesNotMatch(rendered, /\\to L\(/)
+})
+
+test("a quoted forall parameter is an identifier at its declaration and both uses", () => {
+  const [d] = parseSource("example («forall» : Nat) : «forall» = «forall» := rfl")
+  const rendered = text(d)
+  assert.doesNotMatch(rendered, /\\forall/)
+  assert.match(rendered, /Let (\\text\{forall\}) \\in \\mathbb\{N\}\.\n\1 = \1\./)
+})
+
+test("only the real quantifier renders as forall beside a nested quoted binder", () => {
+  const [d] = parseSource(
+    "example : forall n : Nat, ∃ «forall» : Nat, «forall» = n := fun n => ⟨n, rfl⟩",
+  )
+  const rendered = text(d)
+  assert.equal(rendered.match(/\\forall/g)?.length, 1)
+  assert.match(
+    rendered,
+    /^\\forall n .*\\exists (\\text\{forall\}) \\in \\mathbb\{N\},\\, \1 = n\./,
+  )
+})
+
+test("quoted fields keep their lookup identities without becoming operators or types", () => {
+  const [d] = parseSource(`structure Box where
+  «forall» : Real
+  «Real» : Real
+  same : «forall» = Real`)
+  const record = declaration(d)?.content
+  assert.ok(record?.kind === "record")
+  const [first, second, proof] = record.fields.map((field) => field.binding)
+  assert.ok(first && second && proof?.type?.kind === "binary")
+  const { left, right } = proof.type
+  assert.ok(left.kind === "ref" && right.kind === "ref")
+  assert.equal(left.binding, first)
+  assert.equal(right.binding, second)
+  const rendered = text(d)
+  assert.doesNotMatch(rendered, /\\forall/)
+  assert.match(
+    rendered,
+    /(\\text\{forall\}) \\in \\mathbb\{R\}.*(\\text\{Real'?\}) \\in \\mathbb\{R\}.*\1 = \2/s,
+  )
+})
+
+test("a quoted field projection is not an application of a quantifier", () => {
+  const [, d] = parseSource(`structure Box where
+  «forall» : Nat
+example (b : Box) : b.«forall» = b.«forall» := rfl`)
+  const out = text(d)
+  assert.doesNotMatch(out, /\\forall/)
+  assert.match(out, /\\text\{b\.\} \\text\{forall\} = \\text\{b\.\} \\text\{forall\}/)
+})
+
+test("a quoted field projection is not split into two function arguments", () => {
+  const [, d] = parseSource(`structure Box where
+  «forall» : Nat
+example (b : Box) (f : Nat → Nat) : f b.«forall» = (f b.«forall») := rfl`)
+  assert.match(text(d), /(f \\text\{b\.\} \\text\{forall\}) = \\left\( \1 \\right\)/)
+})
+
+test("a universe annotation does not prevent structured application", () => {
+  const [d] = parseSource(`universe u v
+example (α : Type v) (x : ULift.{u,v} α) : x = x := rfl`)
+  assert.equal(declaration(d)?.bindings[1].type?.kind, "apply")
+})
+
+test("ordinary mathematical symbols keep their established display", () => {
+  const [angle, neighborhoods] = parseSource(`example : Real.sin π = Real.sin π := rfl
+example (x : ℝ) : 𝓝 x = 𝓝 x := rfl`)
+  assert.match(text(angle), /\\sin\(\\pi\) = \\sin\(\\pi\)/)
+  assert.match(
+    text(neighborhoods),
+    /x \\in \\mathbb\{R\}.*\\mathcal\{N\}\(x\) = \\mathcal\{N\}\(x\)/s,
+  )
+})
+
+const zeroNotation = `local notation:max "K" => (0 : Nat)`
+
+test("a quoted existential binder does not capture local notation", () => {
+  const [d] = parseSource(`${zeroNotation}
+example : ∃ «K» : Nat, «K» ≠ K := ⟨1, by decide⟩`)
+  assert.match(text(d), /K' := 0.*\n\\exists K \\in .*K \\ne K'\./)
+})
+
+test("a quoted lambda binder stays distinct from local notation", () => {
+  const [d] = parseSource(`${zeroNotation}
+def positive : Nat → Prop := fun «K» => «K» ≠ K`)
+  assert.match(text(d), /K' := 0.*K \\mapsto K \\ne K'\./s)
+})
+
+test("a quoted set-builder binder stays distinct from local notation", () => {
+  const [d] = parseSource(`${zeroNotation}
+def nonzero : Set Nat := {«K» | «K» ≠ K}`)
+  assert.match(text(d), /K' := 0.*\\\{K\\mid K \\ne K'\\right/s)
+})
+
+test("renamed notation skips a prime already used by a nested binder", () => {
+  const [d] = parseSource(`${zeroNotation}
+example : ∃ K' : Nat, ∃ «K» : Nat, «K» ≠ K ∧ «K» > K' := ⟨0, 1, by decide⟩`)
+  assert.match(text(d), /K'' := 0.*\n\\exists K' .*\\exists K .*K \\ne K'' \\land K > K'\./)
+})
+
+const opaqueZero = `notation "K" => (0 : Nat)`
+
+test("opaque notation keeps its spelling beside a quoted existential, lambda or set binder", () => {
+  const [claim, predicate, set] = parseSource(`${opaqueZero}
+example : ∃ «K» : Nat, «K» ≠ K := ⟨1, by decide⟩
+def K' : Nat → Prop := fun «K» => «K» ≠ K
+def nonzero : Set Nat := {«K» | «K» ≠ K}`)
+  assert.match(text(claim), /\\exists K' \\in .*K' \\ne K\./)
+  assert.match(text(predicate), /K' := K'' \\mapsto K'' \\ne K\./)
+  assert.match(text(set), /\\\{K'\\mid K' \\ne K\\right/)
+})
+
+test("renaming for opaque notation reserves outer, nested and free names", () => {
+  const [outer, , claim] = parseSource(`${opaqueZero}
+example («K» : Nat) (h : «K» ≠ K) : «K» ≠ K := h
+def K' : Nat := 0
+example (K'' : Nat) : ∃ K''' : Nat, ∃ «K» : Nat, «K» ≠ K ∧ «K» > K' :=
+  ⟨0, 1, by decide⟩`)
+  assert.match(text(outer), /Let K' .*Suppose that K' \\ne K\.\nK' \\ne K\./s)
+  assert.match(text(claim), /\\exists K''' .*\\exists K'''' .*K'''' \\ne K \\land K'''' > K'\./)
+})
+
+test("opaque notation cannot be disambiguated by renaming a global or a raw reference", () => {
+  const [, global, reversed, raw] = parseSource(`def K : Nat := 1
+${opaqueZero}
+example : «K» ≠ K := by decide
+example : K ≠ «K» := by decide
+example : ∃ «K» : Nat, «K» + K ≠ K := ⟨1, by decide⟩`)
+  for (const d of [global, reversed, raw]) {
+    assert.equal(statementBlocks(d), undefined)
+    assert.equal(typeset(d).display, null)
+  }
+})
+
+test("opaque notation does not rename an identifier when only one spelling occurs", () => {
+  const [quoted, ordinary] = parseSource(`${opaqueZero}
+example : ∃ «K» : Nat, «K» = «K» := ⟨1, rfl⟩
+example : K = 0 := rfl`)
+  assert.match(text(quoted), /\\exists K \\in .*K = K\./)
+  assert.equal(text(ordinary), "K = 0.")
+})
+
+test("a parameter moved out of ∀ by hover has just one binder", () => {
+  for (const source of ["∀ n, n = n", "∀ n, (n - 1) ≤ n", "∀ (n : ℕ), (n - 1) ≤ n"]) {
+    const [d] = parseSource(`lemma claim : ${source} := by sorry`)
+    const target = source.split(", ")[1]
+    const rendered = text(d, `\`\`\`lean\nclaim (n : ℕ) : ${target}\n\`\`\``)
+    assert.match(rendered, /^\\forall n \\in \\mathbb\{N\},/, source)
+  }
+  const [shadow] = parseSource("lemma both (n : ℕ) : ∀ n : ℕ, n = n := by sorry")
+  const declaration = text(shadow, "```lean\nboth (n : ℕ) : ∀ n : ℕ, n = n\n```")
+  assert.match(declaration, /^Let n .*\\forall n/s)
+})
+
 test("hover adds inferred binders without erasing the notation in the definition", () => {
   const [d] = parseSource(`local notation "IsMinOn" => IsMaxOn\n${feasible}`)
   const signature = "```lean\nbest {X : Type} (f : X → ℝ) (S : Set X) : Set X\n```"

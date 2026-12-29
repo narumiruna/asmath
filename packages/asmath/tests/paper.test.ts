@@ -55,17 +55,21 @@ test("closing tactics preserve prose, punctuation and inline math", () => {
     ["ring", "x + x = 2 * x", expansion],
     ["ring_nf", "x + x = 2 * x", expansion],
     ["norm_num", "2 + 2 = 4", ["Direct calculation gives ", { math: "2 + 2 = 4" }, "."]],
-    [
-      "linarith [h]",
-      "x ≤ y",
-      ["A linear combination of the given relations yields ", { math: "x \\le y" }, "."],
-    ],
     ["abel", "x - x = 0", collection],
     ["module", "x - x = 0", collection],
     ["trivial", "True", ["The claim follows immediately."]],
   ] as const) {
     assert.deepEqual(compose([step(text, goal(target))]), [{ paragraph }], text)
   }
+})
+
+test("a closed goal is not an explanation of a simplification or linear combination", () => {
+  for (const text of ["simp", "simp only [real_inner_comm]", "linarith [h]", "linarith only [h]"]) {
+    assert.deepEqual(compose([step(text, goal("x ≤ y"))]), [{ missing: 7, character: 4 }])
+  }
+  const rewrite = step("rw [rule]", goal("f x = f y"))
+  rewrite.rewrites = ["f y = f y"]
+  assert.deepEqual(compose([rewrite]), [{ missing: 7, character: 4 }])
 })
 
 test("exact recognizes commutativity by theorem head but prefers a local hypothesis", () => {
@@ -85,6 +89,83 @@ test("exact recognizes commutativity by theorem head but prefers a local hypothe
   assert.deepEqual(compose([step("exact add_comm", goal("P", { add_comm: "P" }))]), [
     { paragraph: ["The hypotheses give ", { math: "P" }, "."] },
   ])
+})
+
+// A local predicate and its lemma can have the same checked names and term
+// types as Mathlib's. Replay each example with and without those declarations.
+function symmetricTerm(source: string, before: Goal, term: string, names: string[]) {
+  const d = parseSource(source).at(-1)
+  assert.ok(d?.bodyStart)
+  const start = d.bodyStart
+  const at = (offset: number) => ({ line: start.line, character: start.character + offset })
+  const t = step(`exact ${d.body}`, before)
+  t.step = { ...t.step, start, end: at(d.body.length) }
+  t.terms = [term]
+  t.provenance = {
+    kind: "term",
+    target: "declaration",
+    references: names.map((name) => {
+      const text = name.slice(name.lastIndexOf(".") + 1)
+      const pos = d.body.indexOf(`.${text}`) + 1
+      return { text, name, start: at(pos), end: at(pos + text.length) }
+    }),
+  }
+  return compose([t], d)
+}
+
+test("antichain symmetry rejects a same-buffer predicate that holds for every set", () => {
+  const explain = (prefix: string) =>
+    symmetricTerm(
+      `${prefix}
+example (r : Nat → Nat → Prop) (s : Set Nat) (a : Nat) (h : IsAntichain r s)
+    (ha : a ∈ s) (hr : r a a) : a = a := (h.eq ha ha hr).symm`,
+      goal("a = a", {
+        r: "ℕ → ℕ → Prop",
+        s: "Set ℕ",
+        a: "ℕ",
+        h: "IsAntichain r s",
+        ha: "a ∈ s",
+        hr: "r a a",
+      }),
+      "a = a",
+      ["IsAntichain.eq", "Eq.symm"],
+    )
+  assert.match(
+    JSON.stringify(explain("import Mathlib.Order.Antichain")),
+    /both belong to the antichain/,
+  )
+  const fake = explain(`import Mathlib.Data.Set.Basic
+def IsAntichain (r : Nat → Nat → Prop) (s : Set Nat) : Prop := True
+theorem IsAntichain.eq {r : Nat → Nat → Prop} {s : Set Nat} {a : Nat}
+    (_h : IsAntichain r s) (_ha _hb : a ∈ s) (_hr : r a a) : a = a := rfl`)
+  assert.ok("missing" in fake[0])
+})
+
+test("atom symmetry rejects a same-buffer predicate that only excludes bottom", () => {
+  const explain = (prefix: string) =>
+    symmetricTerm(
+      `${prefix}
+example (a : α) (ha : IsAtom a) (h : a ≤ a) : a ≠ ⊥ ↔ a = a :=
+  (ha.ne_iff_eq_bot h).not_right.symm`,
+      goal("a ≠ ⊥ ↔ a = a", {
+        α: "Type",
+        "inst✝¹": "PartialOrder α",
+        "inst✝": "OrderBot α",
+        a: "α",
+        ha: "IsAtom a",
+        h: "a ≤ a",
+      }),
+      "a ≠ a ↔ a = ⊥",
+      ["IsAtom.ne_iff_eq_bot", "Iff.not_right", "Iff.symm"],
+    )
+  const order = "variable {α : Type} [PartialOrder α] [OrderBot α]"
+  assert.match(JSON.stringify(explain(`import Mathlib.Order.Atoms\n${order}`)), /is an atom/)
+  const fake = explain(`import Mathlib.Order.BoundedOrder.Basic
+${order}
+def IsAtom (a : α) : Prop := a ≠ ⊥
+theorem IsAtom.ne_iff_eq_bot {a : α} (ha : IsAtom a) (_h : a ≤ a) : a ≠ a ↔ a = ⊥ :=
+  iff_of_false (not_not_intro rfl) ha`)
+  assert.ok("missing" in fake[0])
 })
 
 test("norm_num and ring_nf simplify rather than conclude when a new goal remains", () => {

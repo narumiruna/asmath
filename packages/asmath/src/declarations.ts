@@ -1,6 +1,14 @@
 import type { Structural } from "./equations.ts"
-import { type Part, parts } from "./math.ts"
-import { ambiguousName, type Declaration, resolveName } from "./source.ts"
+import { customOperator, displayName, type Part, parts } from "./math.ts"
+import {
+  ambiguousName,
+  type Declaration,
+  hasInstanceCommands,
+  type Notation,
+  nameKey,
+  notations,
+  resolveName,
+} from "./source.ts"
 
 // References point at binders, not their printed names. In particular the two x's
 // in `x ∈ {x | ...}` need not denote the same object.
@@ -47,31 +55,40 @@ export type Scope = {
   source: Declaration
   names: Map<string, Binding>
   reserved: Set<string>
+  bound: Map<string, Binding[]>
   free: Set<string>
+  opaqueAliases: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
+  aliases: Map<string, Binding | null>
 }
 const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
 const quantifiers = new Set(["∀", "forall", "∃", "∃!", "⨅", "⨆", "fun"])
 const relations = new Set(["=", "≠", "∈", "∉", "⊆", "⊂", "≤", "≥", "<", ">", "<=", ">="])
 
-function mention(scope: Scope, name: string) {
+function mention(scope: Scope, spelling: string) {
+  const name = nameKey(spelling)
   const base = name.split(".")[0]
   scope.reserved.add(base)
-  const binding = scope.names.get(name) ?? scope.names.get(base)
+  // «K» and K refer to the same identifier, but only K can be a notation token.
+  const alias = scope.aliases.get(spelling)
+  const binding = alias === undefined ? (scope.names.get(name) ?? scope.names.get(base)) : alias
   if (binding) {
     binding.referenced = true
     scope.used.add(binding)
-  } else scope.free.add(base)
+  } else if (binding === null) scope.opaqueAliases.add(base)
+  else scope.free.add(base)
   return binding
 }
 
-function reference(scope: Scope, name: string): Reference {
-  const base = mention(scope, name)
-  if (base?.name === name) return { kind: "ref", name, binding: base }
+function reference(scope: Scope, spelling: string): Reference {
+  const name = nameKey(spelling)
+  const base = mention(scope, spelling)
+  if (base === null) return { kind: "ref", name, ambiguous: true }
+  if (base && nameKey(base.name) === name) return { kind: "ref", name, binding: base }
   return {
     kind: "ref",
-    name,
+    name: displayName(spelling),
     receiver: base,
     definition: base ? undefined : resolveName(scope.source, name),
     ambiguous: !!base || ambiguousName(scope.source, name),
@@ -142,14 +159,22 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     const binder = end === 2 && typeof group === "object" ? group.args : xs.slice(1, end)
     const separator = binder.findIndex((x) => x === ":" || x === "∈")
     const names = separator < 0 ? binder : binder.slice(0, separator)
-    if (!names.length || !names.every((x) => typeof x === "string" && identifier.test(x)))
+    if (!names.length || !names.every((x) => typeof x === "string" && identifier.test(nameKey(x))))
       return raw(xs, scope)
     const type = separator < 0 ? undefined : parse(binder.slice(separator + 1))
     const inner = { ...scope, names: new Map(scope.names) }
     const variables = names.map((name) => {
-      const variable = { name: String(name), type, restricted: binder[separator] === "∈" }
-      inner.reserved.add(variable.name)
-      inner.names.set(variable.name, variable)
+      const key = nameKey(String(name))
+      const variable = {
+        name: displayName(String(name)),
+        type,
+        restricted: binder[separator] === "∈",
+      }
+      inner.reserved.add(key)
+      const bound = inner.bound.get(key)
+      if (bound) bound.push(variable)
+      else inner.bound.set(key, [variable])
+      inner.names.set(key, variable)
       return variable
     })
     let body = parse(xs.slice(end + 1), inner)
@@ -168,7 +193,7 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   // The body of an unparenthesized quantifier extends to the right margin.
   const stop = xs.findIndex((x) => typeof x === "string" && quantifiers.has(x))
   const prefix = stop < 0 ? xs : xs.slice(0, stop)
-  for (const ops of [[":"], ["↔", "<->"], ["→", "->"], ["∨"], ["∧"], relations]) {
+  for (const ops of [[":"], ["↔", "<->"], ["→", "->", "→L[ℝ]", "→L[ℂ]"], ["∨"], ["∧"], relations]) {
     const i = prefix.findIndex(
       (x) => typeof x === "string" && (Array.isArray(ops) ? ops.includes(x) : ops.has(x)),
     )
@@ -205,8 +230,14 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   }
   if (
     typeof first !== "string" ||
-    (xs.length > 1 && !identifier.test(first)) ||
-    !xs.every((x) => typeof x !== "string" || identifier.test(x) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x))
+    (xs.length > 1 && !identifier.test(nameKey(first))) ||
+    !xs.every((x, i) => {
+      if (typeof x !== "string") return true
+      // In b.«field» the quoted component is a separate token, not another argument.
+      const next = xs[i + 1]
+      if (x.endsWith(".") && typeof next === "string" && next.startsWith("«")) return false
+      return identifier.test(nameKey(x)) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x)
+    })
   )
     return raw(xs, scope)
   const head = reference(scope, first)
@@ -227,6 +258,8 @@ export function isCondition(e?: Expr): boolean {
   const head = e.kind === "apply" ? e.head : e
   if (head.binding) {
     let type = head.binding.type
+    if (head.binding.notation && type?.kind === "ref" && e.kind === "apply")
+      return isCondition({ ...e, head: type })
     if (e.kind === "apply")
       for (const _ of e.args) {
         if (type?.kind !== "binary" || !["→", "->"].includes(type.op)) return false
@@ -237,18 +270,34 @@ export function isCondition(e?: Expr): boolean {
   if (head.definition) return head.definition.conclusion === "Prop"
   if (head.receiver) return !!nonemptyReceiver(e)
   if (e.kind === "ref") return builtin(e, "True") || builtin(e, "False")
+  if (!builtin(head, head.name)) return false
+  if (/^(?:Is(?:Atom|Coatom|Cofinal|Coinitial)|Bdd(?:Above|Below))$/.test(head.name))
+    return e.args.length === 1
+  if (
+    /^(?:Is(?:Greatest|Least|LUB|GLB|CofinalFor|CoinitialFor|LocalMin|LocalMax)|Disjoint|Codisjoint)$/.test(
+      head.name,
+    )
+  )
+    return e.args.length === 2
   // An unknown type may carry data (for example ContinuousMap). Keep its binder.
   return /^(?:True|False|Is(?:Compact|Closed|Open|Connected|Bounded|Preconnected|LocallyClosed|(?:Local)?(?:Min|Max)(?:On|At))|Continuous(?:On|At|WithinAt)?|(?:Strong)?Convex(?:On)?|(?:Lower|Upper)Semicontinuous(?:On)?|Differentiable(?:On|At)?|HasFDerivAt|Lipschitz(?:On)?With|Tendsto|Not|(?:Set\.)?Nonempty)$/.test(
     head.name,
   )
 }
 
+function containsName(tokens: Part[], name: string): boolean {
+  return tokens.some((p) => (typeof p === "string" ? p === name : containsName(p.args, name)))
+}
+
 export function context(d: Declaration, hover?: string | null) {
   const scope: Scope = {
     source: d,
     names: new Map(),
+    aliases: new Map(),
     reserved: new Set(),
+    bound: new Map(),
     free: new Set(),
+    opaqueAliases: new Set(),
     used: new Set(),
     opaque: new Set(),
   }
@@ -256,6 +305,9 @@ export function context(d: Declaration, hover?: string | null) {
   const included = new Set<string>()
   const omitted = new Set<string>()
   const instances = new Map<Binding, string>()
+  function instanceKey(args: Part[]) {
+    return JSON.stringify(args, (_, part) => (typeof part === "string" ? nameKey(part) : part))
+  }
   function add(p: Part, local: boolean) {
     if (typeof p === "string") throw Error("Unsupported binder")
     const instance = p.open === "["
@@ -264,10 +316,11 @@ export function context(d: Declaration, hover?: string | null) {
     const used = new Set<Binding>()
     const type =
       colon >= 0 || instance ? expression(p.args.slice(colon + 1), { ...scope, used }) : undefined
-    for (const name of names) {
-      if (typeof name !== "string") throw Error("Unsupported binder name")
+    for (const spelling of names) {
+      if (typeof spelling !== "string") throw Error("Unsupported binder name")
+      const name = nameKey(spelling)
       const binding = {
-        name,
+        name: displayName(spelling),
         type: type ?? scope.names.get(name)?.type,
         explicit: p.open === "(",
         instance,
@@ -276,8 +329,9 @@ export function context(d: Declaration, hover?: string | null) {
       if (!binding.type) throw Error("Missing type")
       const previous = scope.names.get(name)
       dependencies.set(binding, !type && previous ? (dependencies.get(previous) ?? used) : used)
-      if (instance) instances.set(binding, JSON.stringify(p.args.slice(colon + 1)))
-      if (name) scope.names.set(name, binding)
+      if (instance) instances.set(binding, instanceKey(p.args.slice(colon + 1)))
+      if (binding.notation) scope.aliases.set(name, binding)
+      else if (name) scope.names.set(name, binding)
       if (local) scope.used.add(binding)
     }
   }
@@ -290,21 +344,34 @@ export function context(d: Declaration, hover?: string | null) {
       ? parts(checked[2])
       : []
   const colon = inferred.indexOf(":")
-  function addNotation(entry: string) {
-    const notation = entry.match(/\bnotation\s+"([^"]+)"\s*=>\s*(.+)/s)
-    if (notation) add({ open: "notation", args: [notation[1], ":", ...parts(notation[2])] }, false)
+  const aliases = notations(d, hover)
+  function addNotation({ name, value }: Notation) {
+    if (value) add({ open: "notation", args: [name, ":", ...parts(value)] }, false)
+    else scope.aliases.set(name, null)
   }
   if (colon >= local.length) {
-    for (const p of inferred.slice(0, colon)) add(p, true)
-    // Hover elaborates the signature, not the body we read from source.
-    for (const entry of d.context) addNotation(entry)
+    // Hover can print a local abbreviation inside an inferred binder. Bind it
+    // after its parameters, but before the first use rather than after the header.
+    const pending = new Set([...aliases.values()].flat())
+    for (const p of inferred.slice(0, colon)) {
+      if (typeof p !== "string" && pending.size) {
+        const type = p.args.slice(p.args.indexOf(":") + 1)
+        for (const entry of pending) {
+          if (!containsName(type, entry.name)) continue
+          addNotation(entry)
+          pending.delete(entry)
+        }
+      }
+      add(p, true)
+    }
+    for (const entry of pending) addNotation(entry)
   } else {
     for (const entry of d.context) {
       if (/^variables?\b/.test(entry)) for (const p of parts(entry).slice(1)) add(p, false)
-      addNotation(entry)
+      for (const notation of aliases.get(entry) ?? []) addNotation(notation)
       if (/^(include|omit)\b/.test(entry)) {
         for (const p of parts(entry).slice(1)) {
-          const key = typeof p === "string" ? p : JSON.stringify(p.args)
+          const key = typeof p === "string" ? nameKey(p) : instanceKey(p.args)
           if (entry.startsWith("omit")) {
             included.delete(key)
             omitted.add(key)
@@ -329,7 +396,7 @@ export function context(d: Declaration, hover?: string | null) {
         ([b, deps]) =>
           scope.used.has(b) ||
           (b.instance &&
-            !omitted.has(b.name) &&
+            !omitted.has(nameKey(b.name)) &&
             !omitted.has(instances.get(b) ?? "") &&
             [...deps].every((dep) => scope.used.has(dep))),
       )
@@ -338,11 +405,22 @@ export function context(d: Declaration, hover?: string | null) {
     const visible = [...bindings]
     if (content.kind === "record")
       for (const { binding } of content.fields) if (binding) visible.push(binding)
-    const names = new Set([...scope.reserved, ...visible.map((b) => b.name)])
+    // An opaque notation has no definition we can print under a fresh name.
+    // Rename even nested binders instead, but never rename a global reference.
+    const name = nameKey(d.name)
+    for (const key of scope.opaqueAliases) {
+      if (key === name || scope.free.has(key)) throw Error("Ambiguous opaque notation")
+      for (const b of scope.bound.get(key) ?? []) visible.push(b)
+    }
+    const names = new Set([...scope.reserved, name, ...visible.map((b) => nameKey(b.name))])
     for (const b of visible) {
-      if (!b.name || (scope.names.get(b.name) === b && !scope.free.has(b.name))) continue
+      const key = nameKey(b.name)
+      const current = b.notation
+        ? !scope.names.has(key) && !scope.bound.has(key)
+        : scope.names.get(key) === b
+      if (!key || (current && !scope.free.has(key) && !scope.opaqueAliases.has(key))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
-      b.name = fresh(b.name, names)
+      b.name = fresh(key, names)
       names.add(b.name)
     }
     return bindings
@@ -366,13 +444,14 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
       } catch {
         return { source }
       }
-      const binding = { name: source.name, type }
-      scope.names.set(binding.name, binding)
+      const binding = { name: displayName(source.name), type }
+      scope.names.set(nameKey(source.name), binding)
       return { source, binding }
     })
     content = { kind: "record", property: d.conclusion === "Prop", parents, fields }
   } else if (d.kind === "def" || d.kind === "abbrev") {
-    if (!d.body || /^by\b/.test(d.body)) return
+    // Callers can outlive the notation scope in which this body was defined.
+    if (!d.body || /^by\b/.test(d.body) || customOperator(d, hover)) return
     content = {
       kind: "definition",
       value: parse(d.body),
@@ -608,6 +687,73 @@ export function resolvedDefinition(e: Expr) {
   if (e.kind !== "apply" || !e.head.definition || e.head.ambiguous) return
   const target = declaration(e.head.definition)
   if (target?.content.kind === "definition") return target
+}
+
+// A matching formula does not establish that < comes from the order. Only
+// recognize a single order with bottom on the same carrier, without overrides.
+export function definesAtom(stmt?: Statement) {
+  if (
+    stmt?.content.kind !== "definition" ||
+    stmt.source.kind !== "def" ||
+    !builtin(stmt.content.result, "Prop") ||
+    hasInstanceCommands(stmt.source) ||
+    stmt.source.context.some((entry) => /^omit\b/.test(entry)) ||
+    stmt.bindings.length !== 4
+  )
+    return false
+  const [carrier, order, bottom, a] = stmt.bindings
+  function instance(b: Binding, ...classes: string[]) {
+    const t = b.type
+    return (
+      b.instance &&
+      t?.kind === "apply" &&
+      t.args.length === 1 &&
+      refers(t.args[0], carrier) &&
+      classes.some((name) => builtin(t.head, name))
+    )
+  }
+  if (
+    carrier.instance ||
+    carrier.explicit ||
+    !a.explicit ||
+    !a.type ||
+    !refers(a.type, carrier) ||
+    !instance(
+      order,
+      "Preorder",
+      "PartialOrder",
+      "LinearOrder",
+      "SemilatticeInf",
+      "SemilatticeSup",
+      "Lattice",
+    ) ||
+    !instance(bottom, "OrderBot")
+  )
+    return false
+  const { value } = stmt.content
+  if (value.kind !== "binary" || value.op !== "∧") return false
+  const { left, right } = value
+  if (
+    left.kind !== "binary" ||
+    left.op !== "≠" ||
+    !refers(left.left, a) ||
+    !builtin(left.right, "⊥")
+  )
+    return false
+  if (right.kind !== "binder" || right.op !== "∀" || right.variable.type) return false
+  const { variable, body } = right
+  if (body.kind !== "binary" || body.op !== "→") return false
+  const { left: lt, right: eq } = body
+  return (
+    lt.kind === "binary" &&
+    lt.op === "<" &&
+    refers(lt.left, variable) &&
+    refers(lt.right, a) &&
+    eq.kind === "binary" &&
+    eq.op === "=" &&
+    refers(eq.left, variable) &&
+    builtin(eq.right, "⊥")
+  )
 }
 
 // Require the same objective and the same feasible set, not just two

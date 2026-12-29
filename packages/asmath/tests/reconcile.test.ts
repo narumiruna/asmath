@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { parseSource } from "../src/source.ts"
-import { reconcile, validateHistory } from "../tools/reconcile.ts"
+import { compareVersions, reconcile, validateHistory } from "../tools/reconcile.ts"
 
 const path = "Lib/Test.lean"
 const code = "theorem one : True := by trivial"
@@ -118,6 +118,102 @@ test("duplicates, missing records, and disagreements with historical summaries f
   assert.throws(() => validateHistory(files, gaps, { ...summary, groups: { Lib: { after: {} } } }))
   files[0].rows.push(files[0].rows[0])
   assert.throws(() => validateHistory(files, gaps, summary), /duplicate row/)
+})
+
+function pin(head: string, sources: Record<string, string>) {
+  return {
+    head,
+    projectHead: head,
+    toolchain: "lean-1",
+    lake: "manifest",
+    lean: { version: "v1" },
+    asmath: { head: "base", node: "26" },
+    dependencies: [{ dir: "/mathlib", head: "a" }],
+    diagnostic: false,
+    files: Object.entries(sources).map(([path, blob]) => ({ path, blob })),
+  }
+}
+
+test("compares source pins by path and exact blob, including edits to premises", () => {
+  const premise = "theorem t (h : P) : P := h"
+  const stronger = "theorem t (h : P) (k : Q) : P := h"
+  const before = pin("old", {
+    [path]: premise,
+    "Stable.lean": "same",
+    "Old.lean": code,
+    "Gone.lean": "gone",
+  })
+  const after = pin("new", {
+    [path]: stronger,
+    "Stable.lean": "same",
+    "Moved.lean": code,
+    "New.lean": "new",
+  })
+  after.toolchain = "lean-2"
+  after.lake = "new manifest"
+  after.lean.version = "v2"
+  after.asmath = { head: "next", node: "27" }
+  assert.deepEqual(compareVersions(before, after), {
+    from: "old",
+    to: "new",
+    versions: [
+      { key: "projectHead", from: "old", to: "new" },
+      { key: "toolchain", from: "lean-1", to: "lean-2" },
+      { key: "lake", from: "manifest", to: "new manifest" },
+      { key: "lean", from: "v1", to: "v2" },
+      { key: "asmath", from: "base", to: "next" },
+      { key: "node", from: "26", to: "27" },
+    ],
+    added: [{ path: "New.lean", blob: "new" }],
+    moved: [{ from: "Old.lean", to: "Moved.lean", blob: code }],
+    changed: [{ path, from: premise, to: stronger }],
+    deleted: [{ path: "Gone.lean", blob: "gone" }],
+    translation: "unverified",
+  })
+})
+
+test("dependency-only changes do not inherit coverage even when all source blobs match", () => {
+  const before = pin("same", { [path]: code })
+  const after = structuredClone(before)
+  before.dependencies.push({ dir: "/gone", head: "c" })
+  after.dependencies = [
+    { dir: "/new", head: "d" },
+    { dir: "/mathlib", head: "b" },
+  ]
+  const result = compareVersions(before, after)
+  assert.deepEqual(result.versions, [
+    { key: "/mathlib", from: "a", to: "b" },
+    { key: "/gone", from: "c", to: null },
+    { key: "/new", from: null, to: "d" },
+  ])
+  assert.deepEqual([...result.added, ...result.changed, ...result.deleted, ...result.moved], [])
+  assert.equal(result.translation, "unverified")
+})
+
+test("copies in either tree, including surviving copies, cannot establish a move", () => {
+  const one = pin("one", { [path]: code })
+  const two = pin("two", { "A.lean": code, "B.lean": code })
+  for (const [before, after] of [
+    [one, two],
+    [two, one],
+  ]) {
+    const result = compareVersions(before, after)
+    assert.deepEqual(result.moved, [])
+    assert.deepEqual(result.deleted, before.files)
+    assert.deepEqual(result.added, after.files)
+  }
+  const other = pin("other", { "A.lean": code, [path]: code })
+  assert.deepEqual(compareVersions(two, other).moved, [])
+})
+
+test("samples and duplicate pins are not complete source manifests", () => {
+  const source = pin("v", { [path]: code })
+  assert.throws(() => compareVersions({ ...source, diagnostic: true }, source), /sample/)
+  const duplicate = structuredClone(source)
+  duplicate.files.push(...source.files)
+  assert.throws(() => compareVersions(source, duplicate), /duplicate source/)
+  source.dependencies.push(...source.dependencies)
+  assert.throws(() => compareVersions(source, source), /duplicate dependency/)
 })
 
 function compare(old: string, current: Record<string, string>, record = file(old)) {

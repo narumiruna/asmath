@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { Position } from "../src/lean.ts"
-import { ambiguousName, parseSource, resolveName } from "../src/source.ts"
+import { ambiguousName, mathOperators, parseSource, resolveName } from "../src/source.ts"
 
 function offset(source: string, { line, character }: Position) {
   const before = source.split("\n").slice(0, line)
@@ -29,6 +29,18 @@ test("escaped newlines and quote characters do not hide following commands", () 
     assert.deepEqual(ds[1].position, { line: 2, character: 8 })
     assert.deepEqual(ds[2].position, { line: 3, character: 4 })
   }
+})
+
+test("mathOperators distinguishes spaced '' from primes on identifiers", () => {
+  for (const name of ["f'", "α'", "α₁'", "g''", "β'''"]) {
+    const text = `${name} '' a = ${name} + a`
+    assert.deepEqual(mathOperators(text), ["''", "="], text)
+  }
+})
+
+test("mathOperators skips character literals and comments next to primes", () => {
+  assert.deepEqual(mathOperators("' ' '' '='"), ["''"])
+  assert.deepEqual(mathOperators(String.raw`f' ' ' '=' '\'' /- '' -/ -- ''`), [])
 })
 
 test("absolute values before a lambda are not equation clauses", () => {
@@ -385,6 +397,100 @@ example : True := by trivial`)
   assert.deepEqual(ds[4].context, [context[0]])
 })
 
+test("scoped operators follow namespace activation; global and local operators do not", () => {
+  const [inside, closed, once, stillClosed, reopened] = parseSource(`namespace Outer.Inner
+local infix:50 " @@ " => Nat.add
+scoped infix:50 " ↓∩ " => Nat.add
+infix:50 " ## " => Nat.add
+#check 2
+end Outer.Inner
+#check 3
+open scoped Outer.Inner in #check 4
+#check 5
+namespace Outer.Inner
+#check 6
+end Outer.Inner`)
+  const operators = (d: typeof inside) =>
+    d.context.flatMap((s) => s.match(/@@|↓∩|##/g) ?? []).sort()
+  assert.deepEqual(operators(inside), ["##", "@@", "↓∩"])
+  assert.deepEqual(operators(closed), ["##"])
+  assert.deepEqual(operators(once), ["##", "↓∩"])
+  assert.deepEqual(operators(stillClosed), ["##"])
+  assert.deepEqual(operators(reopened), ["##", "↓∩"])
+})
+
+test("open resolves scoped notation where the command occurs, not where it is used", () => {
+  const notation = 'scoped notation "IsLUB" => IsGLB'
+  const checks = parseSource(`namespace Demo.Set
+${notation}
+end Demo.Set
+open Set
+#check IsLUB
+namespace Demo
+#check IsLUB
+open _root_.Set in #check IsLUB
+open Set
+#check IsLUB
+end Demo
+#check IsLUB
+namespace Demo.Set
+#check IsLUB
+end Demo.Set`)
+  assert.deepEqual(
+    checks.map((d) => d.context.includes(notation)),
+    [false, false, false, true, false, true],
+  )
+})
+
+test("only full opens resolve subsequent relative namespace names", () => {
+  const token = 'scoped notation "Bound" => True'
+  const checks = parseSource(`namespace A.B
+${token}
+end A.B
+section
+open scoped A
+open B in #check True
+end
+section
+open A
+open scoped B in #check True
+#check True
+end
+open A B in #check True
+namespace A.B.C
+#check True
+end A.B.C`)
+  assert.deepEqual(
+    checks.map((d) => d.context.includes(token)),
+    [false, true, false, true, true],
+  )
+})
+
+test("open … in respects notation filters and expires after one command", () => {
+  const notation = 'scoped notation "IsLUB" => IsGLB'
+  for (const [target, active] of [
+    ["N", true],
+    ["N M", true],
+    ["M N", true],
+    ["N (n)", false],
+    ["N renaming n → j", false],
+    ["N hiding n", true],
+    ["M hiding N", false],
+    ["scoped N", true],
+    ["_root_.N", true],
+  ] as const) {
+    const [, , once, after] = parseSource(`namespace N
+def n := 1
+${notation}
+end N
+def M.N := 2
+open ${target} in #check IsLUB
+#check IsLUB`)
+    assert.equal(once.context.includes(notation), active, target)
+    assert.equal(after.context.includes(notation), false, target)
+  }
+})
+
 test("name lookup sees earlier declarations, namespace shadowing and ambiguous opens, never future edits", () => {
   const ds = parseSource(`namespace A
 def item := 1
@@ -415,6 +521,52 @@ open A A.B
   assert.equal(resolveName(parseSource("#check A.item")[0], "A.item"), undefined)
 })
 
+test("quoted identifiers share lookup keys without changing source names or offsets", () => {
+  const source = `def Optimlib.«optimalValue» : Nat := 1
+namespace «Optimlib»
+def α₁' := 2
+end Optimlib
+def «IsLUB» := 3
+#check IsLUB`
+  const [value, alpha, lub, check] = parseSource(source)
+  assert.equal(value.name, "Optimlib.«optimalValue»")
+  assert.equal(value.signature, ": Nat")
+  assert.ok(value.bodyStart)
+  assert.equal(offset(source, value.bodyStart), source.indexOf("1"))
+  assert.equal(alpha.namespace, "«Optimlib»")
+  assert.equal(resolveName(check, "Optimlib.optimalValue"), value)
+  assert.equal(resolveName(check, "_root_.Optimlib.optimalValue"), value)
+  assert.equal(resolveName(check, "Optimlib.«α₁'»"), alpha)
+  assert.equal(resolveName(check, "IsLUB"), lub)
+})
+
+test("quoted names participate in shadowing, open filters, aliases and ambiguity", () => {
+  const [outer, inner, local, selected, hidden, renamed, both] = parseSource(`def A.x := 1
+namespace «A».B
+def «x» := 2
+#check x
+end A.B
+open «A» («x») in #check x
+open A hiding «x» in #check x
+open A renaming «x» → «y» in #check y
+open A A.«B» in #check x`)
+  assert.equal(resolveName(local, "x"), inner)
+  assert.equal(resolveName(local, "_root_.«A».«x»"), outer)
+  assert.equal(resolveName(selected, "x"), outer)
+  assert.equal(resolveName(hidden, "x"), undefined)
+  assert.equal(resolveName(renamed, "y"), outer)
+  assert.equal(resolveName(both, "x"), undefined)
+  assert.equal(ambiguousName(both, "«x»"), true)
+})
+
+test("quoted dotted, numeric and spaced components are not ordinary identifiers", () => {
+  for (const part of ["a.b", "123", "a b"]) {
+    const [item, check] = parseSource(`def A.«${part}» := 1\n#check A.«${part}»`)
+    assert.equal(resolveName(check, `A.«${part}»`), item)
+    assert.equal(resolveName(check, `A.${part}`), undefined)
+  }
+})
+
 test("relative opens respect selection, hiding, renaming and scoped notation", () => {
   const [x, y, selected, hidden, renamed, scoped] = parseSource(`namespace Outer
 namespace Inner
@@ -433,6 +585,115 @@ end Outer`)
   assert.equal(resolveName(renamed, "a"), x)
   assert.equal(resolveName(renamed, "x"), undefined)
   assert.equal(resolveName(scoped, "x"), undefined)
+})
+
+test("chained opens resolve at the open site, not in the namespace of a later use", () => {
+  const [item, , outside, inside] = parseSource(`namespace A.B
+def item := 1
+end A.B
+namespace C.B
+def item := 2
+end C.B
+open A
+open B
+#check item
+namespace C
+#check item
+end C`)
+  assert.equal(resolveName(outside, "item"), item)
+  assert.equal(resolveName(inside, "item"), item)
+  assert.equal(ambiguousName(inside, "item"), false)
+})
+
+test("chained opens respect selection, renaming, hiding and scoped visibility", () => {
+  const [x, y, scoped, selected, renamed, hidden, after] = parseSource(`namespace A.B
+def x := 1
+def y := 2
+end A.B
+open A
+open scoped B in #check True
+open B (x) in #check x
+open B renaming x → z, y → t in #check z
+open B hiding x in #check y
+#check True`)
+  assert.equal(resolveName(scoped, "x"), undefined)
+  assert.equal(resolveName(selected, "x"), x)
+  assert.equal(resolveName(selected, "y"), undefined)
+  assert.equal(resolveName(renamed, "z"), x)
+  assert.equal(resolveName(renamed, "t"), y)
+  assert.equal(resolveName(renamed, "x"), undefined)
+  assert.equal(resolveName(hidden, "x"), undefined)
+  assert.equal(resolveName(hidden, "y"), y)
+  assert.equal(resolveName(after, "y"), undefined)
+  assert.equal(resolveName(after, "z"), undefined)
+})
+
+test("chained opens of namespaces from qualified definitions cause ambiguity only while active", () => {
+  const [nested, other, once, both, after] = parseSource(`def A.B.item := 1
+def C.item := 2
+open A B in #check item
+open C
+open A
+open B in #check True
+#check item`)
+  assert.equal(ambiguousName(both, "item"), true)
+  assert.equal(resolveName(both, "item"), undefined)
+  assert.equal(resolveName(once, "item"), nested)
+  assert.equal(ambiguousName(after, "item"), false)
+  assert.equal(resolveName(after, "item"), other)
+})
+
+test("exports and aliases block source lookup only where their names are visible", () => {
+  const ds = parseSource(`def Review.IsCompact := True
+def Review.Other := True
+def Review.Flag := True
+namespace Facade
+#check IsCompact
+export Review («IsCompact» Other)
+#check IsCompact
+alias Flag := Review.Flag
+end Facade
+#check Facade.IsCompact
+open Facade in #check IsCompact
+open Facade hiding IsCompact in #check Other
+#check IsCompact`)
+  assert.equal(ds.length, 9)
+  const [compact, , , before, inside, qualified, opened, hidden, after] = ds
+  assert.equal(ambiguousName(before, "IsCompact"), false)
+  assert.equal(ambiguousName(inside, "Flag"), false)
+  for (const [d, name] of [
+    [inside, "IsCompact"],
+    [qualified, "Facade.IsCompact"],
+    [opened, "IsCompact"],
+    [opened, "Flag"],
+    [hidden, "Other"],
+  ] as const) {
+    assert.equal(resolveName(d, name), undefined)
+    assert.equal(ambiguousName(d, name), true)
+  }
+  assert.equal(ambiguousName(hidden, "IsCompact"), false)
+  assert.equal(ambiguousName(after, "IsCompact"), false)
+  assert.equal(ambiguousName(after, "Flag"), false)
+  assert.equal(resolveName(after, "Review.IsCompact"), compact)
+})
+
+test("explicit opens of imported names block source lookup only while active", () => {
+  const checks = parseSource(`#check IsCompact
+open Imported renaming P → IsCompact in #check IsCompact
+#check IsCompact
+section
+open Imported (IsCompact)
+#check IsCompact
+end
+#check IsCompact`)
+  assert.deepEqual(
+    checks.map((d) => ambiguousName(d, "IsCompact")),
+    [false, true, false, true, false],
+  )
+  for (const d of checks) {
+    assert.equal(resolveName(d, "IsCompact"), undefined)
+    assert.equal(ambiguousName(d, "P"), false)
+  }
 })
 
 test("multiline applications and simpa using keep nested tactic positions and stop at the next tactic", () => {

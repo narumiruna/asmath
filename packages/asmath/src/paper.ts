@@ -1,3 +1,10 @@
+import { algebraArgument } from "./algebra.ts"
+import { antichainArgument, standardAntichain } from "./antichain.ts"
+import { atomArgument, standardAtom } from "./atoms.ts"
+import { boundArgument } from "./bounds.ts"
+import { convexMinimum } from "./convexity.ts"
+import { matchesProof } from "./evidence.ts"
+import { imageArgument } from "./image.ts"
 import { finiteInduction } from "./induction.ts"
 import {
   antisymmetry,
@@ -10,12 +17,16 @@ import {
   unvisited,
 } from "./inference.ts"
 import { infimumProof } from "./infimum.ts"
-import { formula, relation, render } from "./math.ts"
-import { competingPoints, squareMinimum, sublevelWitness } from "./minima.ts"
+import { customOperator, formula, relation, render } from "./math.ts"
+import { competingPoints, minimumArgument, squareMinimum, sublevelWitness } from "./minima.ts"
+import { newtonArgument } from "./newton.ts"
 import { orderCases } from "./order.ts"
 import rules from "./paper.json" with { type: "json" }
+import { powerArgument } from "./powers.ts"
 import { simplification } from "./simplification.ts"
 import type { Declaration } from "./source.ts"
+import { substitution } from "./substitution.ts"
+import { supportArgument } from "./support.ts"
 import type { Goal, Trace } from "./trace.ts"
 
 type Run = string | { math: string }
@@ -241,6 +252,45 @@ function dataType(t: Trace, type: string) {
   return /^(?:ℝ|ℕ|ℤ|ℚ|ℂ|Nat|Int|Real|Rat|Bool)$/.test(type)
 }
 
+function reverseOrderFact(p: Passage, t: Trace, d: Declaration) {
+  if (!matchesProof(d, [t]) || d.conclusion !== t.before.target || t.terms.length !== 1)
+    return false
+  const { facts, target } = t.before
+  const names = t.provenance?.references?.map((r) => r.name).join(" ")
+  const atom = d.body.match(/^\((\S+)\.ne_iff_eq_bot (\S+)\)\.not_right\.symm$/)
+  const endpoints = target.match(/^(\S+) ≠ ⊥ ↔ \1 = (\S+)$/)
+  if (atom && endpoints && names === "IsAtom.ne_iff_eq_bot Iff.not_right Iff.symm") {
+    const [, b, a] = endpoints
+    if (
+      !standardAtom(d, facts) ||
+      facts.get(atom[1]) !== `IsAtom ${a}` ||
+      facts.get(atom[2]) !== `${b} ≤ ${a}` ||
+      t.terms[0] !== `${b} ≠ ${a} ↔ ${b} = ⊥`
+    )
+      return false
+    p.say`Since ${math(`${b} ≤ ${a}`)} and ${math(a)} is an atom, ${math(b)} is either the least element or ${math(a)} itself. These alternatives are mutually exclusive because an atom is not the least element.`
+    return true
+  }
+  const pair = d.body.match(/^\((\S+)\.eq (\S+) (\S+) (\S+)\)\.symm$/)
+  const eq = target.match(/^(\S+) = (\S+)$/)
+  if (pair && eq && names === "IsAntichain.eq Eq.symm") {
+    const [, a, b] = eq
+    const property = facts.get(pair[1])?.match(/^IsAntichain (\S+) (\S+)$/)
+    if (!property || !standardAntichain(d, facts)) return false
+    const [, r, s] = property
+    if (
+      facts.get(pair[2]) !== `${b} ∈ ${s}` ||
+      facts.get(pair[3]) !== `${a} ∈ ${s}` ||
+      facts.get(pair[4]) !== `${r} ${b} ${a}` ||
+      t.terms[0] !== `${b} = ${a}`
+    )
+      return false
+    p.say`The points ${math(a)} and ${math(b)} both belong to the antichain ${math(s)}. If they were distinct, ${math(r)} could not relate ${math(b)} to ${math(a)}, contrary to the hypothesis. Hence ${math(target)}.`
+    return true
+  }
+  return false
+}
+
 function exact(p: Passage, t: Trace, d?: Declaration) {
   const body = t.step.text
     .slice(6)
@@ -274,9 +324,20 @@ function exact(p: Passage, t: Trace, d?: Declaration) {
     body.endsWith(".symm") &&
     (t.before.facts.has(body.slice(0, -5)) || (body.startsWith("(") && t.terms.length))
   ) {
-    const original = t.before.facts.get(body.slice(0, -5)) ?? t.terms[0]
-    const eq = relation(original)
-    if (!eq || !["=", "\\iff"].includes(eq.op)) return p.missing(t)
+    if (d && reverseOrderFact(p, t, d)) return
+    const local = body.slice(0, -5).replace(/^\(([^()\s]+)\)$/, "$1")
+    const original = t.before.facts.get(local)
+    const eq = original && comparison(original)
+    const goal = comparison(t.before.target)
+    if (
+      !eq ||
+      !goal ||
+      !["=", "↔"].includes(eq.op) ||
+      eq.op !== goal.op ||
+      !same(eq.left, goal.right) ||
+      !same(eq.right, goal.left)
+    )
+      return p.missing(t)
     p.say`We obtain the result by reversing the two sides of ${math(original)}.`
   } else if (premise) {
     // Lean may print a function with a propositional codomain as a universal quantifier.
@@ -296,18 +357,6 @@ function exact(p: Passage, t: Trace, d?: Declaration) {
     p.template(template, target)
   } else if (orderBound(p, t, head, target)) {
     return
-  } else if (/^\S+\.exists_isMinOn$/.test(head)) {
-    const set = t.before.facts.get(head.split(".")[0])?.match(/^IsCompact (\S+)$/)?.[1]
-    const fn = t.before.facts.get(body.split(/\s+/)[2])?.match(/^ContinuousOn (\S+) (\S+)$/)
-    if (
-      !set ||
-      !fn ||
-      fn[2] !== set ||
-      argument !== set + ".Nonempty" ||
-      !t.before.target.endsWith(` ${fn[1]} ${set}).Nonempty`)
-    )
-      return p.missing(t)
-    p.say`Since ${math(set)} is nonempty and compact and ${math(fn[1])} is continuous on it, the extreme value theorem gives a point in ${math(set)} where ${math(fn[1])} attains its minimum.`
   } else if (/^le_of_mul_le_mul_(left|right)$/.test(head) && factor && argument) {
     p.say`Since ${math(factor)}, we can cancel this positive factor on both sides to obtain ${target}.`
   } else if (
@@ -405,6 +454,9 @@ function dualBySymmetry(p: Passage, t: Trace, next?: Trace) {
 }
 
 function rewrite(p: Passage, t: Trace) {
+  // The projection or reindexing itself needs justification; a list of
+  // intermediate equalities alone does not explain why it applies.
+  if (/\)\.(?:unique|gap_eq)\b|\biInf_image\b/.test(t.step.text)) return p.missing(t)
   const to = t.after[0]
   if (/\]\s+at\b/.test(t.step.text)) {
     if (!to) {
@@ -450,7 +502,9 @@ function rewrite(p: Passage, t: Trace) {
       if (point) p.say`Write ${math(`${point} = (${point}.fst, ${point}.snd)`)}.`
       p.say`By the definition of the second-order cone, ${sides[0]} is equivalent to ${steps[0]!.left}.`
       return
-    } else p.say`Successive substitutions give`
+    } else if (!to && (terms.length < 3 || !same(steps.at(-1)!.leftTerms, start.rightTerms)))
+      return p.missing(t)
+    else p.say`Successive substitutions give`
     p.display(
       aligned(
         sides[0],
@@ -461,7 +515,7 @@ function rewrite(p: Passage, t: Trace) {
     start &&
     !to &&
     ["\\iff", "="].includes(start.op) &&
-    steps.length &&
+    steps.length > 1 &&
     steps.every((s) => s && s.op === start.op)
   ) {
     // Rewrites can affect both sides. Read the right-hand changes in reverse.
@@ -473,7 +527,7 @@ function rewrite(p: Passage, t: Trace) {
     ]
       .filter((x, i, all) => !i || !same(all[i - 1], x))
       .map(render)
-    if (sides.length < 2) return p.missing(t)
+    if (sides.length < 3) return p.missing(t)
     p.say`Substituting on both sides gives`
     p.display(
       aligned(
@@ -486,7 +540,12 @@ function rewrite(p: Passage, t: Trace) {
     p.display(math(to.target))
   } else {
     const last = steps.at(-1)
-    if (last && same(last.leftTerms, last.rightTerms))
+    if (
+      start &&
+      !["=", "\\iff"].includes(start.op) &&
+      last &&
+      same(last.leftTerms, last.rightTerms)
+    )
       p.say`After substitution, both sides equal ${last.left}.`
     else p.missing(t)
   }
@@ -604,26 +663,49 @@ function finish(p: Passage, t: Trace, d?: Declaration) {
       p.blocks.push(...explanation)
     }
   } else if (/^(?:d?simp|simpa)$/.test(tactic)) {
-    if (t.step.text.includes("real_inner_comm") && relation(t.before.target)?.op === "\\iff")
-      p.say`The two conditions are equivalent by symmetry of the real inner product.`
-    else {
-      const zero = [...t.before.facts.values()].find(
-        (f) => f.endsWith(" = 0") && t.before.target.startsWith(`‖${f.slice(0, -4)}‖ ≤ `),
-      )
-      if (zero) p.say`Here ${math(`‖${zero.slice(0, -4)}‖ = 0`)}, so ${target}.`
-      else if (t.terms[0]?.includes(" ≤ slope ") && t.step.text.includes("slope_def_field"))
-        p.say`Rearranging gives ${target}.`
-      else if (t.terms.length && t.terms[0] !== t.before.target)
-        p.say`Simplifying ${math(t.terms[0])} gives ${target}.`
-      else if (/^simpa\b[\s\S]*\busing\b/.test(t.step.text) && !t.terms.length) p.missing(t)
-      else p.say`Simplifying gives ${target}.`
-    }
+    if (t.step.text.includes(".neg_pow")) return p.missing(t)
+    const zero = [...t.before.facts.values()].find(
+      (f) => f.endsWith(" = 0") && t.before.target.startsWith(`‖${f.slice(0, -4)}‖ ≤ `),
+    )
+    if (zero) p.say`Here ${math(`‖${zero.slice(0, -4)}‖ = 0`)}, so ${target}.`
+    else if (t.terms[0]?.includes(" ≤ slope ") && t.step.text.includes("slope_def_field"))
+      p.say`Rearranging gives ${target}.`
+    else if (t.terms.length && t.terms[0] !== t.before.target)
+      p.say`Simplifying ${math(t.terms[0])} gives ${target}.`
+    else p.missing(t)
   } else p.missing(t)
 }
 
 export function compose(trace: Trace[], d?: Declaration): Block[] {
   const p = new Passage()
   try {
+    if (d) {
+      if (customOperator(d) && trace.length) {
+        p.missing(trace[0])
+        return p.blocks
+      }
+      const powers = powerArgument(trace, d)
+      if (powers) return powers
+      if (matchesProof(d, trace)) {
+        const argument =
+          algebraArgument(trace, d) ??
+          imageArgument(trace, d) ??
+          newtonArgument(trace, d) ??
+          convexMinimum(trace, d) ??
+          supportArgument(trace, d) ??
+          minimumArgument(trace, d)
+        if (argument) return argument
+        if (trace.length === 1) {
+          const [t] = trace
+          const proof =
+            substitution(t, d) ??
+            boundArgument(t, d) ??
+            atomArgument(t, d) ??
+            antichainArgument(t, d)
+          if (proof) return proof
+        }
+      }
+    }
     const cases = d && (orderCases(trace, d) ?? finiteInduction(trace, d))
     if (cases) return cases
     const infimum = d && infimumProof(d, trace)

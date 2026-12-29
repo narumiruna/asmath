@@ -5,7 +5,6 @@
     "ring": "Expanding and collecting like terms gives {target}.",
     "ring_nf": "Expanding and collecting like terms gives {target}.",
     "norm_num": "Direct calculation gives {target}.",
-    "linarith": "A linear combination of the given relations yields {target}.",
     "abel": "Collecting terms and combining coefficients gives {target}.",
     "module": "Collecting terms and combining coefficients gives {target}.",
     "trivial": "The claim follows immediately."

@@ -62,35 +62,75 @@ function contains(range: Range, p: Position) {
 
 type Row = Pick<Declaration, "kind" | "name" | "namespace" | "position" | "end">
 
+function nameMatches(row: Row, userName: string) {
+  const qualified = row.name.startsWith("_root_.")
+    ? row.name.slice(7)
+    : [row.namespace, row.name].filter(Boolean).join(".")
+  // Lean prints «Prop» as Prop. Never turn a dot inside a component into a
+  // separator, or a quoted string of digits into a numeric name component.
+  return (
+    qualified === userName ||
+    qualified.replace(/(^|\.)«([A-Za-z_][A-Za-z_0-9']*)»(?=\.|$)/g, "$1$2") === userName
+  )
+}
+
+function kindMatches(row: Row, syntax: Item, constant?: Constant) {
+  const { kind, position } = row
+  // Lean parses both keywords as structure. Only accept class when the name
+  // follows "class " exactly: a structure keyword would not fit in this span.
+  if (syntax.kind === "Lean.Parser.Command.structure") {
+    const width =
+      position.line === syntax.start.line ? position.character - syntax.start.character : null
+    if (kind === "class") return constant?.kind === "inductive" && width === "class ".length
+    if (kind === "structure" && width !== null && width < "structure".length) return false
+  }
+  const rowKind =
+    kind === "def" ? "definition" : kind === "class inductive" ? "classInductive" : kind
+  return syntax.kind.split(".").at(-1) === rowKind
+}
+
 // Match in both directions. A generated dual must not borrow the article of
 // its source theorem, even when Lean gives them the same source command.
 export function align(commands: Command[], rows: Row[]) {
-  const claimed = new Set<number>()
+  const byName = Map.groupBy(
+    commands.flatMap((cmd) => cmd.declarations),
+    (c) => c.name,
+  )
   const issues: string[] = []
   const pairs = commands.map((cmd, index) => {
     const matches = (range: Range) =>
       rows.flatMap((row, i) => (contains(range, row.position) ? [i] : []))
     const inside = matches(cmd)
-    function pair(id: string, candidates: number[], proof: boolean | null, syntax?: Item) {
+    let anonymousOrdinal = 0
+    function pair(id: string, candidates: number[], syntax?: Item, constant?: Constant) {
+      // Preserve the old display ID. Anonymous identity must not depend on
+      // unrelated syntax items, nor named identity on the order of constants.
+      const itemId = constant
+        ? { commandIndex: index, fullName: constant.name }
+        : { commandIndex: index, anonymousOrdinal: anonymousOrdinal++ }
+      const selected = constant?.selection ?? syntax
+      const range = selected ? { start: selected.start, end: selected.end } : null
+      const syntaxKind = (syntax ?? cmd).kind
+      const semanticProof = (constant ? constant.proof : syntax?.proof) ?? null
+      const proof = constant?.kind === "axiom" ? false : semanticProof
       if (proof === null) issues.push(`unknown proof obligation: ${index}/${id}`)
-      const [i] = candidates
-      if (!candidates.length) issues.push(`missing: ${index}/${id}`)
-      else if (candidates.length !== 1 || claimed.has(i)) issues.push(`duplicate: ${index}/${id}`)
+      let row: number | null = null
+      if (constant && byName.get(id)?.length !== 1)
+        issues.push(`duplicate identity: ${index}/${id}`)
+      else if (!candidates.length) issues.push(`missing: ${index}/${id}`)
+      else if (candidates.length !== 1) issues.push(`duplicate: ${index}/${id}`)
       else {
-        claimed.add(i)
-        const { end, kind } = rows[i]
+        const i = candidates[0]
+        const { end } = rows[i]
         const expected = (syntax ?? cmd).end
+        // Keep the link for proof and source-status diagnostics, even on a mismatch.
+        row = i
         if (!end || compare(end, expected) > 0) issues.push(`overrun: ${index}/${id}`)
         else if (compare(end, expected) < 0) issues.push(`underrun: ${index}/${id}`)
-        if (syntax) {
-          const sourceKind = syntax.kind.split(".").at(-1)
-          const rowKind =
-            kind === "def" ? "definition" : kind === "class inductive" ? "classInductive" : kind
-          if (sourceKind !== rowKind) issues.push(`wrong kind: ${index}/${id}`)
-        }
-        return { id, row: i, proof }
+        if (syntax && !kindMatches(rows[i], syntax, constant))
+          issues.push(`wrong kind: ${index}/${id}`)
       }
-      return { id, row: null, proof }
+      return { id, row, proof, itemId, range, syntaxKind, semanticProof }
     }
     const entries = cmd.declarations.flatMap((c) => {
       if (c.auxiliary) return []
@@ -98,23 +138,6 @@ export function align(commands: Command[], rows: Row[]) {
         issues.push(`unclassified: ${index}/${c.name}`)
         return []
       }
-      const candidates = inside.filter((i) => {
-        const row = rows[i]
-        if (!row.name)
-          return (
-            c.instance &&
-            row.kind === "instance" &&
-            cmd.declarations.filter((d) => d.instance).length === 1
-          )
-        const qualified = row.name.startsWith("_root_.")
-          ? row.name.slice(7)
-          : [row.namespace, row.name].filter(Boolean).join(".")
-        return (
-          qualified === c.userName &&
-          !!c.selection &&
-          compare(c.selection.start, row.position) === 0
-        )
-      })
       const syntax = cmd.items.find(
         (item) =>
           c.selection &&
@@ -123,7 +146,25 @@ export function align(commands: Command[], rows: Row[]) {
             item.kind,
           ),
       )
-      return [pair(c.name, candidates, c.kind === "axiom" ? false : (c.proof ?? null), syntax)]
+      const candidates = inside.filter((i) => {
+        const row = rows[i]
+        if (!c.selection) return false
+        const { start, end } = c.selection
+        if (row.name) return compare(start, row.position) === 0 && nameMatches(row, c.userName)
+        // For an anonymous instance Lean selects the keyword itself. A dual
+        // generated by an attribute may also be an instance, but selects the attribute.
+        return (
+          c.instance &&
+          row.kind === "instance" &&
+          syntax?.kind === "Lean.Parser.Command.instance" &&
+          compare(start, syntax.start) === 0 &&
+          end.line === start.line &&
+          end.character - start.character === "instance".length &&
+          compare(end, row.position) <= 0 &&
+          contains(syntax, row.position)
+        )
+      })
+      return [pair(c.name, candidates, syntax, c)]
     })
     for (const [n, item] of cmd.items.entries()) {
       if (item.kind === "Lean.Parser.Command.example")
@@ -131,7 +172,6 @@ export function align(commands: Command[], rows: Row[]) {
           pair(
             `example:${n}`,
             matches(item).filter((i) => rows[i].kind === "example"),
-            item.proof ?? null,
             item,
           ),
         )
@@ -146,6 +186,16 @@ export function align(commands: Command[], rows: Row[]) {
       issues.push(`unclassified command: ${index}`)
     return entries
   })
-  for (const i of rows.keys()) if (!claimed.has(i)) issues.push(`unexpected row: ${i}`)
+  // No first-wins choice when two Lean items claim the same row.
+  const byRow = Map.groupBy(pairs.flat(), (p) => p.row)
+  for (const i of rows.keys()) {
+    const claims = byRow.get(i)
+    if (claims?.length === 1) continue
+    for (const claim of claims ?? []) {
+      issues.push(`duplicate: ${claim.itemId.commandIndex}/${claim.id}`)
+      claim.row = null
+    }
+    issues.push(`unexpected row: ${i}`)
+  }
   return { pairs, issues }
 }

@@ -21,9 +21,9 @@ export type Declaration = {
   steps: Step[]
 }
 
-// Comments, command keywords and delimiters inside these tokens are inert.
-const literal =
-  /'(?:\\.|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
+// A prime on an identifier cannot open a character literal (as in f' '' s).
+export const literal =
+  /(?<![\p{L}\p{M}\p{N}_'])'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.)|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
 
 function maskLiterals(text: string) {
   return text.replace(literal, (str) => "x".repeat(str.length))
@@ -158,6 +158,7 @@ const command =
 const declaration =
   /^(theorem|lemma|def|abbrev|example|axiom|opaque|def_wanted|proof_wanted|structure|class|inductive|class inductive|instance)$/
 const contextual = /^(variables?|notation|infix[lr]?|prefix|postfix|include|omit|open)$/
+const syntaxCommand = /^(notation|infix[lr]?|prefix|postfix)$/
 
 function headerParts(header: string, record: boolean, inductive = false) {
   let lets = 0
@@ -245,6 +246,13 @@ function nameParts(text: string) {
   return Array.from(text.matchAll(/(?:^|\.)(«[^»]*»|[^\s.:«({⦃[]+)/gy), (m) => m[1])
 }
 
+// An export or alias introduces a name without a declaration body of its own.
+type NameEntry = { position: Position; declaration?: Declaration }
+
+function scopeWords(entry: string) {
+  return entry.match(/(?:«[^»]*»|[^\s«(),→-])+|[(),→]|->/gu) ?? []
+}
+
 export function parseSource(source: string): Declaration[] {
   const { clean, docs } = maskComments(source)
   const lines = [0]
@@ -261,46 +269,119 @@ export function parseSource(source: string): Declaration[] {
   }
   let context: string[] = []
   let namespace = ""
-  const scopes: { context: string[]; namespace: string }[] = []
+  const namespaces = new Set<string>()
+  let opens: OpenScopes = []
+  let instances = false
+  const scopes: { context: string[]; namespace: string; opens: OpenScopes }[] = []
   let local: string[] = []
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
-  const names = new Map<string, Declaration[]>()
+  const names = new Map<string, NameEntry[]>()
+  const introduced = new Map<string, number>()
+  // A short name in a retained notation may refer to a declaration or a
+  // local notation that is no longer visible when the namespace is opened.
+  function remember(name: string, line: number) {
+    if (!introduced.has(name)) introduced.set(name, line)
+  }
+  function register(components: string[], at: Position, declaration?: Declaration) {
+    if (!components.length) return
+    const key = nameKey(qualify(namespace, components.join(".")))
+    for (let i = 1; i < components.length; i++) {
+      const prefix = components.slice(0, i).join(".")
+      if (prefix !== "_root_") namespaces.add(nameKey(qualify(namespace, prefix)))
+    }
+    remember(nameKey(components[components.length - 1]), at.line)
+    const entry = { position: at, declaration }
+    const previous = names.get(key)
+    if (previous) previous.push(entry)
+    else names.set(key, [entry])
+  }
+  const retained: { scope: string; code: string }[] = []
   for (const [i, match] of commands.entries()) {
     const kind = (match[1] ?? match[2]).replace(/\s+/, " ")
     const start = match.index
     const end = commands[i + 1]?.index ?? clean.length
     const code = clean.slice(start, end).trimEnd()
     let rest = code.slice(match[0].length).trimStart()
-    if (contextual.test(kind) && /\s+in$/.test(code)) {
+    // The source preview cannot reconstruct Lean's instance priorities. Keep
+    // the flag at the definition site, including anonymous and local instances.
+    if (
+      kind === "instance" ||
+      /\binstance\b/.test(kind === "attribute" ? code : code.slice(0, match[0].length))
+    )
+      instances = true
+    // Retain syntax that can shadow a mathematical name or operator, not its implementation.
+    const headerSyntax = /^(syntax|macro|elab)$/.test(kind) ? code.split("=>", 1)[0].trim() : ""
+    const operator =
+      headerSyntax &&
+      (notationOperators(headerSyntax).length > 0 || notationNames(headerSyntax).length > 0)
+    const syntax = syntaxCommand.test(kind) || operator
+    const entry = operator ? headerSyntax : code.trim()
+    if (syntax) for (const rule of notationNames(entry)) remember(rule.name, position(start).line)
+    if ((contextual.test(kind) || operator) && /\s+in$/.test(code)) {
       local.push(code.replace(/\s+in$/, "").trim())
       continue
     }
     if ((kind === "set_option" || kind === "attribute") && /\s+in$/.test(code)) continue
-    const visible = local.length ? [...context, ...local] : context
+    let visible = context
+    let active = opens
+    for (const command of local) {
+      visible = [...visible, command]
+      if (/^open\s/.test(command)) {
+        active = openScopes(command, namespace, active, namespaces, position(start))
+        visible = withNotation(visible, namespace, active, retained)
+      }
+    }
     local = []
+    // Local notation lives in the lexical context. Global and scoped
+    // declarations can also affect later uses outside that context.
+    if (syntax && !/\blocal\b/.test(match[0]))
+      retained.push({ scope: /\bscoped\b/.test(match[0]) ? nameKey(namespace) : "", code: entry })
     if (kind === "section" || kind === "mutual") {
-      scopes.push({ context, namespace })
+      scopes.push({ context, namespace, opens })
       context = visible
+      opens = active
     }
     if (kind === "namespace" || kind === "end") {
       const path = nameParts(rest)
       for (const part of path.length ? path : [""]) {
         if (kind === "namespace") {
-          scopes.push({ context, namespace })
+          scopes.push({ context, namespace, opens })
           namespace = qualify(namespace, part)
+          namespaces.add(nameKey(namespace))
+          opens = active
         } else {
           const previous = scopes.pop()
           context = previous?.context ?? []
           namespace = previous?.namespace ?? ""
+          opens = previous?.opens ?? []
         }
       }
     }
-    if (contextual.test(kind)) context = [...context, code.trim()]
+    if (kind === "export") {
+      const words = scopeWords(rest)
+      if (words[1] === "(") {
+        for (const id of words.slice(2)) {
+          if (id === ")") break
+          register(nameParts(id), position(start))
+        }
+      }
+    } else if (kind === "alias") {
+      const lhs = rest.split(":=", 1)[0].trim().replace(/^⟨|⟩$/g, "")
+      for (const id of scopeWords(lhs)) {
+        if (id !== "," && id !== "_") register(nameParts(id), position(start))
+      }
+    } else if (kind === "open")
+      opens = openScopes(entry, namespace, opens, namespaces, position(start))
+    if (contextual.test(kind) || operator) context = [...context, entry]
+    // Record activation before the next variable, never after its type has been parsed.
+    if (kind === "open" || kind === "namespace" || kind === "end")
+      context = withNotation(context, namespace, opens, retained)
     if (!declaration.test(kind) && kind !== "#check") continue
     const check = kind === "#check"
     if (kind === "instance") rest = rest.replace(/^\(\s*priority\s*:=\s*[^()]+\)\s*/, "")
-    const name = kind === "example" || check ? "" : nameParts(rest).join(".")
+    const components = kind === "example" || check ? [] : nameParts(rest)
+    const name = components.join(".")
     const header = rest.slice(name.length).replace(/^\.\{[^{}]*\}/, "")
     const record = kind === "structure" || kind === "class"
     const parts = headerParts(header, record, kind.endsWith("inductive"))
@@ -337,13 +418,8 @@ export function parseSource(source: string): Declaration[] {
       d.parents = parts.parents
       d.fields = recordFields(parts.body, bodyStart, position)
     }
-    if (name) {
-      const key = qualify(namespace, name)
-      const previous = names.get(key)
-      if (previous) previous.push(d)
-      else names.set(key, [d])
-    }
-    files.set(d, names)
+    if (name) register(components, d.position, d)
+    files.set(d, { names, introduced, opens: active, instances })
     out.push(d)
   }
   if (!commands.length && clean.trim()) {
@@ -363,14 +439,244 @@ export function parseSource(source: string): Declaration[] {
   return out
 }
 
+// Match whole comparison tokens: a declaration's := is not a use of =.
+export function mathOperators(text: string) {
+  const code = /--|\/-/.test(text) ? maskComments(text).clean : text
+  return (
+    maskLiterals(code).match(
+      /(?<![\p{L}\p{M}\d_'₀-₉])''|↓∩|≃o|→L|<->|->|<=|>=|!=|=>|:=|[<>=≤≥≠∧∨¬→↔∀∃∈∉⊆⊂⊥⊤⊓⊔⨅⨆]/gu,
+    ) ?? []
+  )
+}
+
+export function notationOperators(entry: string) {
+  const ops: string[] = []
+  if (!/\b(?:notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/.test(entry)) return ops
+  for (const token of entry.matchAll(/"([^"]*)"|=>/g)) {
+    if (token[0] === "=>") break
+    ops.push(...mathOperators(token[1]))
+  }
+  return ops
+}
+
+export type Notation = { name: string; value?: string }
+
+function notationNames(entry: string): Notation[] {
+  const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
+  const command = entry.match(
+    /^\s*(?:@\[[^\]]*\]\s*)*(?:(?:local|scoped|public|private)\s+)*(notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/,
+  )
+  if (!command) return []
+  const body = entry.slice(command[0].length)
+  const alias =
+    command[1] === "notation" &&
+    body.match(
+      /^\s*(?::\s*\w+\s*)?(?:\(\s*(?:name|priority)\s*:=\s*[^)]*\)\s*)*"([^"]+)"\s*=>\s*(.+)$/s,
+    )
+  if (alias && identifier.test(alias[1].trim()))
+    return [{ name: nameKey(alias[1].trim()), value: alias[2] }]
+  // Pattern literals shadow names too, but their arguments are not section variables.
+  const literals: Notation[] = []
+  for (const token of body.matchAll(/"([^"]*)"|=>/g)) {
+    if (token[0] === "=>") break
+    const name = token[1].trim()
+    if (identifier.test(name)) literals.push({ name: nameKey(name) })
+  }
+  return literals
+}
+
+// Declaration order alone does not resolve notation priorities. Keep the
+// name opaque when more than one active rule can introduce it.
+export function notations(d: Declaration, hover?: string | null) {
+  const entries = new Map<string, Notation[]>()
+  const seen = new Map<string, Notation>()
+  for (const entry of d.context) {
+    const names = notationNames(entry)
+    if (!names.length) continue
+    entries.set(entry, names)
+    for (const rule of names) {
+      const earlier = seen.get(rule.name)
+      if (earlier) {
+        earlier.value = undefined
+        rule.value = undefined
+      }
+      seen.set(rule.name, rule)
+    }
+  }
+  if (!entries.size) return entries
+  const bound = new Set<string>()
+  function reserve(text: string) {
+    for (const [, group] of text.matchAll(/[({⦃[]([^(){}⦃⦄[\]:]+):/g))
+      for (const word of group.trim().split(/\s+/)) bound.add(nameKey(word))
+  }
+  // Local aliases can depend on earlier section parameters, not on later
+  // binders with the same spelling (even if hover prints those first).
+  reserve(d.signature)
+  const shared: Notation[] = []
+  for (const entry of d.context.toReversed()) {
+    if (/^variables?\s/.test(entry)) reserve(entry)
+    for (const rule of entries.get(entry) ?? []) {
+      if (!/^\s*(?:@\[[^\]]*\]\s*)*local\s+notation\b/.test(entry)) shared.push(rule)
+      else if (rule.value?.match(/[\p{L}_][\p{L}\p{M}\d_'₀-₉]*/gu)?.some((s) => bound.has(s)))
+        rule.value = undefined
+      bound.add(rule.name)
+    }
+  }
+  // An open command changes visibility, not the environment in which the
+  // notation was defined. Only replay closed literals and unshadowed names.
+  if (shared.length) {
+    if (hover) reserve(leanBlock(hover) ?? "")
+    for (const rule of shared) {
+      const target = rule.value?.trim()
+      if (!target || /^\d+$/.test(target)) continue
+      const line = files.get(d)?.introduced.get(target)
+      if (
+        !/^[\p{L}_][\p{L}\p{M}\d_'₀-₉]*$/u.test(target) ||
+        bound.has(target) ||
+        (line !== undefined && line <= d.position.line)
+      )
+        rule.value = undefined
+    }
+  }
+  return entries
+}
+
+// Walk back to each alias's activation point. A use before that point (or
+// inside guillemets) denotes an identifier, not the later notation token.
+export function usedAliases(d: Declaration, hover?: string | null) {
+  const entries = notations(d, hover)
+  const rules = new Map<string, string>()
+  if (!entries.size) return { rules, collision: false }
+  const used = new Set<string>()
+  const quoted = new Set<string>()
+  function collect(text: string) {
+    const plain = text.replace(literal, (token) => {
+      if (token.startsWith("«")) quoted.add(nameKey(token))
+      return " "
+    })
+    for (const token of plain.match(/[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*/gu) ?? []) used.add(token)
+  }
+  let opaque = false
+  collect(d.signature)
+  collect(d.body)
+  if (hover) collect(leanBlock(hover) ?? "")
+  for (const entry of d.context.toReversed()) {
+    if (/^variables?\s/.test(entry)) collect(entry)
+    for (const { name, value } of entries.get(entry) ?? []) {
+      if (!used.delete(name)) continue
+      if (!value) {
+        opaque = true
+        continue
+      }
+      rules.set(name, value)
+      collect(value)
+    }
+  }
+  const collision = opaque || [...rules.keys()].some((name) => quoted.has(name) || used.has(name))
+  return { rules: new Map([...rules].reverse()), collision }
+}
+
+type OpenScopes = {
+  position: Position
+  path: string
+  scoped: boolean
+  only?: Map<string, string>
+  hidden?: Set<string>
+}[]
+
+// Resolve each namespace once, where the open command occurs. Both notation
+// activation and declaration lookup use the same paths, with different filters.
+function openScopes(
+  entry: string,
+  namespace: string,
+  prior: OpenScopes,
+  known: Set<string>,
+  position: Position,
+) {
+  const words = scopeWords(entry)
+  const scoped = words[1] === "scoped"
+  const targets = words.slice(scoped ? 2 : 1)
+  const filter = targets[1]
+  let only: Map<string, string> | undefined
+  let hidden: Set<string> | undefined
+  if (filter === "(") {
+    only = new Map()
+    for (const item of targets.slice(2, -1)) only.set(nameKey(item), nameKey(item))
+  } else if (filter === "renaming") {
+    only = new Map()
+    for (let i = 2; i + 2 < targets.length; i += 4) {
+      if (targets[i + 1] === "→" || targets[i + 1] === "->")
+        only.set(nameKey(targets[i + 2]), nameKey(targets[i]))
+    }
+  } else if (filter === "hiding") hidden = new Set(targets.slice(2).map(nameKey))
+
+  const active = [...prior]
+  const current = nameParts(nameKey(namespace))
+  const prefixes = only || hidden ? targets.slice(0, 1) : targets
+  for (const target of prefixes) {
+    const key = nameKey(target)
+    const paths = new Set<string>()
+    if (key.startsWith("_root_.")) paths.add(key.slice(7))
+    else {
+      for (let i = current.length; i >= 0; i--) {
+        const candidate = qualify(current.slice(0, i).join("."), key)
+        if (known.has(candidate)) {
+          paths.add(candidate)
+          break
+        }
+      }
+      // Only full opens participate in resolving subsequent namespaces.
+      for (const previous of active) {
+        if (previous.scoped || previous.only) continue
+        const candidate = qualify(previous.path, key)
+        if (known.has(candidate)) paths.add(candidate)
+      }
+      if (!paths.size) paths.add(key)
+    }
+    for (const path of paths) active.push({ path, scoped, only, hidden, position })
+  }
+  return active
+}
+
+function withNotation(
+  context: string[],
+  namespace: string,
+  active: OpenScopes,
+  retained: { scope: string; code: string }[],
+) {
+  if (!retained.length) return context
+  const current = nameKey(namespace)
+  const extra = retained.filter(
+    ({ scope, code }) =>
+      !context.includes(code) &&
+      (!scope ||
+        current === scope ||
+        current.startsWith(scope + ".") ||
+        active.some((open) => !open.only && open.path === scope)),
+  )
+  return extra.length ? [...context, ...extra.map((s) => s.code)] : context
+}
+
 // Keep a single name index per buffer, outside the serializable declarations.
-const files = new WeakMap<Declaration, Map<string, Declaration[]>>()
+const files = new WeakMap<
+  Declaration,
+  {
+    names: Map<string, NameEntry[]>
+    introduced: Map<string, number>
+    opens: OpenScopes
+    instances: boolean
+  }
+>()
+
+export function hasInstanceCommands(d: Declaration) {
+  return files.get(d)?.instances ?? true
+}
 
 // Treat a checked proof-bearing definition as a claim without losing its scope.
 export function asClaim(d: Declaration) {
   const claim = { ...d, kind: "theorem" }
-  const names = files.get(d)
-  if (names) files.set(claim, names)
+  const file = files.get(d)
+  if (file) files.set(claim, file)
   return claim
 }
 
@@ -379,32 +685,26 @@ function qualify(namespace: string, name: string) {
   return namespace ? `${namespace}.${name}` : name
 }
 
-function opened(context: string, name: string) {
-  const [command, ns, ...rest] = context.split(/\s+/)
-  if (command !== "open" || !ns || ns === "scoped") return []
-  if (rest[0]?.startsWith("(")) {
-    const selected = rest.join(" ").slice(1, -1).trim().split(/\s+/)
-    return selected.includes(name) ? [qualify(ns, name)] : []
-  }
-  if (rest[0] === "hiding") return rest.slice(1).includes(name) ? [] : [qualify(ns, name)]
-  if (rest[0] === "renaming") {
-    const pairs = rest.slice(1).join(" ").split(/,\s*/)
-    return pairs.flatMap((pair) => {
-      const [from, to] = pair.split(/\s*→\s*/)
-      return to === name ? [qualify(ns, from)] : []
-    })
-  }
-  return [ns, ...rest].map((prefix) => qualify(prefix, name))
+// Only unquote ordinary identifiers in lookup keys. Keep source spelling for
+// offsets and preserve components like «a.b» and «1» as distinct names.
+export function nameKey(name: string) {
+  if (!name.includes("«")) return name
+  return name.replace(/(^|\.)«([\p{L}_][\p{L}\p{M}\d_'₀-₉]*)»(?=\.|$)/gu, "$1$2")
 }
 
-function matches(d: Declaration, name: string) {
-  const names = files.get(d)
-  function prior(key: string) {
-    return (names?.get(key) ?? []).filter(
-      ({ position }) =>
-        position.line < d.position.line ||
-        (position.line === d.position.line && position.character < d.position.character),
-    )
+function matches(d: Declaration, spelling: string) {
+  const name = nameKey(spelling)
+  const file = files.get(d)
+  if (!file) return []
+  const { names, opens } = file
+  function prior(key: string, at = d.position) {
+    return (names.get(nameKey(key)) ?? [])
+      .filter(
+        ({ position }) =>
+          position.line < at.line ||
+          (position.line === at.line && position.character < at.character),
+      )
+      .map((entry) => entry.declaration)
   }
   if (name.startsWith("_root_.")) return prior(name.slice(7))
   // A declaration in the current namespace shadows those in its parents.
@@ -417,11 +717,15 @@ function matches(d: Declaration, name: string) {
   const nearest = local(name)
   if (nearest) return nearest
   const found = new Set(prior(name))
-  for (const context of d.context) {
-    if (!context.startsWith("open")) continue
-    for (const key of opened(context, name)) {
-      for (const other of local(key) ?? prior(key)) found.add(other)
-    }
+  for (const open of opens) {
+    if (open.scoped || open.hidden?.has(name)) continue
+    const original = open.only ? open.only.get(name) : name
+    if (!original) continue
+    // An explicit selection binds its target at the open command. Even an
+    // imported target shadows a builtin with the same local spelling.
+    const entries = prior(qualify(open.path, original), open.only ? open.position : d.position)
+    if (open.only && !entries.length) found.add(undefined)
+    for (const other of entries) found.add(other)
   }
   return [...found]
 }
@@ -433,5 +737,6 @@ export function resolveName(d: Declaration, name: string): Declaration | undefin
 }
 
 export function ambiguousName(d: Declaration, name: string): boolean {
-  return matches(d, name).length > 1
+  const choices = matches(d, name)
+  return choices.length > 1 || choices.includes(undefined)
 }
