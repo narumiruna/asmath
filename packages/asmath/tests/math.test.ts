@@ -162,11 +162,27 @@ example : a = a := by rfl`)
   })
 }
 
-test("a local infix does not match a prime suffix on an identifier", () => {
-  const [d] = parseSource(`local infixl:80 " '' " => Nat.add
-example (f'' : Nat → Nat) (s : Nat) : f'' s = f'' s := by rfl`)
-  assert.equal(check(typeset(d).display), "f'' s = f'' s")
-  assert.ok(statementBlocks(d))
+test("a local '' after a primed identifier is not a set image", () => {
+  const [image, custom] = parseSource(`example (f' : ℕ → ℕ) (t : Set ℕ) : f' '' t = f' '' t := rfl
+local infixl:80 " '' " => Nat.add
+example (f' a : Nat) : f' '' a = f' + a := rfl`)
+  const tex = String.raw`f'\left[t\right] = f'\left[t\right]`
+  assert.equal(check(typeset(image).display), tex)
+  assert.deepEqual(statementBlocks(image)?.at(-1), { display: `${tex}.` })
+  assert.equal(typeset(custom).display, null)
+  assert.equal(statementBlocks(custom), undefined)
+})
+
+test("a local '' does not match a prime suffix or an escaped apostrophe", () => {
+  const [app, literal] = parseSource(String.raw`local infixl:80 " '' " => Nat.add
+example (f'' : Nat → Nat) (x : Nat) : f'' x = f'' x := rfl
+example (x : Nat) : x = x := by
+  let _ := '\''
+  rfl`)
+  assert.equal(check(typeset(app).display), "f'' x = f'' x")
+  assert.deepEqual(statementBlocks(app)?.at(-1), { display: "f''(x) = f''(x)." })
+  assert.equal(check(typeset(literal).display), "x = x")
+  assert.ok(statementBlocks(literal))
 })
 
 test("local set notation expires at the end of its section", () => {

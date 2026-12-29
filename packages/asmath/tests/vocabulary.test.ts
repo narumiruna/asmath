@@ -309,6 +309,36 @@ end Review`)
   assert.doesNotMatch(out, /is an atom/)
 })
 
+test("IsAtom stays opaque when its definition used a section-local LT instance", () => {
+  const out = text(`import Mathlib.Order.BoundedOrder.Basic
+namespace Review
+section
+local instance neverLT {T : Type} : LT T :=
+  ⟨fun _ _ => False⟩
+def IsAtom {A : Type} [LE A] [OrderBot A] (a : A) : Prop :=
+  a ≠ ⊥ ∧ ∀ b, b < a → b = ⊥
+end
+example {A : Type} [PartialOrder A] [OrderBot A]
+    (a : A) (ha : a ≠ ⊥) : IsAtom a :=
+  ⟨ha, fun _ h => False.elim h⟩
+end Review`)
+  assert.match(out, /\\text\{IsAtom\}\(a\)/)
+  assert.doesNotMatch(out, /is an atom/)
+})
+
+test("a local IsAtom requires the strict relation of the partial order", () => {
+  const source = `import Mathlib.Order.BoundedOrder.Basic
+namespace Review
+variable {A : Type} [PartialOrder A] [OrderBot A] [LT A]
+def IsAtom (a : A) : Prop := a ≠ ⊥ ∧ ∀ b, b < a → b = ⊥
+example (a : A) : IsAtom a := by sorry
+end Review`
+  assert.match(text(source.replace(" [LT A]", "")), /a .*is an atom/)
+  const out = text(source)
+  assert.match(out, /\\text\{IsAtom\}\(a\)/)
+  assert.doesNotMatch(out, /is an atom/)
+})
+
 test("local extrema compare only nearby points and do not imply feasibility", () => {
   const out = text(`example (f : ℝ → ℝ) (S : Set ℝ) (y : ℝ) :
     IsLocalMinOn f S y ∧ IsLocalMax f y := by sorry`)

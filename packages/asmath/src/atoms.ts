@@ -1,4 +1,4 @@
-import { builtin, declaration, type Expr } from "./declarations.ts"
+import { builtin, declaration, definesAtom, type Expr } from "./declarations.ts"
 import { matchesProof, symbol } from "./evidence.ts"
 import { same } from "./inference.ts"
 import { parts, render } from "./math.ts"
@@ -427,14 +427,7 @@ export function standardAtom(d: Declaration, facts: Facts) {
   )
     return false
   try {
-    const arg = declaration(atom)?.bindings.find((b) => b.explicit)?.name
-    const lower = parts(atom.body)[5]
-    return (
-      !!arg &&
-      name(lower) &&
-      arg !== lower &&
-      same(parts(atom.body), parts(`${arg} ≠ ⊥ ∧ ∀ ${lower}, ${lower} < ${arg} → ${lower} = ⊥`))
-    )
+    return definesAtom(declaration(atom))
   } catch {
     return false
   }

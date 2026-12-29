@@ -21,9 +21,9 @@ export type Declaration = {
   steps: Step[]
 }
 
-// Comments, command keywords and delimiters inside these tokens are inert.
+// A prime on an identifier cannot open a character literal (as in f' '' s).
 const literal =
-  /'(?:\\.|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
+  /(?<![\p{L}\p{M}\p{N}_'])'(?:\\.|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
 
 function maskLiterals(text: string) {
   return text.replace(literal, (str) => "x".repeat(str.length))
@@ -271,6 +271,7 @@ export function parseSource(source: string): Declaration[] {
   let namespace = ""
   const namespaces = new Set<string>()
   let opens: OpenScopes = []
+  let instances = false
   const scopes: { context: string[]; namespace: string; opens: OpenScopes }[] = []
   let local: string[] = []
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
@@ -302,6 +303,13 @@ export function parseSource(source: string): Declaration[] {
     const end = commands[i + 1]?.index ?? clean.length
     const code = clean.slice(start, end).trimEnd()
     let rest = code.slice(match[0].length).trimStart()
+    // The source preview cannot reconstruct Lean's instance priorities. Keep
+    // the flag at the definition site, including anonymous and local instances.
+    if (
+      kind === "instance" ||
+      /\binstance\b/.test(kind === "attribute" ? code : code.slice(0, match[0].length))
+    )
+      instances = true
     // Retain syntax that can shadow a mathematical name or operator, not its implementation.
     const headerSyntax = /^(syntax|macro|elab)$/.test(kind) ? code.split("=>", 1)[0].trim() : ""
     const operator =
@@ -411,7 +419,7 @@ export function parseSource(source: string): Declaration[] {
       d.fields = recordFields(parts.body, bodyStart, position)
     }
     if (name) register(components, d.position, d)
-    files.set(d, { names, introduced, opens: active })
+    files.set(d, { names, introduced, opens: active, instances })
     out.push(d)
   }
   if (!commands.length && clean.trim()) {
@@ -652,8 +660,17 @@ function withNotation(
 // Keep a single name index per buffer, outside the serializable declarations.
 const files = new WeakMap<
   Declaration,
-  { names: Map<string, NameEntry[]>; introduced: Map<string, number>; opens: OpenScopes }
+  {
+    names: Map<string, NameEntry[]>
+    introduced: Map<string, number>
+    opens: OpenScopes
+    instances: boolean
+  }
 >()
+
+export function hasInstanceCommands(d: Declaration) {
+  return files.get(d)?.instances ?? true
+}
 
 // Treat a checked proof-bearing definition as a claim without losing its scope.
 export function asClaim(d: Declaration) {

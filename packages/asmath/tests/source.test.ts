@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { Position } from "../src/lean.ts"
-import { ambiguousName, parseSource, resolveName } from "../src/source.ts"
+import { ambiguousName, mathOperators, parseSource, resolveName } from "../src/source.ts"
 
 function offset(source: string, { line, character }: Position) {
   const before = source.split("\n").slice(0, line)
@@ -29,6 +29,18 @@ test("escaped newlines and quote characters do not hide following commands", () 
     assert.deepEqual(ds[1].position, { line: 2, character: 8 })
     assert.deepEqual(ds[2].position, { line: 3, character: 4 })
   }
+})
+
+test("mathOperators distinguishes spaced '' from primes on identifiers", () => {
+  for (const name of ["f'", "α'", "α₁'", "g''", "β'''"]) {
+    const text = `${name} '' a = ${name} + a`
+    assert.deepEqual(mathOperators(text), ["''", "="], text)
+  }
+})
+
+test("mathOperators skips character literals and comments next to primes", () => {
+  assert.deepEqual(mathOperators("' ' '' '='"), ["''"])
+  assert.deepEqual(mathOperators(String.raw`f' ' ' '=' '\'' /- '' -/ -- ''`), [])
 })
 
 test("absolute values before a lambda are not equation clauses", () => {

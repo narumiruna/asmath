@@ -3,6 +3,7 @@ import { customOperator, displayName, type Part, parts } from "./math.ts"
 import {
   ambiguousName,
   type Declaration,
+  hasInstanceCommands,
   type Notation,
   nameKey,
   notations,
@@ -686,6 +687,73 @@ export function resolvedDefinition(e: Expr) {
   if (e.kind !== "apply" || !e.head.definition || e.head.ambiguous) return
   const target = declaration(e.head.definition)
   if (target?.content.kind === "definition") return target
+}
+
+// A matching formula does not establish that < comes from the order. Only
+// recognize a single order with bottom on the same carrier, without overrides.
+export function definesAtom(stmt?: Statement) {
+  if (
+    stmt?.content.kind !== "definition" ||
+    stmt.source.kind !== "def" ||
+    !builtin(stmt.content.result, "Prop") ||
+    hasInstanceCommands(stmt.source) ||
+    stmt.source.context.some((entry) => /^omit\b/.test(entry)) ||
+    stmt.bindings.length !== 4
+  )
+    return false
+  const [carrier, order, bottom, a] = stmt.bindings
+  function instance(b: Binding, ...classes: string[]) {
+    const t = b.type
+    return (
+      b.instance &&
+      t?.kind === "apply" &&
+      t.args.length === 1 &&
+      refers(t.args[0], carrier) &&
+      classes.some((name) => builtin(t.head, name))
+    )
+  }
+  if (
+    carrier.instance ||
+    carrier.explicit ||
+    !a.explicit ||
+    !a.type ||
+    !refers(a.type, carrier) ||
+    !instance(
+      order,
+      "Preorder",
+      "PartialOrder",
+      "LinearOrder",
+      "SemilatticeInf",
+      "SemilatticeSup",
+      "Lattice",
+    ) ||
+    !instance(bottom, "OrderBot")
+  )
+    return false
+  const { value } = stmt.content
+  if (value.kind !== "binary" || value.op !== "∧") return false
+  const { left, right } = value
+  if (
+    left.kind !== "binary" ||
+    left.op !== "≠" ||
+    !refers(left.left, a) ||
+    !builtin(left.right, "⊥")
+  )
+    return false
+  if (right.kind !== "binder" || right.op !== "∀" || right.variable.type) return false
+  const { variable, body } = right
+  if (body.kind !== "binary" || body.op !== "→") return false
+  const { left: lt, right: eq } = body
+  return (
+    lt.kind === "binary" &&
+    lt.op === "<" &&
+    refers(lt.left, variable) &&
+    refers(lt.right, a) &&
+    eq.kind === "binary" &&
+    eq.op === "=" &&
+    refers(eq.left, variable) &&
+    builtin(eq.right, "⊥")
+  )
 }
 
 // Require the same objective and the same feasible set, not just two

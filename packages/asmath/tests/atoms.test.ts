@@ -60,14 +60,29 @@ function reason({ t, d }: ReturnType<typeof checked>) {
 
 const ordered = "{X : Type*} [PartialOrder X] [OrderBot X] {z₁ : X}"
 const inputs = { X: "Type u", po: "PartialOrder X", bot: "OrderBot X", "z₁": "X" }
-const cover = () =>
+const cover = (preamble = "") =>
   checked(
     `${ordered} : ⊥ ⋖ z₁ ↔ IsAtom z₁`,
     inputs,
     "simp only [IsAtom, CovBy, bot_lt_iff_ne_bot, not_imp_not]",
     "IsAtom",
     "IsAtom CovBy bot_lt_iff_ne_bot not_imp_not",
+    undefined,
+    preamble,
   )
+
+test("a cover reason requires the preorder's strict relation in a root IsAtom definition", () => {
+  const atom = `def IsAtom {A : Type} [Preorder A] [OrderBot A] (a : A) : Prop :=
+  a ≠ ⊥ ∧ ∀ b, b < a → b = ⊥`
+  assert.match(reason(cover(atom)), /no intermediate element/)
+  for (const preamble of [
+    atom.replace("[OrderBot A]", "[OrderBot A] [LT A]"),
+    `local instance (priority := high) neverLT {T : Type} : LT T := ⟨fun _ _ => False⟩\n${atom}`,
+  ]) {
+    const { t, d } = cover(preamble)
+    assert.equal(atomArgument(t, d), undefined, preamble)
+  }
+})
 
 test("covers and strict lower intervals use both parts of the definition", () => {
   assert.match(reason(cover()), /z_\{1\} .*no intermediate element/)

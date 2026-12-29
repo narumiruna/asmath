@@ -2,6 +2,7 @@ import {
   type Binding,
   builtin,
   declaration,
+  definesAtom,
   type Expr,
   effectiveDomain,
   equalValues,
@@ -95,39 +96,6 @@ function hasClass(stmt: Statement, domain: Expr, ...classes: string[]) {
       type.args.length === 1 &&
       sameDomain(domain, type.args[0]) &&
       classes.some((name) => builtin(type.head, name)),
-  )
-}
-
-// In the module that defines atoms the head is a resolved definition, not
-// a builtin. Check its entire predicate, including both bound variables.
-function definesAtom(stmt?: Statement) {
-  if (stmt?.content.kind !== "definition" || !builtin(stmt.content.result, "Prop")) return false
-  const params = stmt.bindings.filter((b) => b.explicit)
-  const [a] = params
-  if (params.length !== 1 || !a.type || !hasClass(stmt, a.type, "OrderBot")) return false
-  const { value } = stmt.content
-  if (value.kind !== "binary" || value.op !== "∧") return false
-  const { left, right } = value
-  if (
-    left.kind !== "binary" ||
-    left.op !== "≠" ||
-    !refers(left.left, a) ||
-    !builtin(left.right, "⊥")
-  )
-    return false
-  if (right.kind !== "binder" || right.op !== "∀" || right.variable.type) return false
-  const { variable, body } = right
-  if (body.kind !== "binary" || body.op !== "→") return false
-  const { left: lt, right: eq } = body
-  return (
-    lt.kind === "binary" &&
-    lt.op === "<" &&
-    refers(lt.left, variable) &&
-    refers(lt.right, a) &&
-    eq.kind === "binary" &&
-    eq.op === "=" &&
-    refers(eq.left, variable) &&
-    builtin(eq.right, "⊥")
   )
 }
 
