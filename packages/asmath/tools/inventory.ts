@@ -20,6 +20,7 @@ type Constant = {
 }
 type Command = Item & {
   identifier?: Range
+  dual?: { source: string; target: string; selection: Range }
   items: Item[]
   declarations: Constant[]
   sorry: boolean

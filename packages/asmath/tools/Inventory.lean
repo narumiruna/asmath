@@ -48,8 +48,15 @@ private structure Item where
   proof? : Option (Option Bool) := none
   deriving ToJson
 
+private structure Dual where
+  source : String
+  target : String
+  selection : Lsp.Range
+  deriving ToJson
+
 private structure Entry extends Item where
   identifier? : Option Lsp.Range := none
+  dual? : Option Dual := none
   declarations : Array Json := #[]
   items : Array Item := #[]
   «sorry» : Bool := false
@@ -77,14 +84,37 @@ private partial def collectItems (map : FileMap) (stx : Syntax) (items : Array I
     if let some item := item? map stx then items := items.push item
   return stx.getArgs.foldl (fun acc child => collectItems map child acc) items
 
--- The parsed name survives even when the elaborator omits a declaration range.
-private partial def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
-  if stx.isOfKind ``Parser.Command.«in» then return ← identifier? map stx[2]
-  -- Mathlib’s `lemma` uses the same declaration group before macro expansion.
+private partial def unwrap (stx : Syntax) : Syntax :=
+  if stx.isOfKind ``Parser.Command.«in» then unwrap stx[2] else stx
+
+-- For an unnamed instance Lean selects the keyword rather than an identifier.
+private def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
   guard (stx.isOfKind ``Parser.Command.declaration || stx.isOfKind `lemma)
   let ref := Elab.getDeclarationSelectionRef stx[1]
-  guard ref.isIdent
+  guard (ref.isIdent || (stx[1].isOfKind ``Parser.Command.instance &&
+    (ref.isOfKind ``Parser.Command.declId || ref.isToken "instance")))
   map.lspRangeOfStx? ref
+
+-- A generated declaration can share its selection with private proof helpers.
+-- Only the new binder at the attribute reference identifies the translation.
+private def dual? (map : FileMap) (stx : Syntax) (cmd : Language.Lean.CommandParsedSnapshot)
+    (added : Array ConstantInfo) : Option Dual := do
+  let src ← identifier? map stx
+  let attr ← stx[0].find? (·.isOfKind `Mathlib.Tactic.ToDual.to_dual)
+  let explicit := attr[2][2][0]
+  let tgt ← map.lspRangeOfStx? (if explicit.isIdent then explicit else attr[0])
+  let tree ← cmd.elabSnap.infoTreeSnap.get.infoTree?
+  let binders := tree.foldInfo (fun ctx info acc => Id.run do
+    let .ofTermInfo ti := info | return acc
+    unless ti.isBinder do return acc
+    let some n := ti.expr.constName? | return acc
+    let some r := map.lspRangeOfStx? ti.stx | return acc
+    unless (r == src || r == tgt) && added.any (·.name == n) do return acc
+    return acc.push (n, r, ctx.parentDecl?)) #[]
+  let #[(source, _, _)] := binders.filter (·.2.1 == src) | none
+  let #[(target, _, some parent)] := binders.filter (·.2.1 == tgt) | none
+  guard (parent == source && source != target)
+  return ⟨source.toString, target.toString, tgt⟩
 
 private def commandItems (map : FileMap) (cmd : Language.Lean.CommandParsedSnapshot) : Array Item := Id.run do
   let items := collectItems map cmd.stx #[]
@@ -159,9 +189,11 @@ private def inventory (file input : String) : IO Json := do
       let logs := (toSnapshotTree cmd.elabSnap).getAll.map (·.diagnostics.msgLog)
       let incomplete := hasItem placeholders || added.any hasSorry || logs.any fun log =>
         log.toArray.any fun m => m.data.hasTag (· == `hasSorry)
+      let stx := unwrap cmd.stx
       commands := commands.push {
         toItem := item
-        identifier? := identifier? ctx.fileMap cmd.stx
+        identifier? := identifier? ctx.fileMap stx
+        dual? := dual? ctx.fileMap stx cmd added
         declarations := added.map (declaration env)
         items
         «sorry» := incomplete

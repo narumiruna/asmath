@@ -30,11 +30,13 @@ private def minimumType (u : Level) (X f s x : Expr) : Expr :=
   mkApp2 (mkConst ``And) mem minimum
 
 private def originMatches : MetaM Bool := do
-  for n in [`Real, `Real.instLE, `Real.instPreorder, `Real.partialOrder] do
-    unless (← findModuleOf? n) == some `Mathlib.Basic.Real.Basic do return false
-  for n in [`Set, `Set.instMembership] do
-    unless (← findModuleOf? n) == some `Mathlib.Data.Set.Defs do return false
-  return (← findModuleOf? `IsMinOn) == some `Mathlib.Order.Filter.Extr
+  -- Most modules do not import all of these constants. Absence is a nonmatch.
+  let env ← getEnv
+  let origin := fun n => (env.getModuleIdxFor? n).map fun i => env.allImportedModuleNames[i.toNat]!
+  return [`Real, `Real.instLE, `Real.instPreorder, `Real.partialOrder].all
+      (fun n => origin n == some `Mathlib.Basic.Real.Basic) &&
+    [`Set, `Set.instMembership].all (fun n => origin n == some `Mathlib.Data.Set.Defs) &&
+    origin `IsMinOn == some `Mathlib.Order.Filter.Extr
 
 private def binderName? (v : Expr) : MetaM (Option String) := do
   let some n := (← getLCtx).getRoundtrippingUserName? v.fvarId! | return none
@@ -50,8 +52,8 @@ def minimumEquality? (thm : TheoremVal) (incomplete : Bool) : MetaM (Option Json
     let_expr Eq codomain lhs rhs := goal.consumeMData | return none
     let .app f x := lhs | return none
     let .app g y := rhs | return none
-    unless f == g && x != y && f.isFVar && x.isFVar && y.isFVar && codomain == real &&
-        (← originMatches) do return none
+    unless f == g && x != y && f.isFVar && x.isFVar && y.isFVar && codomain == real do return none
+    unless ← originMatches do return none
     let X ← inferType x
     unless X.isFVar && (← inferType y) == X && (← isDefEq (← inferType f) (← mkArrow X real)) do
       return none

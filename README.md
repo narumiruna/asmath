@@ -127,7 +127,7 @@ This experiment does not change the CLI or live previews.
 
 From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
 Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,
-`Mathlib.Order.Disjoint`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
+`Mathlib.Order.Disjoint`, `Mathlib.Order.MinMax`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
 `Mathlib.Algebra.Order.Ring.Nat`, `Mathlib.Tactic.GCongr`,
 `Mathlib.Basic.Real.Basic` and `Mathlib.Topology.Order.LocalExtr` in that checkout first.
 Replace the checkout path as needed:
@@ -202,9 +202,10 @@ node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.l
 ```
 
 The pilot requires the inventory and the extractor to resolve the same module.
-It pairs explicit `theorem` and `lemma` declarations with extractor results
-by source blob, command, full name and UTF-16 selection. Each selection
-must match the parsed theorem name, even inside `open … in` or `set_option … in`.
+It pairs explicit `theorem`, `lemma` and theorem-valued `instance` declarations
+with extractor results by source blob, command, full name and UTF-16 selection.
+The selection must match the parsed name (or the `instance` keyword for an
+anonymous instance), even inside `open … in` or `set_option … in`.
 Two theorems cannot claim the same identifier. Lean identifies the parent
 structure of each projection so the pilot can list projections separately.
 If a projection matches `theorem` or `lemma` syntax, the pilot reports the
@@ -218,10 +219,24 @@ each matched theorem or projection is a proof and that its source is complete.
 Missing status flags or flags that contradict a placeholder, guard or unfinished
 declaration are errors. Tool and alignment errors give a nonzero exit status.
 
+To inspect generated duals, run this example from the AsMath root:
+
+```sh
+node packages/asmath/tools/lean-pilot.ts ~/src/mathlib4 Mathlib/Order/MinMax.lean
+```
+
+For `@[to_dual]`, the inventory checks Lean's binder at the attribute and
+its parent declaration. The pilot pairs the target with its own proof evidence
+in `generated`. For example, `max_idem` is written in the source and `min_idem`
+is generated. A shared position does not make a private helper the target.
+At Mathlib `a75e65f`, this file has 31 source declarations, 29 generated duals
+and eight internal proofs. The extractor can process modules that do not import
+`Real`; it does not apply the minimizer rule there.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
-local run with two Lean threads, the command took 6.9 seconds including the
-independent inventory. It explained one of ten theorems. These results apply
-only to this offline sample, not to live previews.
+local run with two Lean threads, the Optimlib example took 6.9 seconds including
+the independent inventory. It explained one of ten theorems. The MinMax example
+checks identity, not complete explanations. Neither test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved

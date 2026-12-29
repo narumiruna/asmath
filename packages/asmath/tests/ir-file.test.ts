@@ -63,6 +63,27 @@ end B`
   assert.equal(existsSync(file), false)
 })
 
+test("file IR keeps later proofs when Real is absent or locally defined", { skip }, () => {
+  for (const [prelude, target] of [
+    ["import Init", "Nat"],
+    ["import Init\ninductive Real where\n  | zero", "Real"],
+    ["import Mathlib.Basic.Real.Basic", "Real"],
+  ]) {
+    const input = `${prelude}
+theorem arbitrary {X : Type} (f : X → ${target}) (x y : X) (p q : Nat) (h : f x = f y) : f x = f y := h
+theorem bound (a b : Nat) (h : a ≤ b) : a ≤ b := h`
+    const { rows } = extractFile(input, disjoint, project)
+    assert.deepEqual(
+      rows.map(({ conclusion }) => [conclusion.name, conclusion.kind]),
+      [
+        ["arbitrary", "unsupported"],
+        ["bound", "le"],
+      ],
+    )
+    assert.equal(renderProof(rows[1].conclusion), "The inequality a ≤ b is a hypothesis.")
+  }
+})
+
 test("file IR does not erase an incomplete argument during substitution", { skip }, () => {
   const input = `import Init
 private theorem gap : True := by sorry

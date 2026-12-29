@@ -8,11 +8,14 @@ import { type Inventory, inventory, isDeclarationItem } from "./inventory.ts"
 type Rows = ReturnType<typeof extractFile>["rows"]
 type Command = Inventory["commands"][number]
 type Range = Pick<Command, "start" | "end">
+type Constant = Command["declarations"][number]
+type Identity = { commandIndex: number; fullName: string | undefined; selection: Range }
+
+function before(a: Range["start"], b: Range["start"]) {
+  return a.line < b.line || (a.line === b.line && a.character <= b.character)
+}
 
 function encloses(outer: Range, inner: Range) {
-  function before(a: Range["start"], b: Range["start"]) {
-    return a.line < b.line || (a.line === b.line && a.character <= b.character)
-  }
   return before(outer.start, inner.start) && before(inner.end, outer.end)
 }
 
@@ -49,14 +52,19 @@ function outerDeclaration(cmd: Command, syntax: Command["items"]) {
   if (items.length !== 1) return
   const [item] = items
   const structure = item.kind === "Lean.Parser.Command.structure"
-  const kind = item.kind === "lemma" ? "Lean.Parser.Command.theorem" : item.kind
-  const owners = cmd.declarations.filter(
-    (c) =>
-      c.auxiliary === false &&
-      c.projectionOf === undefined &&
-      isDeepStrictEqual(c.selection, identifier) &&
-      (structure ? c.kind === "inductive" : kind === `Lean.Parser.Command.${c.kind}`),
-  )
+  const owners = cmd.declarations.filter((c) => {
+    if (
+      c.auxiliary !== false ||
+      c.projectionOf !== undefined ||
+      !isDeepStrictEqual(c.selection, identifier)
+    )
+      return false
+    if (structure) return c.kind === "inductive"
+    if (item.kind === "lemma") return c.kind === "theorem"
+    if (item.kind === "Lean.Parser.Command.instance")
+      return c.instance === true && (c.kind === "theorem" || c.kind === "definition")
+    return item.kind === `Lean.Parser.Command.${c.kind}`
+  })
   if (owners.length === 1) return { item, owner: owners[0], structure }
 }
 
@@ -72,11 +80,68 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const claimed = new Set<Rows[number]>()
   const issues: string[] = []
   const unlocated: { commandIndex: number; fullName: string }[] = []
+
+  function match(id: Identity, reason?: string) {
+    const fail = (message: string) => {
+      issues.push(`${id.commandIndex}/${id.fullName ?? "theorem"}: ${message}`)
+      return { id, reason: message }
+    }
+    if (reason || !id.fullName) return fail(reason ?? "missing name")
+    const matches = byName.get(id.fullName)
+    if (!matches) return fail("missing output")
+    if (matches.length !== 1) return fail("duplicate output")
+    const [row] = matches
+    if (!isDeepStrictEqual(row.selection, id.selection)) return fail("wrong selection")
+    claimed.add(row)
+    const ir = row.conclusion
+    return { id, ir, statement: renderConclusion(ir) ?? null, proof: renderProof(ir) ?? null }
+  }
+
+  // A lemma's range can include the attribute. Check both binder identities
+  // before excluding the generated group from the source candidates.
+  function dualGroup(cmd: Command, outer: ReturnType<typeof outerDeclaration>) {
+    const dual = cmd.dual
+    if (!dual || !outer || !checkedCommand(cmd) || !isDeepStrictEqual(outer.item.end, cmd.end))
+      return
+    const { owner } = outer
+    const { source, target, selection } = dual
+    const eligible = (c: Constant) =>
+      c.kind === "theorem" &&
+      c.auxiliary === false &&
+      c.proof === true &&
+      typeof c.instance === "boolean" &&
+      c.projectionOf === undefined &&
+      names.get(c.name)?.length === 1
+    if (
+      !eligible(owner) ||
+      owner.internal !== false ||
+      source !== owner.name ||
+      source === target ||
+      !owner.selection ||
+      selections.get(location(owner.selection))?.length !== 1
+    )
+      return
+    if (!selection || !encloses(cmd, selection) || !before(selection.end, owner.selection.start))
+      return
+    const group = cmd.declarations.filter((c) => isDeepStrictEqual(c.selection, selection))
+    if (selections.get(location(selection))?.length !== group.length || !group.every(eligible))
+      return
+    const primary = group.filter((c) => c.internal !== true)
+    if (
+      primary.length !== 1 ||
+      primary[0].internal !== false ||
+      primary[0].name !== target ||
+      primary[0].instance !== owner.instance
+    )
+      return
+    return group
+  }
+
+  const generated: (ReturnType<typeof match> & { source: string })[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
     const checked = checkedCommand(cmd)
-    const checkedTheorem = (c: Command["declarations"][number]) =>
-      checked && c.auxiliary === false && c.proof === true
-    const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
+    const checkedTheorem = (c: Constant) => checked && c.auxiliary === false && c.proof === true
+    const local = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
     // Mathlib's `lemma` is a command macro, including inside `open … in`.
     const syntax =
       cmd.kind === "lemma"
@@ -84,8 +149,22 @@ export function alignTheorems(commands: Command[], rows: Rows) {
         : cmd.items.filter((item) => item.kind === "lemma" || isDeclarationItem(item))
     const outer = outerDeclaration(cmd, syntax)
     const items = syntax.filter(
-      (item) => item.kind === "lemma" || item.kind === "Lean.Parser.Command.theorem",
+      (item) =>
+        item.kind === "lemma" ||
+        item.kind === "Lean.Parser.Command.theorem" ||
+        (item.kind === "Lean.Parser.Command.instance" && local.some((c) => c.instance)),
     )
+    const group = dualGroup(cmd, outer)
+    if (cmd.dual && (items.length || local.length)) {
+      const { source, target, selection } = cmd.dual
+      const id = { commandIndex, fullName: target, selection }
+      generated.push({ source, ...match(id, group ? undefined : "invalid dual binder") })
+      for (const c of group ?? []) {
+        if (c.internal && !byName.has(c.name))
+          issues.push(`${commandIndex}/${c.name}: missing helper output`)
+      }
+    }
+    const constants = local.filter((c) => !group?.includes(c))
     for (const c of constants) {
       const range = c.selection
       if (!range) {
@@ -116,10 +195,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
         fullName: c?.name,
         selection: c?.selection ?? { start: item.start, end: item.end },
       }
-      const fail = (reason: string) => {
-        issues.push(`${commandIndex}/${c?.name ?? item.kind}: ${reason}`)
-        return { id, reason }
-      }
+      const fail = (reason: string) => match(id, reason)
       if (!c?.selection || !encloses(cmd, item) || names.get(c.name)?.length !== 1)
         return fail("missing or ambiguous declaration")
       if (c.projectionOf !== undefined) return fail("projection in theorem syntax")
@@ -128,14 +204,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
       if (items.filter((it) => c.selection && encloses(it, c.selection)).length !== 1)
         return fail("ambiguous source")
       if (!checkedTheorem(c)) return fail("incomplete or unchecked source")
-      const matches = byName.get(c.name)
-      if (!matches) return fail("missing output")
-      if (matches.length !== 1) return fail("duplicate output")
-      const [row] = matches
-      if (!isDeepStrictEqual(row.selection, c.selection)) return fail("wrong selection")
-      claimed.add(row)
-      const ir = row.conclusion
-      return { id, ir, statement: renderConclusion(ir) ?? null, proof: renderProof(ir) ?? null }
+      return match(id)
     })
   })
   // A structure can generate theorem-valued projections with their own selections.
@@ -154,7 +223,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
         issues.push(`unexpected output: ${name}`)
       return row
     })
-  return { theorems, other, unlocated, issues }
+  return { theorems, ...(generated.length && { generated }), other, unlocated, issues }
 }
 
 function pilot(root: string, paths: string[]) {

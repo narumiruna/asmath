@@ -177,6 +177,63 @@ const nested = {
   end: { line: 0, character: 24 },
 }
 
+test("a lemma and its to_dual target require separate declaration and IR evidence", () => {
+  const source = { ...command.declarations[0], selection: nested }
+  const target = { ...command.declarations[0], name: "N.u", userName: "N.u" }
+  const lemma = {
+    ...command,
+    identifier: nested,
+    items: [{ ...range, kind: "lemma" }],
+    declarations: [source, target],
+  }
+  const dual = { source: name, target: target.name, selection }
+  const attributed = { ...lemma, dual }
+  const { rows } = decode({
+    rows: [
+      { selection, conclusion: { ...row.conclusion, name: target.name } },
+      { ...row, selection: nested },
+    ],
+  })
+  const [targetRow, sourceRow] = rows
+  const expected = ({ selection, conclusion }: typeof sourceRow) => ({
+    id: { commandIndex: 0, fullName: conclusion.name, selection },
+    ir: conclusion,
+    statement: null,
+    proof: null,
+  })
+  const valid = alignTheorems([attributed], rows)
+  assert.deepEqual(valid.issues, [])
+  assert.deepEqual(valid.theorems, [expected(sourceRow)])
+  assert.deepEqual(valid.generated ?? [], [{ ...expected(targetRow), source: name }])
+  assert.deepEqual(valid.other, [])
+
+  const reject = (input: typeof command, output = rows) => {
+    const report = alignTheorems([input], output)
+    assert.ok(report.issues.length)
+    assert.ok((report.generated ?? []).every((t) => !("ir" in t)))
+    assert.ok(report.theorems.every((t) => !("ir" in t) || t.id.fullName === name))
+    return report.theorems
+  }
+  reject(lemma)
+  reject({ ...lemma, dual: { ...dual, source: "N.other" } })
+  reject({ ...lemma, dual: { ...dual, selection: nested } })
+  reject({ ...lemma, dual: { ...dual, target: "N.missing" } })
+  reject({ ...attributed, declarations: [source] }, [sourceRow])
+  reject({ ...attributed, declarations: [source, target, target] })
+  reject({ ...attributed, declarations: [source, { ...target, projectionOf: "N" }] })
+  reject({ ...attributed, declarations: [source, { ...target, instance: true }] })
+  const missingStatus = structuredClone(attributed)
+  for (const c of missingStatus.declarations) Reflect.deleteProperty(c, "instance")
+  reject(missingStatus)
+  reject(attributed, [...rows, targetRow])
+  const swapped = reject(attributed, [
+    { ...targetRow, selection: nested },
+    { ...sourceRow, selection },
+  ])
+  assert.ok(swapped.every((t) => !("ir" in t)))
+  assert.deepEqual(reject(attributed, [sourceRow]), valid.theorems)
+})
+
 test("a missing theorem item is reported with or without a matching IR row", () => {
   for (const items of [
     [],
