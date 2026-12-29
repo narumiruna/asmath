@@ -88,7 +88,16 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   if (depth > 80 || !first) return raw(xs, scope)
   const parse = (tokens: Part[], inner = scope) => expression(tokens, inner, depth + 1)
   if (xs.length === 1 && typeof first !== "string") {
-    if (first.open === "(") return parse(first.args)
+    if (first.open === "(") {
+      // Unit and tuple delimiters carry meaning; they aren't just grouping.
+      const [start] = first.args
+      if (
+        !start ||
+        (first.args.includes(",") && !(typeof start === "string" && quantifiers.has(start)))
+      )
+        return raw(xs, scope)
+      return parse(first.args)
+    }
     if (first.open === "{" && first.args.includes("|")) return parse(["setOf", ...first.args])
   }
   if (typeof first === "string" && (quantifiers.has(first) || first === "setOf")) {

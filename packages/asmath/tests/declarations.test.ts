@@ -131,6 +131,19 @@ example (S : Set Nat) (h : S.Nonempty) (S : Set Nat) : S = S := rfl`)
   assert.match(text(withProjection), /Suppose that S' \\ne \\emptyset\.\nS = S\./)
 })
 
+test("expanded aliases and fields reserve their own bound names for comparisons", () => {
+  const [original, alias, record, renamed] =
+    parseSource(`def AllMin (f : ℝ → ℝ) (S : Set ℝ) : Prop :=
+  ∀ y ∈ S, IsMinOn f S y
+abbrev EveryMin (f : ℝ → ℝ) (S : Set ℝ) : Prop := AllMin f S
+structure Bound (f : ℝ → ℝ) (S : Set ℝ) where
+  law : ∀ y ∈ S, IsMinOn f S y
+abbrev Renamed (y : ℝ → ℝ) (S : Set ℝ) : Prop := AllMin y S`)
+  for (const d of [original, alias, record])
+    assert.match(text(d), /\\forall y \\in S,.*\\forall y'\\in S,.*f\(y\) \\le f\(y'\)/)
+  assert.match(text(renamed), /\\forall y' \\in S,.*\\forall y''\\in S,.*y\(y'\) \\le y\(y''\)/)
+})
+
 test("conditional branches are not function arguments", () => {
   const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
   const value = declaration(d)?.content

@@ -78,7 +78,9 @@ test("checked propositions retain relation grouping and use proof arguments as p
     {
       name: "Predicates.lean",
       code: `example : (0 = 1) = (0 = 1) := by rfl
-example (P : Nat → Prop) (n : Nat) (Q : Prop) (h : P n → Q) (hp : P n) : Q := by exact h hp`,
+example (P : Nat → Prop) (n : Nat) (Q : Prop) (h : P n → Q) (hp : P n) : Q := by exact h hp
+example : () = () := by rfl
+example (x y : Nat) : (x, y) = (x, y) := by rfl`,
     },
     true,
   )
@@ -95,6 +97,20 @@ example (P : Nat → Prop) (n : Nat) (Q : Prop) (h : P n → Q) (hp : P n) : Q :
   const proof = article((await doc.paper(version, 1))?.blocks)
   assert.match(proof, /From .*P n.* and P n, we obtain Q/)
   assert.doesNotMatch(proof, /hp|\\in /)
+  for (const [index, pair] of [
+    [2, "()"],
+    [3, "(x,y)"],
+  ] as const) {
+    const statement = article((await doc.entry(version, index))?.paragraphs)
+    assert.equal(
+      statement
+        .split("\n")
+        .at(-1)
+        ?.replace(/\\left|\\right|\s/g, ""),
+      `${pair}=${pair}.`,
+    )
+    assert.match(article((await doc.paper(version, index))?.blocks), /by definition/)
+  }
 })
 
 test("a timed-out proof query never replaces a statement or yields a completion mark", async (t) => {

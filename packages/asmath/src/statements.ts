@@ -14,7 +14,7 @@ import {
   resolvedDefinition,
   type Statement,
 } from "./declarations.ts"
-import { formula, render } from "./math.ts"
+import { formula, type Part, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Declaration } from "./source.ts"
 
@@ -30,13 +30,33 @@ function paragraph(strings: TemplateStringsArray, ...values: string[]): Block {
   return { paragraph: runs }
 }
 
-function identifiers(stmt: Statement) {
-  const source =
-    stmt.source.signature + (stmt.content.kind === "claim" ? "" : ` ${stmt.source.body}`)
-  return new Set([
-    ...stmt.bindings.map((b) => b.name),
-    ...(source.match(/[\p{L}_][\p{L}\p{M}\d_'₀-₉]*/gu) ?? []),
-  ])
+// Use the rendered expression, not the source signature: fields and expanded
+// aliases can introduce binders that never occur in the signature.
+function reserveNames(e: Expr, used: Set<string>) {
+  function token(p: Part) {
+    if (typeof p === "string") used.add(p.split(".")[0])
+    else p.args.forEach(token)
+  }
+  switch (e.kind) {
+    case "raw":
+      e.tokens.forEach(token)
+      break
+    case "ref":
+      token(e.binding?.name ?? e.receiver?.name ?? e.name)
+      break
+    case "apply":
+      reserveNames(e.head, used)
+      for (const arg of e.args) reserveNames(arg, used)
+      break
+    case "binary":
+      reserveNames(e.left, used)
+      reserveNames(e.right, used)
+      break
+    case "binder":
+      used.add(e.variable.name)
+      if (e.variable.type) reserveNames(e.variable.type, used)
+      reserveNames(e.body, used)
+  }
 }
 function argmin(f: string, s: string, x: string) {
   return tex`\underset{${x}\in ${s}}{\operatorname{argmin}}\,${f}(${x})`
@@ -50,7 +70,7 @@ function universe(e: Expr) {
 // Only the notation below is constructed here. All source atoms, including
 // names, and all expressions outside our fragment go through the math renderer.
 function formatter(stmt: Statement) {
-  const used = identifiers(stmt)
+  const used = new Set(stmt.bindings.map((b) => b.name))
   function show(e: Expr, nested = false): string {
     const group = (text: string) => (nested ? `(${text})` : text)
     if (e.kind === "raw") return render(e.tokens)
@@ -119,7 +139,10 @@ function formatter(stmt: Statement) {
     if (target && args.length === 1 && effectiveDomain(target)) return `\\operatorname{dom}(${f})`
     return `${show(head)}(${names.join(", ")})`
   }
-  return show
+  return (e: Expr) => {
+    reserveNames(e, used)
+    return show(e)
+  }
 }
 
 type Format = ReturnType<typeof formatter>
