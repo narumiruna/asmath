@@ -1,0 +1,47 @@
+# AsMath — Live Math Preview for Lean
+
+Read the definitions, theorems and proofs in your Lean file beside the editor. AsMath uses your local Lean server. It does not require Pi, a browser server or an AI service.
+
+## Quick start
+
+Use desktop VS Code 1.146 or later. Install Lean 4 and make sure `lean` is on the extension host's `PATH`. Open your Lean project root as a workspace folder. Build imported dependencies first.
+
+**Only preview projects you trust.** Lean can execute code. AsMath starts its own Lean server when you open a preview in a trusted workspace and checks edits even before you save.
+
+1. Open a saved `.lean` file inside the workspace. For example:
+
+   ```lean
+   def E (x : Nat) := (x - 3) ^ 2
+
+   theorem swap (P Q : Prop) (h : P ∧ Q) : Q ∧ P := by
+     constructor
+     · exact h.2
+     · exact h.1
+   ```
+
+2. Click the preview icon in the editor title bar or run **AsMath: Open Preview to the Side**. If you join the editor groups, run the command again from the Lean file to restore the split.
+3. Change `3` to `5` without saving. The formula in **Paper** updates first. The proof follows after Lean checks this revision.
+
+## Reading a proof
+
+- **Paper** shows mathematical statements and English proofs. Use **LaTeX** to view the formula source. Click a line number to return to the editor.
+- **Proof Steps** shows the goals before and after the selected tactic. Use **Back to Paper** to return to your reading position.
+- The preview follows the most recent eligible Lean editor. An edit or file switch hides the previous proof immediately. Switching to a non-Lean tab keeps the preview open.
+- Close the last tab for the source file to preview another visible Lean file or return to the empty page. Close the preview to stop its Lean server.
+
+AsMath does not guess missing arguments. A Lean error, incomplete proof, unsupported step or unavailable server can leave a gap. Read the diagnostic, inspect the step or go to the source. Untitled documents, files outside the workspace and virtual workspaces are not supported.
+
+## Build and test
+
+From the repository root, use Node.js 26, npm and Lean 4:
+
+```sh
+npm ci
+npm run build --workspace vscode-asmath
+npm test --workspace vscode-asmath
+npm run package --workspace vscode-asmath
+```
+
+Press F5 with **Run AsMath** in the repository to open an Extension Development Host. Open a trusted Lean project in that window and try the example above.
+
+The package command builds `packages/vscode-asmath/asmath.vsix`. To use it in your own VS Code profile, run **Extensions: Install from VSIX…** and select the file. Building the extension does not install it.

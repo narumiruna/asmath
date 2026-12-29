@@ -1,4 +1,5 @@
 import { formula, relation } from "./math.ts"
+import rules from "./paper.json" with { type: "json" }
 import type { Goal, Trace } from "./trace.ts"
 
 type Run = string | { math: string }
@@ -6,12 +7,21 @@ export type Block =
   { paragraph: Run[] } | { display: string } | { missing: number; character: number }
 const raw = String.raw
 
+function lookup(table: Record<string, string>, key: string) {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
 // Keep prose separate from KaTeX input. All interpolations here are math.
 class Passage {
   blocks: Block[] = []
   current?: Run[]
 
-  say(strings: TemplateStringsArray, ...math: string[]) {
+  template(text: string, target: string) {
+    const parts = text.split("{target}")
+    if (parts.length === 1) this.say(parts)
+    else this.say(parts, target)
+  }
+  say(strings: readonly string[], ...math: string[]) {
     if (!this.current) {
       this.current = []
       this.blocks.push({ paragraph: this.current })
@@ -94,13 +104,14 @@ function exact(p: Passage, t: Trace) {
   const factor = t.terms.find((s) => s.startsWith("0 < "))
   const target = math(t.before.target)
   const deduction = chain(t)
+  const template = lookup(rules.exact, head.replace(/^(?:Nat|Int|Real)\./, ""))
   if (deduction) {
     if (/\babs_real_inner_le_norm\b/.test(body) && /\bmul_le_mul\b/.test(body)) {
       p.say`By the Cauchy–Schwarz inequality and the bounds on the two nonnegative norms, we have`
     } else p.say`Combining the two relations gives`
     p.display(deduction.display)
     if (deduction.bound) p.say`It follows that ${target}.`
-  } else if (/^(?:Iff\.)?rfl$/.test(body)) p.say`The two sides agree by definition.`
+  } else if (/^(?:Iff\.)?rfl$/.test(body)) p.template(rules.finish.rfl, target)
   else if (t.before.facts.has(body)) p.say`The hypotheses give ${target}.`
   else if (premise && argument && body === `${head} ${arg}` && relation(premise)?.op === "\\to") {
     p.say`From ${math(premise)} and ${math(argument)}, we obtain ${target}.`
@@ -112,8 +123,8 @@ function exact(p: Passage, t: Trace) {
     const eq = relation(original)
     if (!eq || !["=", "\\iff"].includes(eq.op)) return p.missing(t)
     p.say`We obtain the result by reversing the two sides of ${math(original)}.`
-  } else if (/^(?:Nat\.|Int\.|Real\.)?(?:add|mul)_comm$/.test(head)) {
-    p.say`By commutativity, ${target}.`
+  } else if (template !== undefined) {
+    p.template(template, target)
   } else if (/^le_of_mul_le_mul_(left|right)$/.test(head) && factor && argument) {
     p.say`Since ${math(factor)}, we can cancel this positive factor on both sides to obtain ${target}.`
   } else if (
@@ -374,17 +385,9 @@ function have(p: Passage, t: Trace) {
 function finish(p: Passage, t: Trace) {
   const target = math(t.before.target)
   const tactic = t.step.text.split(/\s+/)[0]
+  const template = lookup(rules.finish, tactic)
   if (tactic === "exact") exact(p, t)
-  else if (tactic === "rfl") p.say`The two sides agree by definition.`
-  else if (tactic === "assumption") p.say`This is precisely the hypothesis ${target}.`
-  else if (tactic === "ring" || tactic === "ring_nf")
-    p.say`Expanding and collecting like terms gives ${target}.`
-  else if (tactic === "norm_num") p.say`Direct calculation gives ${target}.`
-  else if (tactic === "linarith")
-    p.say`A linear combination of the given relations yields ${target}.`
-  else if (tactic === "abel" || tactic === "module")
-    p.say`Collecting terms and combining coefficients gives ${target}.`
-  else if (tactic === "trivial") p.say`The claim follows immediately.`
+  else if (template !== undefined) p.template(template, target)
   else if (/^(?:d?simp|simpa)$/.test(tactic)) {
     if (t.step.text.includes("real_inner_comm") && relation(t.before.target)?.op === "\\iff")
       p.say`The two conditions are equivalent by symmetry of the real inner product.`

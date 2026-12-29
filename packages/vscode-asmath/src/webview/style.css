@@ -1,0 +1,208 @@
+body.minimalist {
+  padding: 0;
+  --gutter: clamp(14px, 5vw, 32px);
+}
+.minimalist:is(.vscode-dark, .vscode-high-contrast) {
+  color-scheme: dark;
+}
+.minimalist:is(.vscode-light, .vscode-high-contrast-light) {
+  color-scheme: light;
+}
+.minimalist [hidden] {
+  display: none;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.toolbar {
+  flex-wrap: wrap;
+  padding: 12px var(--gutter) 10px;
+  gap: 6px;
+}
+#live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+}
+#live::before {
+  margin: 0;
+  background: currentColor;
+}
+#live.warn {
+  color: var(--alert);
+}
+#live.bad {
+  color: var(--error);
+}
+main[aria-busy="true"] {
+  visibility: hidden;
+}
+main summary {
+  min-height: 40px;
+}
+main {
+  padding: 0 var(--gutter) 18px;
+  scrollbar-color: var(--minimalist-field-line) transparent;
+  scrollbar-width: thin;
+  scroll-padding-block: 8px;
+}
+.page {
+  display: block;
+  max-width: 46rem;
+  overflow-wrap: anywhere;
+}
+.heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-block: 5px 12px;
+  font-size: 0.875rem;
+}
+#count {
+  margin: 0;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(1.875rem, 5.5vw, 2.375rem);
+  line-height: 1.3;
+  letter-spacing: -0.04em;
+}
+#diagnostics:not(:empty) {
+  margin-bottom: 12px;
+}
+#diagnostics details {
+  margin-top: 0;
+}
+article {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.state {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.state p {
+  text-align: center;
+}
+article + article,
+.state + .state {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--minimalist-line);
+}
+.meta {
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.meta h2 {
+  font-size: 1.375rem;
+  margin-right: 5px;
+}
+.meta button,
+button.line {
+  min-height: 40px;
+  padding: 0 8px;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--minimalist-muted);
+}
+button.line {
+  font-variant-numeric: tabular-nums;
+}
+.line svg {
+  width: 14px;
+  height: 14px;
+}
+.meta button:where(:hover, :focus-visible, [aria-expanded="true"]),
+.line:is(:hover, :focus-visible),
+article[aria-current="true"] .line {
+  color: var(--minimalist-ink);
+  background: var(--minimalist-soft);
+}
+article[aria-current="true"] .line {
+  font-weight: 600;
+}
+.paper p {
+  margin: 0;
+}
+.paper p + p {
+  margin-top: 0.5em;
+}
+.katex {
+  font-size: 1.12em;
+  overflow-wrap: normal;
+}
+.katex-display {
+  margin: 0;
+}
+.paper .equation,
+.state .equation,
+#proof > .equation {
+  font-size: 20px;
+  margin-top: 10px;
+  padding: 3px 1px;
+}
+.paper p > span:has(> .katex) {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.manuscript {
+  margin-top: 13px;
+}
+.manuscript > b {
+  font-weight: 600;
+  font-style: normal;
+  margin-right: 4px;
+}
+.qed {
+  color: var(--minimalist-muted);
+  margin-top: -1.55em;
+}
+.stepnav {
+  margin-block: 4px 12px;
+}
+.stepnav button {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  text-align: start;
+}
+.back {
+  margin: 12px 0 0 -12px;
+}
+@media (max-width: 420px) {
+  .toolbar button,
+  .stepnav button {
+    padding-inline: 10px;
+  }
+  #count,
+  .line svg {
+    display: none;
+  }
+  .meta,
+  .actions {
+    gap: 2px;
+  }
+  .meta button {
+    padding-inline: 4px;
+  }
+  .meta h2 {
+    font-size: 1.125rem;
+    margin-right: 0;
+  }
+  .paper .equation,
+  .state .equation {
+    font-size: 18px;
+  }
+}

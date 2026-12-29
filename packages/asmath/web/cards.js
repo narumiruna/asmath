@@ -33,6 +33,19 @@ export function details(title, text) {
   return node
 }
 
+export function goalState(label, goals) {
+  const box = el("section", "", "state")
+  box.append(el("h3", label))
+  if (!goals) box.append(el("p", "Lean returned no goal information at this position."))
+  else if (!goals.length) box.append(el("p", "No goals remain in this branch."))
+  else {
+    for (const goal of goals)
+      box.append(goal.display ? math(goal.display, true) : el("pre", goal.target))
+    box.append(details("Hypotheses and full goals", goals.map((goal) => goal.raw).join("\n\n")))
+  }
+  return box
+}
+
 export function statement(entry) {
   return entry.display ? math(entry.display, true) : el("pre", entry.signature || entry.code)
 }

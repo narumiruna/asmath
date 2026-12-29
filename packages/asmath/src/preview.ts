@@ -5,12 +5,8 @@ import { createServer, type ServerResponse } from "node:http"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { type Diagnostic, LeanClient } from "./lean.ts"
-import { formula, typeset } from "./math.ts"
-import { type Block, compose } from "./paper.ts"
+import { createDocument } from "./document.ts"
 import { projectTree } from "./project.ts"
-import { type Declaration, parseSource } from "./source.ts"
-import { traceProof } from "./trace.ts"
 
 const assets = fileURLToPath(new URL("../web/", import.meta.url))
 const katex = dirname(createRequire(import.meta.url).resolve("katex/dist/katex.min.js"))
@@ -23,19 +19,6 @@ const mime = new Map(
   }),
 )
 
-function targets(goals: string[] | null) {
-  return (
-    goals?.map((raw) => {
-      const turnstile = raw.indexOf("⊢")
-      const target = raw.slice(turnstile + 1).trim()
-      return { raw, target, display: formula(target) }
-    }) ?? null
-  )
-}
-
-export type PreviewSource = { name: string; code: string; path?: string }
-type DisplaySource = PreviewSource & { watching?: boolean; error?: string }
-
 export async function startServer(
   cwd: string,
   select: (path?: string) => Promise<unknown>,
@@ -43,76 +26,13 @@ export async function startServer(
 ) {
   const prefix = `/${randomBytes(16).toString("hex")}/`
   const clients = new Set<ServerResponse>()
-  const manuscripts = new WeakMap<Declaration, Promise<Block[]>>()
   let origin = ""
-  let lean: LeanClient | undefined
-  let timer: NodeJS.Timeout | undefined
-  let current: DisplaySource = { name: "", code: "" }
-  let entries: Declaration[] = []
-  let state = {
-    version: 0,
-    name: "",
-    watching: false,
-    status: "idle",
-    error: "",
-    diagnostics: [] as Diagnostic[],
-    labels: [] as string[],
-  }
-  function snapshot() {
-    return `data: ${JSON.stringify({ ...state, followLabel, checkHint })}\n\n`
-  }
-  function publish() {
+  const document = createDocument(cwd, () => {
     const data = snapshot()
     for (const client of clients) client.write(data)
-  }
-
-  async function analyze(version: number) {
-    try {
-      lean ??= new LeanClient(cwd)
-      const diagnostics = await lean.check(
-        current.path ?? join(cwd, "AsMath.lean"),
-        current.code,
-        version,
-      )
-      if (version !== state.version) return
-      state.diagnostics = diagnostics
-      state.status = "checked"
-    } catch (error) {
-      if (version !== state.version) return
-      lean?.close()
-      lean = undefined
-      state.status = "unavailable"
-      state.error = String(error)
-    }
-    publish()
-  }
-
-  function show(source: DisplaySource, check = source.watching && !source.error) {
-    const { name, code, path, watching = false, error = "" } = source
-    if (
-      !check &&
-      current.code === code &&
-      current.path === path &&
-      state.name === name &&
-      state.watching === watching &&
-      state.error === error
-    )
-      return
-    clearTimeout(timer)
-    current = source
-    entries = parseSource(code)
-    const version = state.version + 1
-    state = {
-      version,
-      name,
-      watching,
-      status: error ? "unavailable" : check ? "checking" : code ? "preview" : "idle",
-      error,
-      diagnostics: [],
-      labels: entries.map((d) => d.name || `${d.kind} · L${d.position.line + 1}`),
-    }
-    publish()
-    if (check) timer = setTimeout(() => void analyze(version), 250)
+  })
+  function snapshot() {
+    return `data: ${JSON.stringify({ ...document.state, followLabel, checkHint })}\n\n`
   }
 
   const server = createServer(async (req, res) => {
@@ -155,58 +75,14 @@ export async function startServer(
       const item = route.match(/^entry\/(\d+)\/(\d+)(?:\/(\d+|paper))?$/)
       if (item) {
         const version = Number(item[1])
-        const d = entries[Number(item[2])]
-        if (version !== state.version || !d) return fail(409)
-        const checked = state.status === "checked" && lean
-        let result: unknown
-        if (item[3] === undefined) {
-          const hover =
-            checked && d.name ? await checked.hover(d.position, version).catch(() => null) : null
-          result = {
-            ...d,
-            ...typeset(d, hover),
-            hover: hover
-              ?.split("```")[1]
-              ?.replace(/^lean\s*/, "")
-              .trim(),
-          }
-        } else if (item[3] === "paper") {
-          if (!checked || !["theorem", "lemma", "example"].includes(d.kind)) return fail(409)
-          const end = (d.bodyStart ?? d.position).line + d.body.split("\n").length
-          const incomplete =
-            /\b(?:sorry|admit)\b/.test(d.body) ||
-            state.diagnostics.some(
-              (diag) =>
-                diag.line >= d.position.line &&
-                diag.line < end &&
-                /\b(?:sorry|admit)\b/.test(diag.message),
-            )
-          if (state.diagnostics.some((d) => d.severity === 1)) {
-            result = { blocks: [], reason: "Fix the Lean errors in this file to see the proof." }
-          } else if (incomplete) {
-            result = {
-              blocks: [],
-              reason: "This proof is incomplete. Finish it in Lean to see the full proof here.",
-            }
-          } else {
-            let pending = manuscripts.get(d)
-            if (!pending) {
-              pending = traceProof(d, checked, version).then(compose)
-              manuscripts.set(d, pending)
-              pending.catch(() => manuscripts.delete(d))
-            }
-            result = { blocks: await pending }
-          }
-        } else {
-          const step = d.steps[Number(item[3])]
-          if (!checked || !step) return fail(409)
-          const [before, after] = await Promise.all([
-            checked.goals(step.start, version),
-            checked.goals(step.end, version),
-          ])
-          result = { before: targets(before), after: targets(after) }
-        }
-        if (version !== state.version) return fail(409)
+        const index = Number(item[2])
+        const result =
+          item[3] === undefined
+            ? await document.entry(version, index)
+            : item[3] === "paper"
+              ? await document.paper(version, index)
+              : await document.goals(version, index, Number(item[3]))
+        if (!result || version !== document.state.version) return fail(409)
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify(result))
         return
@@ -228,16 +104,10 @@ export async function startServer(
   origin = `http://127.0.0.1:${address.port}`
   return {
     url: origin + prefix,
-    show,
-    check() {
-      if (!current.code.trim()) return false
-      show(current, true)
-      return true
-    },
+    show: document.show,
+    check: document.check,
     close() {
-      clearTimeout(timer)
-      state.version++
-      lean?.close()
+      document.close()
       for (const client of clients) client.end("event: stop\ndata: {}\n\n")
       server.close()
       server.closeAllConnections()
