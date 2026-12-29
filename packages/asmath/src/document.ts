@@ -36,7 +36,7 @@ export type DocumentState = {
 
 /** One source at a time. A stale or unavailable query returns undefined. */
 export function createDocument(cwd: string, publish: (state: DocumentState) => void) {
-  type Manuscript = { blocks: Block[]; reason?: string }
+  type Manuscript = { blocks: Block[]; reason?: string; queryFailed?: true }
   const manuscripts = new WeakMap<Declaration, Promise<Manuscript>>()
   const inspections = new WeakMap<Declaration, ReturnType<typeof checked>>()
   let closed = false
@@ -200,7 +200,11 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
       if (version === state.version) return result
     } catch {
       if (version === state.version)
-        return { blocks: [], reason: "The Lean proof query failed. Check the source again." }
+        return {
+          blocks: [],
+          queryFailed: true,
+          reason: "The Lean proof query failed. Check the source again.",
+        }
     }
   }
 
@@ -217,6 +221,9 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
   return {
     get state() {
       return state
+    },
+    get hadQueryFailure() {
+      return !closed && state.status === "checked" && !!lean?.hadQueryFailure
     },
     show,
     entry,

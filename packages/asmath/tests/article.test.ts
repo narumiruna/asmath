@@ -128,6 +128,7 @@ test("a timed-out proof query never replaces a statement or yields a completion 
   const [result, concurrent] = await Promise.all([doc.paper(version, 0), doc.paper(version, 0)])
   assert.deepEqual(result?.blocks, [])
   assert.match(result?.reason ?? "", /query failed/)
+  assert.equal(result?.queryFailed, true)
   assert.deepEqual(concurrent, result)
   assert.equal(failed.mock.callCount(), 2) // one shared pair of before/after queries
   assert.match(article((await doc.entry(version, 0))?.paragraphs), /1 = 1/)

@@ -56,6 +56,8 @@ In a local test, a single `example (u : Nat) : u + 0 = u := by rfl` took about 1
 
 The document API exposes optional `state.numbers` (one-based numbers by kind), `state.changedIndex` (zero-based first changed declaration) and `entry.hasProof` (whether to request a proof). Use the latter even when false. After checking, a definition with a proposition as its type can have a proof, while a data-valued example need not have one. Older entries without this field use the theorem, lemma and example rule.
 
+If a proof query rejects, `doc.paper` returns a reason and `queryFailed: true` with no proof blocks. To detect a lost connection or a failed Lean request anywhere in the checked revision, including optional hovers, read `doc.hadQueryFailure` before closing the document.
+
 Use optional `entry.paragraphs` for statements: ordered blocks of `{ paragraph: (string | { math: string })[] }`, `{ display: string }` or `{ missing: number, character: number }`. A missing block uses a one-based line and a zero-based UTF-16 column. Render paragraphs in place of the legacy statement, not in addition to it. The original `display`, `assumptions` and step positions remain available.
 
 ## Human workflow
@@ -127,7 +129,7 @@ for repo in ~/src/optimlib ~/src/mathlib4; do
 done
 ```
 
-Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts are recorded under `.pending`. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and AsMath runtime files. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
+Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts, including Lean query failures, stay under `.pending` for retry. An unsupported translation alone does not trigger a retry. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and AsMath runtime files. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
 
 Each result file records a source path, Lean commands and constants, article rows, and pairing or rendering issues. Inspect both the file and row diagnostics. A shard exit status of zero only means collection succeeded. A merged run exits nonzero for detected gaps, unmatched items or tool errors. Generated declarations and compiler helpers can require manual classification. Even a clean report leaves the articles **unreviewed**: neither rendering nor Lean checking establishes the accuracy of the English.
 

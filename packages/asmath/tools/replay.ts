@@ -49,12 +49,13 @@ function render(entry: Article, proof: Proof, number: number) {
   return { text: body.textContent, completeMark, issues }
 }
 
-async function articles(doc: Document, state: DocumentState) {
+export async function articles(doc: Document, state: DocumentState, errors: string[]) {
   const rows = []
   for (const i of state.labels.keys()) {
     const entry = await doc.entry(state.version, i)
     assert(entry, `Missing entry ${i}`)
     const proof = entry.hasProof ? await doc.paper(state.version, i) : undefined
+    if (proof?.queryFailed) errors.push(`proof: ${state.labels[i]}: ${proof.reason}`)
     const { kind, name, namespace, position, end, paragraphs, hasProof, steps } = entry
     rows.push({
       kind,
@@ -69,6 +70,9 @@ async function articles(doc: Document, state: DocumentState) {
       ...render(entry, proof, state.numbers?.[i] ?? 0),
     })
   }
+  // Optional hovers can fall back to source text in the preview. Do not cache
+  // that fallback as a successful collection when the underlying RPC failed.
+  if (doc.hadQueryFailure && !errors.length) errors.push("Lean query failed during collection")
   return rows
 }
 
@@ -97,7 +101,7 @@ async function replay(m: Manifest, file: SourceFile) {
     for (const d of checked.diagnostics)
       if (d.severity === 1) errors.push(`check: L${d.line + 1} ${d.message}`)
     rows = await Promise.race([
-      articles(doc, checked),
+      articles(doc, checked, errors),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("File replay timed out")), 300_000)
       }),

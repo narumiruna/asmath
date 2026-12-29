@@ -78,7 +78,10 @@ async function references(
   version: number,
   direct: boolean,
 ) {
-  if (!direct && !/\b(?:exact|apply|refine|rcases|simpa)\b/.test(step.text)) return []
+  const proofHeads = direct || /\b(?:exact|apply|refine|rcases|simpa)\b/.test(step.text)
+  // Separate order cases need only the min/max rules from each simp list.
+  if (!proofHeads && (!/^in[lr]$/.test(before.branch) || !/^simp\s+only\s*\[/.test(step.text)))
+    return []
   const heads = step.text.matchAll(
     /(?:\b(?:exact|apply|refine|rcases|using|from)\s+|(?:=>|[⟨([,])\s*|\)\.|^)(?=([\p{L}_][\p{L}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{N}_']*)*))/gu,
   )
@@ -86,6 +89,7 @@ async function references(
     const token = m[1]
     let offset = m.index + m[0].length
     const result: Reference[] = []
+    if (!proofHeads && !/^(min|max)_eq_(left|right)$/.test(token)) return result
     if ((!direct && !offset) || /^(?:fun|by|_|exact|apply|refine|rcases)$/.test(token))
       return result
     const stop = offset + token.length

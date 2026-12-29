@@ -3,7 +3,7 @@ import test from "node:test"
 import { renderToString } from "katex"
 import { orderCases } from "../src/order.ts"
 import { type Declaration, parseSource, type Step } from "../src/source.ts"
-import type { Goal, Trace } from "../src/trace.ts"
+import { type Goal, type Trace, traceProof } from "../src/trace.ts"
 
 const variables =
   "variable {X Y : Type} [LinearOrder X] [LinearOrder Y] {g : X → Y} {T : Set X} {x y : X}"
@@ -196,6 +196,82 @@ test("separate branches, reverse equality, minimum and order reversal", () => {
     "Antitone g",
   )
   assert.ok(math(global.trace, global.d).includes("g(y) \\le g(x)"))
+})
+
+test("separate simp only branches need Lean's min and max references at each use", async () => {
+  const goal = "g (max x y) = min (g x) (g y)"
+  const source = `${variables}
+theorem renamed (mono : Antitone g) : ${goal} := by
+  rcases le_total x y with r | s
+  · simp only [max_eq_right, r, mono r, min_eq_right]
+  · simp only [s, min_eq_left, max_eq_left, mono s]`
+  const [d] = parseSource(source)
+  const [split, left, right] = d.steps
+  const facts =
+    "X Y : Type\ninst : LinearOrder X\ninstY : LinearOrder Y\ng : X → Y\nx y : X\nmono : Antitone g"
+  const branches = [
+    `case inl\n${facts}\nr : x ≤ y\n⊢ ${goal}`,
+    `case inr\n${facts}\ns : y ≤ x\n⊢ ${goal}`,
+  ]
+  const probes: string[] = []
+  async function check(missing?: string, shadowed?: string) {
+    return traceProof(
+      d,
+      {
+        async goals(p) {
+          if (p === split.start) return [`${facts}\n⊢ ${goal}`]
+          if (p === split.end) return branches
+          if (p === left.start) return [branches[0]]
+          if (p === right.start) return [branches[1]]
+          return []
+        },
+        termGoal: async () => null,
+        async hoverInfo(start) {
+          const token = source.split("\n")[start.line].slice(start.character).match(/^\w+/)?.[0]
+          if (!token) return null
+          probes.push(token)
+          if (token === missing) return null
+          const name = token === shadowed ? `Other.${token}` : token
+          return {
+            range: { start, end: { ...start, character: start.character + token.length } },
+            contents: { value: `\`\`\`lean\n${name}.{u} {α : Type u} [LinearOrder α]` },
+          }
+        },
+      },
+      1,
+    )
+  }
+  assert.ok(math(await check(), d).includes("g(y) \\le g(x)"))
+  assert.deepEqual(probes, [
+    "le_total",
+    "max_eq_right",
+    "min_eq_right",
+    "min_eq_left",
+    "max_eq_left",
+  ])
+  assert.equal(orderCases(await check("max_eq_right"), d), undefined)
+  assert.equal(orderCases(await check(undefined, "min_eq_left"), d), undefined)
+})
+
+test("unrelated simp steps do not trigger reference probes", async () => {
+  const [d] = parseSource(`example : P := by
+  simp only [max_eq_left]
+  simp [min_eq_right]
+  simp only [add_zero, mul_one]`)
+  let probes = 0
+  await traceProof(
+    d,
+    {
+      goals: async (p) => [p === d.steps[0].start ? "⊢ P" : "case inl\n⊢ P"],
+      termGoal: async () => null,
+      async hoverInfo() {
+        probes++
+        return null
+      },
+    },
+    1,
+  )
+  assert.equal(probes, 0)
 })
 
 test("reject a missing, changed or shadowed reference and mismatched branch evidence", () => {

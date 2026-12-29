@@ -3,6 +3,8 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import { createDocument, type DocumentState } from "asmath/document"
+import { LeanClient } from "../src/lean.ts"
 import { parseSource } from "../src/source.ts"
 import {
   buildStamp,
@@ -13,7 +15,9 @@ import {
   readShard,
   writeShard,
 } from "../tools/corpus.ts"
+import { installHeadlessDOM } from "../tools/headless.ts"
 import { align, type Inventory } from "../tools/inventory.ts"
+import { articles } from "../tools/replay.ts"
 
 test("only a complete, nonduplicated set of results for the same inputs can be merged", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "asmath-results-"))
@@ -51,6 +55,71 @@ test("only a complete, nonduplicated set of results for the same inputs can be m
   assert.throws(() => [...merge(dir, run)])
   writeFileSync(join(dir, "INVALID"), "changed inputs")
   assert.throws(() => openRun(dir, run), /Invalidated/)
+})
+
+test("a failed proof query makes a shard retryable, but an incomplete proof does not", async (t) => {
+  installHeadlessDOM()
+  const dir = mkdtempSync(join(tmpdir(), "asmath-retry-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = { path: "Retry.lean", blob: "same-source" }
+  const run = { id: "retry", files: [file] } as Manifest
+  openRun(dir, run)
+
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(process.cwd(), (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  const code = "example : 1 = 1 := by rfl\nexample : True := by sorry"
+  doc.show({ name: file.path, code }, true)
+  const state = await ready.promise
+  assert.equal(state.status, "checked", state.error)
+
+  async function collect() {
+    const errors: string[] = []
+    const rows = await articles(doc, state, errors)
+    const result = { errors, rows }
+    writeShard(dir, run, file, result)
+    const saved = readShard<typeof result>(dir, run, file)
+    assert.ok(saved)
+    return saved
+  }
+
+  const goals = t.mock.method(LeanClient.prototype, "goals", async () => {
+    throw Error("Lean server timed out")
+  })
+  const failed = await collect()
+  assert.ok(failed.errors[0]?.trim())
+  assert.equal(failed.rows[0].completeMark, false)
+
+  goals.mock.restore()
+  const retried = await collect()
+  assert.deepEqual(retried.errors, [])
+  assert.equal(retried.rows[0].completeMark, true)
+  assert.equal(retried.rows[1].completeMark, false)
+  assert.ok(retried.rows[1].issues.length)
+})
+
+test("a timed-out optional hover cannot publish the fallback as a successful collection", async (t) => {
+  installHeadlessDOM()
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(process.cwd(), (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  doc.show({ name: "Hover.lean", code: "def one : Nat := 1" }, true)
+  const state = await ready.promise
+  assert.equal(state.status, "checked", state.error)
+  assert.equal(doc.hadQueryFailure, false)
+  const errors: string[] = []
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const pending = articles(doc, state, errors)
+  t.mock.timers.tick(60_000)
+  t.mock.timers.reset()
+  const rows = await pending
+  assert.equal(rows[0].name, "one")
+  assert.equal(doc.hadQueryFailure, true)
+  assert.match(errors[0], /Lean query failed/)
 })
 
 test("a changed import or rebuilt module invalidates the run, not an unrelated draft", (t) => {
