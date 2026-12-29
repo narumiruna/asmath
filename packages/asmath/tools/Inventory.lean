@@ -32,7 +32,10 @@ private def declaration (env : Environment) (c : ConstantInfo) : Json :=
     (Lsp.DeclInfo.ofDeclarationRanges r).selectionRange
   -- Only explicit Lean recognizers. A false flag is not evidence of a source declaration.
   let aux := isAuxRecursor env n || isNoConfusion env n || isRecCore env n || Meta.isMatcherCore env n
-  Json.mkObj [("name", toJson n.toString), ("kind", toJson (constantKind c)),
+  let projection := match env.getProjectionStructureName? n with
+    | some owner => [("projectionOf", toJson owner.toString)]
+    | none => []
+  Json.mkObj <| projection ++ [("name", toJson n.toString), ("kind", toJson (constantKind c)),
     ("userName", toJson user.toString), ("selection", toJson selection),
     ("instance", toJson (Meta.isInstanceCore env n)), ("proof", toJson (isProof? env c)),
     ("auxiliary", toJson aux), ("internal", toJson user.isInternal), ("sorry", toJson (hasSorry c))]
@@ -45,7 +48,15 @@ private structure Item where
   proof? : Option (Option Bool) := none
   deriving ToJson
 
+private structure Dual where
+  source : String
+  target : String
+  selection : Lsp.Range
+  deriving ToJson
+
 private structure Entry extends Item where
+  identifier? : Option Lsp.Range := none
+  dual? : Option Dual := none
   declarations : Array Json := #[]
   items : Array Item := #[]
   «sorry» : Bool := false
@@ -68,10 +79,42 @@ private partial def collectItems (map : FileMap) (stx : Syntax) (items : Array I
   let mut items := items
   if stx.isOfKind ``Parser.Command.declaration then
     if let some item := item? map stx[1] then items := items.push item
-  if stx.getKind ∈ placeholders || stx.getKind ∈ guards || stx.getKind ∈ [``Parser.Term.letDecl,
+  if stx.getKind ∈ placeholders || stx.getKind ∈ guards || stx.getKind ∈ [`lemma, ``Parser.Term.letDecl,
       ``Parser.Term.letRecDecl, ``Parser.Term.sufficesDecl, `Lean.Parser.Tactic.obtain] then
     if let some item := item? map stx then items := items.push item
   return stx.getArgs.foldl (fun acc child => collectItems map child acc) items
+
+private partial def unwrap (stx : Syntax) : Syntax :=
+  if stx.isOfKind ``Parser.Command.«in» then unwrap stx[2] else stx
+
+-- For an unnamed instance Lean selects the keyword rather than an identifier.
+private def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
+  guard (stx.isOfKind ``Parser.Command.declaration || stx.isOfKind `lemma)
+  let ref := Elab.getDeclarationSelectionRef stx[1]
+  guard (ref.isIdent || (stx[1].isOfKind ``Parser.Command.instance &&
+    (ref.isOfKind ``Parser.Command.declId || ref.isToken "instance")))
+  map.lspRangeOfStx? ref
+
+-- A generated declaration can share its selection with private proof helpers.
+-- Only the new binder at the attribute reference identifies the translation.
+private def dual? (map : FileMap) (stx : Syntax) (cmd : Language.Lean.CommandParsedSnapshot)
+    (added : Array ConstantInfo) : Option Dual := do
+  let src ← identifier? map stx
+  let attr ← stx[0].find? (·.isOfKind `Mathlib.Tactic.ToDual.to_dual)
+  let explicit := attr[2][2][0]
+  let tgt ← map.lspRangeOfStx? (if explicit.isIdent then explicit else attr[0])
+  let tree ← cmd.elabSnap.infoTreeSnap.get.infoTree?
+  let binders := tree.foldInfo (fun ctx info acc => Id.run do
+    let .ofTermInfo ti := info | return acc
+    unless ti.isBinder do return acc
+    let some n := ti.expr.constName? | return acc
+    let some r := map.lspRangeOfStx? ti.stx | return acc
+    unless (r == src || r == tgt) && added.any (·.name == n) do return acc
+    return acc.push (n, r, ctx.parentDecl?)) #[]
+  let #[(source, _, _)] := binders.filter (·.2.1 == src) | none
+  let #[(target, _, some parent)] := binders.filter (·.2.1 == tgt) | none
+  guard (parent == source && source != target)
+  return ⟨source.toString, target.toString, tgt⟩
 
 private def commandItems (map : FileMap) (cmd : Language.Lean.CommandParsedSnapshot) : Array Item := Id.run do
   let items := collectItems map cmd.stx #[]
@@ -146,8 +189,11 @@ private def inventory (file input : String) : IO Json := do
       let logs := (toSnapshotTree cmd.elabSnap).getAll.map (·.diagnostics.msgLog)
       let incomplete := hasItem placeholders || added.any hasSorry || logs.any fun log =>
         log.toArray.any fun m => m.data.hasTag (· == `hasSorry)
+      let stx := unwrap cmd.stx
       commands := commands.push {
         toItem := item
+        identifier? := identifier? ctx.fileMap stx
+        dual? := dual? ctx.fileMap stx cmd added
         declarations := added.map (declaration env)
         items
         «sorry» := incomplete
@@ -155,7 +201,8 @@ private def inventory (file input : String) : IO Json := do
         guarded := hasItem guards }
   else
     errors := errors.push "Lean did not process the module header"
-  return Json.mkObj [("commands", toJson commands), ("errors", toJson errors), ("imports", toJson imports)]
+  return Json.mkObj [("module", toJson mainModuleName.toString), ("commands", toJson commands),
+    ("errors", toJson errors), ("imports", toJson imports)]
 
 def main (args : List String) : IO Unit := do
   let result ← try

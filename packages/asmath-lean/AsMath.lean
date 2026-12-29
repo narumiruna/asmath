@@ -1,1 +1,18 @@
 import AsMath.Order
+import AsMath.Minimum
+
+open Lean
+
+structure AsMath.Analysis where
+  conclusion : Json
+  incomplete : Bool
+
+def AsMath.analyze (thm : TheoremVal) : MetaM AsMath.Analysis := do
+  -- Check local dependencies before substitution can erase an unused proof argument.
+  let deps ← collectAxiomsCore thm.name (localOnly := true)
+  let incomplete := deps.axioms.contains ``sorryAx
+  let row ← AsMath.conclusion thm incomplete
+  if let .unsupported := row.kind then
+    if let some equality ← AsMath.minimumEquality? thm incomplete then
+      return ⟨equality, incomplete⟩
+  return ⟨toJson row, incomplete⟩

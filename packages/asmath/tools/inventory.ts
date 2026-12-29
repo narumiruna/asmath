@@ -11,6 +11,7 @@ type Constant = {
   userName: string
   kind: string
   selection: Range | null
+  projectionOf?: string
   auxiliary: boolean
   internal: boolean
   instance: boolean
@@ -18,13 +19,20 @@ type Constant = {
   sorry: boolean
 }
 type Command = Item & {
+  identifier?: Range
+  dual?: { source: string; target: string; selection: Range }
   items: Item[]
   declarations: Constant[]
   sorry: boolean
   failed: boolean
   guarded: boolean
 }
-export type Inventory = { commands: Command[]; errors: string[]; imports: string[] }
+export type Inventory = {
+  module?: string
+  commands: Command[]
+  errors: string[]
+  imports: string[]
+}
 
 export function inventory(input: string, file: string, project?: string): Inventory {
   const args = ["--run", join(import.meta.dirname, "Inventory.lean"), file]
@@ -71,6 +79,12 @@ function nameMatches(row: Row, userName: string) {
   return (
     qualified === userName ||
     qualified.replace(/(^|\.)«([A-Za-z_][A-Za-z_0-9']*)»(?=\.|$)/g, "$1$2") === userName
+  )
+}
+
+export function isDeclarationItem(item: Item) {
+  return /\.(?:theorem|lemma|definition|abbrev|instance|inductive|classInductive|opaque|structure|class|axiom)$/.test(
+    item.kind,
   )
 }
 
@@ -139,12 +153,7 @@ export function align(commands: Command[], rows: Row[]) {
         return []
       }
       const syntax = cmd.items.find(
-        (item) =>
-          c.selection &&
-          contains(item, c.selection.start) &&
-          /\.(?:theorem|lemma|definition|abbrev|instance|inductive|classInductive|opaque|structure|class|axiom)$/.test(
-            item.kind,
-          ),
+        (item) => c.selection && contains(item, c.selection.start) && isDeclarationItem(item),
       )
       const candidates = inside.filter((i) => {
         const row = rows[i]

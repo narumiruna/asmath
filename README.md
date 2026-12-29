@@ -99,7 +99,7 @@ npm test --workspace pi-asmath
 npm test --workspace vscode-asmath
 ```
 
-The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep` and `OptimlibTest.PreimageTangent`. Replace the checkout path if needed:
+The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep`, `Optimlib.Problem.Robust` and `OptimlibTest.PreimageTangent`. Optimlib `a86ad69` defines `supportFunction_le_coe_iff` in `Optimlib.Convex.SupportFunction`. The tests use that module when present and `Optimlib.Problem.Robust` on earlier checkouts. Replace the checkout path if needed:
 
 ```sh
 asmath_root="$PWD"
@@ -127,14 +127,15 @@ This experiment does not change the CLI or live previews.
 
 From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
 Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,
-`Mathlib.Order.Disjoint`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
-`Mathlib.Algebra.Order.Ring.Nat` and `Mathlib.Tactic.GCongr` in that checkout first.
+`Mathlib.Order.Disjoint`, `Mathlib.Order.MinMax`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
+`Mathlib.Algebra.Order.Ring.Nat`, `Mathlib.Tactic.GCongr`,
+`Mathlib.Basic.Real.Basic` and `Mathlib.Topology.Order.LocalExtr` in that checkout first.
 Replace the checkout path as needed:
 
 ```sh
 asmath_root="$PWD"
 (cd packages/asmath-lean && lake build)
-(cd ~/src/mathlib4 && node --test "$asmath_root/packages/asmath/tests/ir.test.ts")
+(cd ~/src/mathlib4 && node --test --test-concurrency=1 "$asmath_root"/packages/asmath/tests/ir*.test.ts)
 ```
 
 The integration tests print [sample conclusions](packages/asmath-lean/Tests/Order.lean)
@@ -177,11 +178,99 @@ recover those steps. Keep the matching build artifacts, including
 
 The extractor omits the proof explanation if a branch is unsupported or the
 expanded proof exceeds 64 steps. This limit includes rule applications and
-arithmetic constraint nodes across all branches.
+arithmetic constraint nodes across all branches. Before expanding a proof,
+Lean checks its dependencies in the current file for `sorry`. A placeholder
+in a helper prevents a proof explanation even if substitution would discard
+that argument. An unrelated draft does not block a complete proof.
+
+### Compare a file with Lean's declaration inventory
+
+For [real-valued minimizers](packages/asmath-lean/Tests/Minimum.lean), the extractor
+can now explain **why the values are equal**, not that the points are equal.
+Lean checks that the two hypotheses describe minimizers over the same set. It
+checks each use of minimality against the other point's membership and traces
+both inequalities into antisymmetry. A proof that uses an equality hypothesis
+instead gets a different explanation. An unrecognized proof can still yield a
+statement. This experiment does not cover arbitrary optimization problems.
+
+After the build above, run this diagnostic from the AsMath root. Use a trusted
+Optimlib checkout with its imports built. The example was tested at Optimlib
+`a86ad69` with Mathlib `a75e65f` and Lean `4.38.0-rc2`:
+
+```sh
+node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.lean
+```
+
+The pilot requires the inventory and the extractor to resolve the same module.
+It pairs explicit `theorem`, `lemma` and theorem-valued `instance` declarations
+with extractor results by source blob, command, full name and UTF-16 selection.
+The selection must match the parsed name (or the `instance` keyword for an
+anonymous instance), even inside `open … in` or `set_option … in`.
+Two theorems cannot claim the same identifier. Lean identifies the parent
+structure of each projection so the pilot can list projections separately.
+If a projection matches `theorem` or `lemma` syntax, the pilot reports the
+conflict instead of accepting it as a source theorem. The `unlocated` list
+records theorem constants without a source selection, including results that
+the compiler generates. They do not count as source theorems. If the pilot
+cannot match the parsed declaration name to one checked constant, it reports
+the missing selection as an issue. It also flags missing declaration syntax
+and selections outside the declaration body. The inventory must confirm that
+each matched theorem or projection is a proof and that its source is complete.
+Missing status flags or flags that contradict a placeholder, guard or unfinished
+declaration are errors. Tool and alignment errors give a nonzero exit status.
+
+To inspect generated duals, run this example from the AsMath root:
+
+```sh
+node packages/asmath/tools/lean-pilot.ts ~/src/mathlib4 Mathlib/Order/MinMax.lean
+```
+
+For `@[to_dual]`, the inventory checks Lean's binder at the attribute and
+its parent declaration. The pilot pairs the target with its own proof evidence
+in `generated`. For example, `max_idem` is written in the source and `min_idem`
+is generated. A shared position does not make a private helper the target.
+At Mathlib `a75e65f`, this file has 31 source declarations, 29 generated duals
+and eight internal proofs. The extractor can process modules that do not import
+`Real`; it does not apply the minimizer rule there.
+
+`unsupported` and `null` are translation gaps, not collection failures. In one
+local run with two Lean threads, the Optimlib example took 6.9 seconds including
+the independent inventory. It explained one of ten theorems. The MinMax example
+checks identity, not complete explanations. Neither test changes live previews.
+
+The underlying `extractFile(input, file, project, expectedModule?)` uses the
+project's module identity but elaborates the supplied text, including unsaved
+edits. The optional fourth argument checks the returned module against the
+expected name. The file response (schema 2) includes the file and input
+identifier. Each row has an `incomplete` flag. A local definition that depends
+on `sorry` sets this flag on theorems that use it. The extractor can retain
+their conclusions, but the pilot reports an issue instead of counting them as
+checked. A complete theorem with an unsupported proof has `incomplete: false`.
+Without arguments, `asmath-order` still reads stdin as `Input.lean` and prints a
+JSON array.
+
+### Compare unsaved proofs with the offline extractor
+
+This optional test loads a **native plugin** into a dedicated Lean server and
+its workers. Use only trusted code and build artifacts. It requires Linux x64,
+Bubblewrap (`bwrap`), Elan, Lean `4.38.0-rc2`, and the built Mathlib checkout
+above. It does not install the plugin or enable it in any preview.
+
+```sh
+asmath_root="$PWD"
+(cd packages/asmath-lean && lake build asmath-order AsMath:shared)
+(cd ~/src/mathlib4 && LEAN_NUM_THREADS=2 node "$asmath_root/packages/asmath-lean/Tests/Server.mts" --trusted)
+```
+
+The server runs with read-only project files and no network. The test changes
+in-memory text, not the files on disk. It checks that changing only the proof
+changes the explanation, rejects stale or incomplete evidence, and records
+30 warm edits. It closes the server before running the offline comparisons.
+The JSON timings end at the rendered strings, not at a visible UI update.
 
 ## Replay trusted Lean sources
 
-Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `1dc357b` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.
+Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `a86ad69` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.
 
 Run from the AsMath root. Choose a new output directory for each candidate. Explicit file paths are relative to the source repository and restrict the run to a diagnostic sample. Use `--project` only to sample a dependency of that Lake project.
 
@@ -204,7 +293,7 @@ for repo in ~/src/optimlib ~/src/mathlib4; do
 done
 ```
 
-Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts, including Lean query failures, stay under `.pending` for retry. An unsupported translation alone does not trigger a retry. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and AsMath runtime files. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
+Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts, including Lean query failures, stay under `.pending` for retry. An unsupported translation alone does not trigger a retry. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and AsMath runtime files. It also fingerprints the experiment's Lean sources, build configuration, local Lean artifacts and executable when present. Building the extractor invalidates a replay started without it. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
 
 Each result file records a source path, Lean commands and constants, article rows, and pairing or rendering issues. Within a file, a pairing includes the command index, full Lean name or anonymous example ordinal, source selection, syntax kind and proof status. A link can have a range or kind mismatch. Inspect both the file and row diagnostics. A shard exit status of zero only means collection succeeded. A merged run exits nonzero for detected gaps, unmatched items or tool errors. Generated declarations and compiler helpers can require manual classification. Even a clean report leaves the articles **unreviewed**: neither rendering nor Lean checking establishes the accuracy of the English.
 

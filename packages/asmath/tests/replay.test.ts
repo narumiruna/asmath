@@ -1,7 +1,18 @@
 import assert from "node:assert/strict"
-import { copyFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { hash } from "node:crypto"
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import test from "node:test"
 import { createDocument, type DocumentState } from "asmath/document"
 import { LeanClient } from "../src/lean.ts"
@@ -9,6 +20,7 @@ import { type Declaration, parseSource } from "../src/source.ts"
 import {
   buildStamp,
   checkImports,
+  extractorRuntime,
   type Manifest,
   merge,
   openRun,
@@ -120,6 +132,65 @@ test("a timed-out optional hover cannot publish the fallback as a successful col
   assert.equal(rows[0].name, "one")
   assert.equal(doc.hadQueryFailure, true)
   assert.match(errors[0], /Lean query failed/)
+})
+
+test("the extractor pin tracks implementation, Lake inputs and local Lean artifacts", (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "asmath-extractor-")))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pin = () => extractorRuntime(dir)
+  const write = (file: string, value: string) => {
+    const path = join(dir, file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, value)
+  }
+  const inputs = [
+    "Main.lean",
+    "AsMath.lean",
+    "AsMath/Sub/Order.lean",
+    "lakefile.toml",
+    "lake-manifest.json",
+    "lean-toolchain",
+    ".lake/build/lib/lean/AsMath/Order.olean",
+    ".lake/build/lib/lean/AsMath/Order.olean.private",
+  ]
+  for (const file of inputs) write(file, "old")
+  const before = pin()
+  for (const file of inputs) {
+    write(file, "new")
+    assert.notDeepEqual(pin(), before, file)
+    write(file, "old")
+    assert.deepEqual(pin(), before, file)
+  }
+  write("Tests/Order.lean", "fixture")
+  write(".lake/build/lib/lean/AsMath/Order.trace", "trace")
+  assert.deepEqual(pin(), before)
+})
+
+test("the extractor pin detects installation, replacement, edits and removal of the binary", (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "asmath-executable-")))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const digest = () => extractorRuntime(dir).executable
+  assert.equal(digest(), null)
+  const exe = join(dir, ".lake/build/bin/asmath-order")
+  mkdirSync(dirname(exe), { recursive: true })
+  const bytes = Buffer.alloc((1 << 20) + 1)
+  writeFileSync(exe, bytes)
+  utimesSync(exe, 1, 1)
+  const first = digest()
+  assert.equal(first, hash("sha256", bytes))
+  assert.equal(digest(), first)
+
+  // Same size and mtime; the only byte that changed is beyond the first chunk.
+  bytes[bytes.length - 1] = 1
+  writeFileSync(`${exe}.new`, bytes)
+  utimesSync(`${exe}.new`, 1, 1)
+  renameSync(`${exe}.new`, exe)
+  assert.equal(digest(), hash("sha256", bytes))
+  bytes[0] = 2
+  writeFileSync(exe, bytes)
+  assert.equal(digest(), hash("sha256", bytes))
+  rmSync(exe)
+  assert.equal(digest(), null)
 })
 
 test("a changed import or rebuilt module invalidates the run, not an unrelated draft", (t) => {

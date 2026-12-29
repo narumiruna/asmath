@@ -3,6 +3,7 @@ defaultTargets = ["asmath-order"]
 
 [[lean_lib]]
 name = "AsMath"
+globs = ["AsMath", "AsMath.Server"]
 
 [[lean_exe]]
 name = "asmath-order"
