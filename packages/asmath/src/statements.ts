@@ -10,6 +10,7 @@ import {
   fresh,
   isCondition,
   minimizer,
+  nonemptyReceiver,
   refers,
   resolvedDefinition,
   type Statement,
@@ -73,13 +74,12 @@ function formatter(stmt: Statement) {
   const used = new Set(stmt.bindings.map((b) => b.name))
   function show(e: Expr, nested = false): string {
     const group = (text: string) => (nested ? `(${text})` : text)
-    if (e.kind === "raw") return render(e.tokens)
+    if (e.kind === "raw") return render(e.grouped ? [{ open: "(", args: e.tokens }] : e.tokens)
     if (e.kind === "ref") {
       if (builtin(e, "EReal")) return "\\overline{\\mathbb{R}}"
       if (builtin(e, "Set.univ")) return "\\text{the whole space}"
-      const nonempty = e.name.match(/^([\p{L}_][\p{L}\d_']*)\.Nonempty$/u)
-      if (nonempty && !e.definition && !e.binding)
-        return group(`${symbol(e.receiver?.name ?? nonempty[1])} \\ne \\emptyset`)
+      const set = nonemptyReceiver(e)
+      if (set) return group(`${symbol(set.name)} \\ne \\emptyset`)
       if (e.receiver) return symbol(e.receiver.name + e.name.slice(e.name.indexOf(".")))
       return symbol(e.binding?.name ?? e.name)
     }
@@ -96,22 +96,20 @@ function formatter(stmt: Statement) {
       return group(`${join(e.left)} ${op} ${join(e.right)}`)
     }
     if (e.kind === "binder") {
-      const x = symbol(e.variable.name)
-      let domain = e.variable.type
+      let index = quantified(e.variable, show)
       let body = e.body
       if (
         e.op === "∀" &&
-        !e.variable.restricted &&
+        !e.variable.type &&
         body.kind === "binary" &&
         ["→", "->"].includes(body.op) &&
         body.left.kind === "binary" &&
         body.left.op === "∈" &&
         refers(body.left.left, e.variable)
       ) {
-        domain = body.left.right
+        index = `${index} \\in ${show(body.left.right)}`
         body = body.right
       }
-      const index = domain ? `${x} \\in ${show(domain)}` : x
       if (e.op === "setOf") return tex`\left\{${index}\mid ${show(body)}\right\}`
       if (e.op === "⨅" || e.op === "⨆")
         return `${e.op === "⨅" ? "\\inf" : "\\sup"}_{${index}} ${show(body)}`
@@ -146,12 +144,34 @@ function formatter(stmt: Statement) {
 }
 
 type Format = ReturnType<typeof formatter>
+
+function quantified(variable: Binding, show: Format): string {
+  const name = symbol(variable.name)
+  if (!variable.type) return name
+  if (variable.restricted) return `${name} \\in ${show(variable.type)}`
+  return typed(name, variable.type, show)
+}
+
+function knownDomain(type: Expr) {
+  if (type.kind === "apply") return builtin(type.head, "ContinuousMap") || builtin(type.head, "Fin")
+  if (type.kind !== "ref") return false
+  if (type.binding?.type) {
+    const t = type.binding.type
+    return universe(t) || (type.binding.notation && t.kind === "apply" && builtin(t.head, "Set"))
+  }
+  return (
+    builtin(type, type.name) &&
+    /^(?:ℕ|ℤ|ℚ|ℝ|ℂ|ℝ≥0∞?|Nat|Int|Rat|Real|Complex|EReal|NNReal|ENNReal)$/.test(type.name)
+  )
+}
+
 function typed(names: string, type: Expr, show: Format) {
   if (universe(type)) return `${names} \\text{ (a set)}`
   if (type.kind === "apply" && builtin(type.head, "Set") && type.args.length === 1)
     return `${names} \\subseteq ${show(type.args[0])}`
-  if (type.kind === "binary" && ["→", "->"].includes(type.op)) return `${names} : ${show(type)}`
-  return `${names} \\in ${show(type)}`
+  // An unrecognized type can be a proposition. A type annotation is neutral;
+  // membership would turn a proof parameter into an element of a set.
+  return `${names} ${knownDomain(type) ? "\\in" : ":"} ${show(type)}`
 }
 
 const spaces = new Map(
@@ -318,13 +338,9 @@ function record(stmt: Statement, show: Format): Block[] {
   for (const condition of conditions) {
     if (condition.kind === "binder" && condition.op === "∀") {
       const { variable, body } = condition
-      const x = variable.type
-        ? typed(symbol(variable.name), variable.type, show)
-        : symbol(variable.name)
+      const x = quantified(variable, show)
       if (body.kind === "binder" && body.op === "∃") {
-        const y = body.variable.type
-          ? typed(symbol(body.variable.name), body.variable.type, show)
-          : symbol(body.variable.name)
+        const y = quantified(body.variable, show)
         blocks.push(paragraph`For every ${x}, there is some ${y} such that ${show(body.body)}.`)
         continue
       }

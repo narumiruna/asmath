@@ -188,6 +188,37 @@ example : (x + 1 : ℝ) ∈ best (fun x => x ^ 2) Set.univ := by sorry`)
   }
 })
 
+test("an alias keeps the call when a projected global would be captured", () => {
+  const [, , unsafe, safe] = parseSource(`def p : Nat × Nat := (0, 1)
+def SameFirst (q : Nat × Nat) : Prop := q.1 = p.1
+abbrev FirstZero (p : Nat × Nat) : Prop := SameFirst p
+abbrev SameAsGlobal (r : Nat × Nat) : Prop := SameFirst r`)
+  assert.match(text(unsafe), /SameFirst\}\(p\)/)
+  assert.match(text(safe), /\{r\}_\{1\} = \{p\}_\{1\}/)
+})
+
+test("only applied set predicates and known set projections mean nonemptiness", () => {
+  const [predicate, , other, set] = parseSource(`def hasPoints : Set Nat → Prop := Set.Nonempty
+structure Bag where
+  Nonempty : Prop
+example (s : Bag) : s.Nonempty = (s).Nonempty := rfl
+example (s : Set Nat) : (s).Nonempty = Set.Nonempty s := rfl`)
+  assert.match(text(predicate), /:= \\text\{Set.Nonempty\}/)
+  assert.match(text(other), /s\.Nonempty/)
+  assert.doesNotMatch(text(other), /emptyset/)
+  const [unknown] = parseSource("example (n : Nat) (h : Even n) : Even n := h")
+  assert.doesNotMatch(text(unknown), /h \\in/)
+  assert.match(text(set), /\(s \\ne \\emptyset\) = \(s \\ne \\emptyset\)/)
+})
+
+test("grouping a negation does not change an assumption into a typed object", () => {
+  for (const condition of ["¬ P", "(¬ P)", "((¬ P))"]) {
+    const [d] = parseSource(`example (P : Prop) (h : ${condition}) : ¬ P := h`)
+    assert.match(text(d), /Suppose that .*\\neg P/)
+    assert.doesNotMatch(text(d), /h \\in/)
+  }
+})
+
 test("conditional branches are not function arguments", () => {
   const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
   const value = declaration(d)?.content

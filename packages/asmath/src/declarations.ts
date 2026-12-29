@@ -25,7 +25,7 @@ export type Expr =
   | { kind: "apply"; head: Reference; args: Expr[] }
   | { kind: "binary"; op: string; left: Expr; right: Expr }
   | { kind: "binder"; op: string; variable: Binding; body: Expr }
-  | { kind: "raw"; tokens: Part[]; reason: "unsupported" }
+  | { kind: "raw"; tokens: Part[]; grouped?: boolean; reason: "unsupported" }
 
 type Field = NonNullable<Declaration["fields"]>[number]
 type Content =
@@ -89,6 +89,20 @@ function raw(tokens: Part[], scope: Scope): Expr {
   return { kind: "raw", tokens, reason: "unsupported" }
 }
 
+function setType(e?: Expr) {
+  return e?.kind === "apply" && builtin(e.head, "Set") && e.args.length === 1
+}
+
+export function nonemptyReceiver(e: Expr) {
+  if (
+    e.kind === "ref" &&
+    e.receiver &&
+    e.name.slice(e.name.indexOf(".")) === ".Nonempty" &&
+    setType(e.receiver.type)
+  )
+    return e.receiver
+}
+
 function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   const [first] = xs
   if (depth > 80 || !first) return raw(xs, scope)
@@ -104,7 +118,7 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
         return raw(xs, scope)
       const inner = parse(first.args)
       // Only structured expressions can recover grouping from precedence.
-      return inner.kind === "raw" ? { ...inner, tokens: xs } : inner
+      return inner.kind === "raw" ? { ...inner, grouped: true } : inner
     }
     if (first.open === "{" && first.args.includes("|")) return parse(["setOf", ...first.args])
   }
@@ -156,12 +170,19 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
       }
   }
   if (xs.length === 3 && xs[1] === "." && xs[2] === "Nonempty") {
-    return { kind: "apply", head: reference(scope, "Set.Nonempty"), args: [parse([first])] }
+    const receiver = parse([first])
+    if (
+      (receiver.kind === "ref" && setType(receiver.binding?.type)) ||
+      (receiver.kind === "binder" && receiver.op === "setOf") ||
+      (receiver.kind === "apply" && /^Set\s/.test(receiver.head.definition?.conclusion ?? ""))
+    )
+      return { kind: "apply", head: reference(scope, "Set.Nonempty"), args: [receiver] }
+    return raw(xs, scope)
   }
   if (
     typeof first !== "string" ||
     (xs.length > 1 && !identifier.test(first)) ||
-    !xs.every((x) => typeof x !== "string" || identifier.test(x) || /^(?:\d+|⊤|⊥|∅)$/.test(x))
+    !xs.every((x) => typeof x !== "string" || identifier.test(x) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x))
   )
     return raw(xs, scope)
   const head = reference(scope, first)
@@ -190,8 +211,10 @@ export function isCondition(e?: Expr): boolean {
     return builtin(type, "Prop")
   }
   if (head.definition) return head.definition.conclusion === "Prop"
+  if (head.receiver) return !!nonemptyReceiver(e)
+  if (e.kind === "ref") return builtin(e, "True") || builtin(e, "False")
   // An unknown type may carry data (for example ContinuousMap). Keep its binder.
-  return /^(?:True|False|Is(?:Compact|Closed|Open|Connected|Bounded|Preconnected|LocallyClosed|(?:Local)?(?:Min|Max)(?:On|At))|Continuous(?:On|At|WithinAt)?|(?:Strong)?Convex(?:On)?|(?:Lower|Upper)Semicontinuous(?:On)?|Differentiable(?:On|At)?|HasFDerivAt|Lipschitz(?:On)?With|Tendsto|(?:.+\.)?Nonempty)$/.test(
+  return /^(?:True|False|Is(?:Compact|Closed|Open|Connected|Bounded|Preconnected|LocallyClosed|(?:Local)?(?:Min|Max)(?:On|At))|Continuous(?:On|At|WithinAt)?|(?:Strong)?Convex(?:On)?|(?:Lower|Upper)Semicontinuous(?:On)?|Differentiable(?:On|At)?|HasFDerivAt|Lipschitz(?:On)?With|Tendsto|Not|(?:Set\.)?Nonempty)$/.test(
     head.name,
   )
 }
@@ -391,7 +414,7 @@ function substitute(expr: Expr, env: Map<Binding, Reference>, used: Set<string>)
         return { ...expr, receiver }
       }
       if (!expr.binding) {
-        if (used.has(expr.name)) throw Error("Shadowed constant")
+        if (used.has(expr.name.split(".")[0])) throw Error("Shadowed constant")
         return expr
       }
       const replacement = env.get(expr.binding)
