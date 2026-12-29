@@ -58,6 +58,14 @@ export async function fileToMarkdown(input: string): Promise<string> {
       } else {
         if (entry.doc) parts.push(entry.doc)
         if (assumptions.length) parts.push(`Let ${assumptions.map((a) => `$${a}$`).join(", ")}.`)
+        if (display?.includes("K_{") && entry.signature.includes("secondOrderCone")) {
+          parts.push(
+            String.raw`Define the second-order cone by $K_{E} = \{(t,u)\in\mathbb R\times E\mid \lVert u\rVert\le t\}$ for a real inner product space $E$.`,
+          )
+        }
+        if (display?.includes("\\Pi_{")) {
+          parts.push(String.raw`Let $\Pi_{K}$ denote the metric projection onto $K$.`)
+        }
         parts.push(display ? markdown({ display }) : "*Declaration unavailable.*")
       }
 
