@@ -2,7 +2,7 @@ import { firstApplication, samePosition, symbol } from "./evidence.ts"
 import { comparison, same } from "./inference.ts"
 import { type Part, parts, render } from "./math.ts"
 import type { Block } from "./paper.ts"
-import type { Declaration } from "./source.ts"
+import { ambiguousName, type Declaration, resolveName } from "./source.ts"
 import type { Trace } from "./trace.ts"
 
 // Lean can print a coercion to a function as (P i) u where the source says
@@ -32,8 +32,32 @@ function applications(xs: Part[]): Part[] {
 function input(xs: Part[], value: Part[]) {
   // An image has an unparenthesized right operand. Otherwise insist on
   // application to a single final argument, not replacement under a binder.
-  if (xs[1] === "'" && xs[2] === "'" && same(xs.slice(3), value)) return xs.slice(0, 3)
+  if (xs[1] === "'" && xs[2] === "'") return same(xs.slice(3), value) ? xs.slice(0, 3) : undefined
   if (same(xs.slice(-1), value)) return xs.slice(0, -1)
+}
+
+// An unsaved file can define its own Optimlib.optimalValue or minimizers.
+// Keep plain congruence unless both uses resolve to the imported operator and
+// one side of the checked equality establishes the objective's set domain.
+function optimization(t: Trace, d: Declaration, fn: Part[], sets: Part[][]) {
+  if (fn.length !== 2) return
+  const [op, f] = fn.map(String)
+  const domain = t.before.facts.get(f)?.match(/^(\S+) → ℝ$/)?.[1]
+  if (!domain || t.provenance?.symbols?.filter((r) => r.text === op).length !== 2) return
+  const name = ["Optimlib.optimalValue", "Optimlib.minimizers"].find((n) => symbol(t, op, n))
+  if (!name || [op, `_root_.${name}`].some((n) => resolveName(d, n) || ambiguousName(d, n))) return
+  const typed = sets.some(([head, ...args]) => {
+    if (typeof head !== "string") return false
+    const type = `Set ${domain}`
+    if (t.before.facts.has(head)) return !args.length && t.before.facts.get(head) === type
+    const set = resolveName(d, head)
+    return (
+      set?.kind === "def" &&
+      set.conclusion === type &&
+      symbol(t, head, [set.namespace, set.name].filter(Boolean).join("."))
+    )
+  })
+  return typed ? name : undefined
 }
 
 export function substitution(t: Trace, d: Declaration): Block[] | undefined {
@@ -90,6 +114,7 @@ export function substitution(t: Trace, d: Declaration): Block[] | undefined {
     { display: `${render(a)} = ${render(b)}.` },
   ]
   const [operator, f] = fn.map(String)
+  const operation = optimization(t, d, fn, [a, b])
   if (image) {
     blocks.push({
       paragraph: [
@@ -98,7 +123,7 @@ export function substitution(t: Trace, d: Declaration): Block[] | undefined {
         " on both sides gives exactly the same set of values.",
       ],
     })
-  } else if (fn.length === 2 && symbol(t, operator, "Optimlib.optimalValue")) {
+  } else if (operation === "Optimlib.optimalValue") {
     blocks.push({
       paragraph: [
         "The two feasible sets therefore give the same values of ",
@@ -106,7 +131,7 @@ export function substitution(t: Trace, d: Declaration): Block[] | undefined {
         ". Their infima agree, whether or not they are attained.",
       ],
     })
-  } else if (fn.length === 2 && symbol(t, operator, "Optimlib.minimizers")) {
+  } else if (operation === "Optimlib.minimizers") {
     blocks.push({
       paragraph: [
         "Both feasibility and the comparison of ",

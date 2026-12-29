@@ -90,6 +90,77 @@ test("a reflexive result cannot replace missing, truncated, swapped or stale evi
   }
 })
 
+async function localRewrite(binders: string[], eq: string, op: string, shadow = "", typed = false) {
+  const parameters = typed ? "(f : ℕ → ℝ) (s : Set ℕ)" : "(f s : Nat)"
+  const prefix = shadow
+    ? `namespace Optimlib\ndef ${shadow} ${parameters} : Nat := ${typed ? "0" : "f + s"}\nend Optimlib\n`
+    : ""
+  const [a, b] = eq.split(" = ")
+  const target = `${op} ${a} = ${op} ${b}`
+  const context = [...binders, `h : ${eq}`]
+  const d = parseSource(`${prefix}example (${context.join(") (")}) : ${target} := by rw [h]`).at(
+    -1,
+  )!
+  const [step] = d.steps
+  const goal = (s: string) => `${context.join("\n")}\n⊢ ${s}`
+  const name = `Optimlib.${shadow}`
+  const trace = await traceProof(
+    d,
+    {
+      async goals(p) {
+        if (p === step.end) return []
+        return [goal(p === step.start ? target : `${op} ${b} = ${op} ${b}`)]
+      },
+      async termGoal(start) {
+        const end = { ...start, character: start.character + 1 }
+        return { goal: goal(eq), range: { start, end } }
+      },
+      async hoverInfo(start) {
+        if (!shadow) return null
+        const end = { ...start, character: start.character + name.length }
+        return {
+          contents: { value: `\`\`\`lean\n${name} ${parameters} : Nat\n\`\`\`` },
+          range: { start, end },
+        }
+      },
+    },
+    1,
+  )
+  if (shadow)
+    assert.deepEqual(
+      trace[0].provenance?.symbols?.map((r) => r.name),
+      [name, name],
+    )
+  return compose(trace, d)
+}
+
+test("taking images applies directly to an equality of sets", async () => {
+  const blocks = await localRewrite(["S T : Set ℕ", "f : ℕ → ℕ"], "S = T", "f ''")
+  assert.deepEqual(blocks[1], { display: "S = T." })
+  assert.match(JSON.stringify(blocks), /Taking the image under .*"f"/)
+})
+
+test("rewriting an index inside an image must preserve the set family or leave a gap", async () => {
+  const blocks = await localRewrite(["a b : ℕ", "S : ℕ → Set ℕ", "f : ℕ → ℕ"], "a = b", "f '' S")
+  if (!blocks.some((b) => "missing" in b)) {
+    const output = JSON.stringify(blocks)
+    assert.match(output, /\bS\b/)
+    assert.match(output, /\bf\b/)
+  }
+})
+
+test("qualified hovers for same-buffer definitions do not justify optimization claims", async () => {
+  for (const name of ["optimalValue", "minimizers"]) {
+    for (const typed of [false, true]) {
+      const binders = typed ? ["f : ℕ → ℝ", "a b : Set ℕ"] : ["f a b : Nat"]
+      const blocks = await localRewrite(binders, "a = b", `Optimlib.${name} f`, name, typed)
+      const output = JSON.stringify(blocks)
+      assert.doesNotMatch(output, /infim|feasib|attained|points minimize/i)
+      assert.match(output, /Applying .*equal arguments/)
+    }
+  }
+})
+
 function expansion(first = "a") {
   const eq = `c * b + ${first} * d = z - ${first} * c`
   const target = `(${first} + b) * (c + d) = z + b * d`
