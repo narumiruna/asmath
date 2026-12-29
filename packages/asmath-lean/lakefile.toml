@@ -1,0 +1,10 @@
+name = "asmath-lean"
+defaultTargets = ["asmath-order"]
+
+[[lean_lib]]
+name = "AsMath"
+
+[[lean_exe]]
+name = "asmath-order"
+root = "Main"
+supportInterpreter = true
