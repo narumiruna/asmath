@@ -72,13 +72,14 @@ private partial def collectItems (map : FileMap) (stx : Syntax) (items : Array I
   let mut items := items
   if stx.isOfKind ``Parser.Command.declaration then
     if let some item := item? map stx[1] then items := items.push item
-  if stx.getKind ∈ placeholders || stx.getKind ∈ guards || stx.getKind ∈ [``Parser.Term.letDecl,
+  if stx.getKind ∈ placeholders || stx.getKind ∈ guards || stx.getKind ∈ [`lemma, ``Parser.Term.letDecl,
       ``Parser.Term.letRecDecl, ``Parser.Term.sufficesDecl, `Lean.Parser.Tactic.obtain] then
     if let some item := item? map stx then items := items.push item
   return stx.getArgs.foldl (fun acc child => collectItems map child acc) items
 
 -- The parsed name survives even when the elaborator omits a declaration range.
-private def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
+private partial def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
+  if stx.isOfKind ``Parser.Command.«in» then return ← identifier? map stx[2]
   -- Mathlib’s `lemma` uses the same declaration group before macro expansion.
   guard (stx.isOfKind ``Parser.Command.declaration || stx.isOfKind `lemma)
   let ref := Elab.getDeclarationSelectionRef stx[1]

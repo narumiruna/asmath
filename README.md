@@ -199,9 +199,10 @@ node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.l
 ```
 
 The JSON report pairs explicit `theorem` and `lemma` declarations with extractor
-results by source blob, command, full name and UTF-16 selection. Two theorems
-cannot claim the same identifier. Lean identifies the parent structure of each
-projection so the pilot can list these separately from source theorems.
+results by source blob, command, full name and UTF-16 selection. Each selection
+must match the parsed theorem name, even inside `open … in` or `set_option … in`.
+Two theorems cannot claim the same identifier. Lean identifies the parent
+structure of each projection so the pilot can list projections separately.
 If a projection matches `theorem` or `lemma` syntax, the pilot reports the
 conflict instead of accepting it as a source theorem. The `unlocated` list
 records theorem constants without a source selection, including results that

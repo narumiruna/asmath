@@ -56,6 +56,24 @@ end B`
   assert.equal(existsSync(file), false)
 })
 
+test("a wrapped Mathlib lemma keeps its own name and selection", { skip }, () => {
+  const input = `import Mathlib.Basic.Real.Basic
+open Classical in
+lemma wrapped : True := True.intro`
+  const file = resolve(project, "AsMathWrapped.lean")
+  const { rows } = extractFile(input, file, project)
+  const { commands, errors } = inventory(input, file, project)
+  assert.deepEqual(errors, [])
+  const report = alignTheorems(commands, rows)
+  assert.deepEqual(report.issues, [])
+  assert.equal(report.theorems.length, 1)
+  assert.deepEqual(report.theorems[0].id, {
+    commandIndex: 1,
+    fullName: "wrapped",
+    selection: { start: { line: 2, character: 6 }, end: { line: 2, character: 13 } },
+  })
+})
+
 test("the same minimum equality can have different proofs or no supported explanation", {
   skip,
 }, () => {

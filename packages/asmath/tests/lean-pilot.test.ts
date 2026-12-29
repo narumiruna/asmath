@@ -237,3 +237,20 @@ test("two theorem commands cannot claim the same identifier under different name
   assert.ok(report.theorems.every((theorem) => "reason" in theorem && !("ir" in theorem)))
   assert.ok(report.issues.length)
 })
+
+test("a wrapped theorem requires an exact match with its parsed identifier", () => {
+  const wrapped = { ...command, kind: "Lean.Parser.Command.in" }
+  const { rows } = decode()
+  const valid = alignTheorems([wrapped], rows)
+  assert.deepEqual(valid.issues, [])
+  assert.ok(valid.theorems.some((theorem) => theorem.id.fullName === name && "ir" in theorem))
+
+  const whole = { ...wrapped, declarations: [{ ...command.declarations[0], selection: range }] }
+  for (const report of [
+    alignTheorems([whole], [{ ...rows[0], selection: range }]),
+    alignTheorems([{ ...wrapped, identifier: undefined }], rows),
+  ]) {
+    assert.ok(report.issues.some((issue) => issue.includes(name)))
+    assert.ok(report.theorems.every((theorem) => !("ir" in theorem)))
+  }
+})

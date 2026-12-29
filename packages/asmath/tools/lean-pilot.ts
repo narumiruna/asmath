@@ -22,13 +22,10 @@ function location({ start }: Range) {
 
 // A structure and its constructor can share a selection. Only the inductive
 // declaration owns the fields, and Lean supplies the projection's parent.
-function outerDeclaration(cmd: Command) {
+function outerDeclaration(cmd: Command, syntax: Command["items"]) {
   const { identifier } = cmd
   if (!identifier || !encloses(cmd, identifier)) return
-  const items =
-    cmd.kind === "lemma"
-      ? [cmd]
-      : cmd.items.filter((i) => isDeclarationItem(i) && encloses(cmd, i) && encloses(i, identifier))
+  const items = syntax.filter((i) => encloses(cmd, i) && encloses(i, identifier))
   if (items.length !== 1) return
   const [item] = items
   const structure = item.kind === "Lean.Parser.Command.structure"
@@ -57,12 +54,15 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const unlocated: { commandIndex: number; fullName: string }[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
     const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
-    const outer = outerDeclaration(cmd)
-    // Mathlib's `lemma` is a command macro, not a Lean declaration item.
-    const items =
+    // Mathlib's `lemma` is a command macro, including inside `open … in`.
+    const syntax =
       cmd.kind === "lemma"
         ? [cmd]
-        : cmd.items.filter((item) => item.kind === "Lean.Parser.Command.theorem")
+        : cmd.items.filter((item) => item.kind === "lemma" || isDeclarationItem(item))
+    const outer = outerDeclaration(cmd, syntax)
+    const items = syntax.filter(
+      (item) => item.kind === "lemma" || item.kind === "Lean.Parser.Command.theorem",
+    )
     for (const c of constants) {
       const range = c.selection
       if (!range) {
@@ -99,11 +99,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
         return fail("missing or ambiguous declaration")
       if (c.projectionOf !== undefined) return fail("projection in theorem syntax")
       if (selections.get(location(c.selection))?.length !== 1) return fail("duplicate selection")
-      if (
-        (cmd.kind === "Lean.Parser.Command.declaration" || cmd.kind === "lemma") &&
-        outer?.owner !== c
-      )
-        return fail("wrong declaration identifier")
+      if (outer?.owner !== c) return fail("wrong declaration identifier")
       if (items.filter((it) => c.selection && encloses(it, c.selection)).length !== 1)
         return fail("ambiguous source")
       if (c.sorry || cmd.sorry || cmd.failed || cmd.guarded || c.proof !== true)

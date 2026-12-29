@@ -47,6 +47,28 @@ end X`
   assert.equal(local.declarations[0].proof, false)
 })
 
+test("Lean selects the inner theorem name through single and nested command wrappers", () => {
+  const { commands, errors } = inventory(`open Classical in
+theorem opened : True := by trivial
+set_option pp.all true in
+open Classical in
+theorem nestedProof : True := by trivial`)
+  assert.deepEqual(errors, [])
+  const [opened, nested] = commands
+  for (const [command, name, line] of [
+    [opened, "opened", 1],
+    [nested, "nestedProof", 4],
+  ] as const) {
+    const [decl] = command.declarations
+    assert.equal(decl.userName, name)
+    assert.deepEqual(decl.selection, {
+      start: { line, character: 8 },
+      end: { line, character: 8 + name.length },
+    })
+    assert.deepEqual(command.identifier, decl.selection)
+  }
+})
+
 test("Lean distinguishes proofs from predicates and data using the completed declaration type", () => {
   const { commands, errors } = inventory(`def h := True.intro
 def P : Prop := True
