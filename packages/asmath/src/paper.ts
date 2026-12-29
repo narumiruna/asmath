@@ -17,7 +17,7 @@ import {
   unvisited,
 } from "./inference.ts"
 import { infimumProof } from "./infimum.ts"
-import { customImage, formula, relation, render } from "./math.ts"
+import { customOperator, formula, relation, render } from "./math.ts"
 import { competingPoints, minimumArgument, squareMinimum, sublevelWitness } from "./minima.ts"
 import { newtonArgument } from "./newton.ts"
 import { orderCases } from "./order.ts"
@@ -680,7 +680,7 @@ export function compose(trace: Trace[], d?: Declaration): Block[] {
   const p = new Passage()
   try {
     if (d) {
-      if (customImage(d) && trace.length) {
+      if (customOperator(d) && trace.length) {
         p.missing(trace[0])
         return p.blocks
       }

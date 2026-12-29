@@ -108,7 +108,78 @@ function rules(t: Trace, ...items: (string | [string, string])[]) {
   return !refs.length
 }
 
-function argument(t: Trace, source: string, orders: Set<string>): Block[] | undefined {
+function imported(d: Declaration, facts: Facts, key: string) {
+  return !facts.has(key.split(".")[0]) && !ambiguousName(d, key) && !resolveName(d, key)
+}
+
+// A root declaration in this file can have exactly the expected Lean name.
+// Check its sole field, including the direction of every comparison.
+function atomicClass(
+  d: Declaration,
+  facts: Facts,
+  key: "IsAtomic" | "IsStronglyAtomic" | "IsStronglyCoatomic",
+) {
+  if (facts.has(key) || ambiguousName(d, key)) return false
+  const cls = resolveName(d, key)
+  if (!cls) return true
+  if (
+    cls.namespace ||
+    cls.name !== key ||
+    cls.kind !== "class" ||
+    cls.conclusion !== "Prop" ||
+    cls.parents?.length ||
+    cls.fields?.length !== 1 ||
+    cls.context.some(shadowing)
+  )
+    return false
+  const [carrier, ...parameters] = declaration(cls)?.bindings ?? []
+  const type = carrier?.name
+  if (
+    !carrier?.explicit ||
+    !name(type) ||
+    !carrier.type ||
+    !["Type", "Type*"].includes(sourceType(carrier.type, facts) ?? "")
+  )
+    return false
+  const instances = parameters.map((b) => b.instance && b.type && sourceType(b.type, facts))
+  const field = parts(cls.fields[0].type)
+  if (key === "IsAtomic") {
+    const b = field[1]
+    const a = field[10]
+    return (
+      instances.at(-1) === `OrderBot ${type}` &&
+      (instances.length === 1 ||
+        (instances.length === 2 && instances[0] === `PartialOrder ${type}`)) &&
+      !parameters.some((b) => b.name === "IsAtom") &&
+      standardAtom(cls, facts) &&
+      resolveName(cls, "IsAtom") === resolveName(d, "IsAtom") &&
+      name(a) &&
+      name(b) &&
+      new Set([type, a, b, "IsAtom"]).size === 4 &&
+      same(field, parts(`∀ ${b} : ${type}, ${b} = ⊥ ∨ ∃ ${a} : ${type}, IsAtom ${a} ∧ ${a} ≤ ${b}`))
+    )
+  }
+  const binder = field[1]
+  if (
+    typeof binder !== "object" ||
+    instances.length !== 1 ||
+    instances[0] !== `Preorder ${type}` ||
+    !imported(cls, facts, "CovBy")
+  )
+    return false
+  const [a, b] = binder.args
+  const x = field[8]
+  if (!name(a) || !name(b) || !name(x) || new Set([type, a, b, x]).size !== 4) return false
+  const body =
+    key === "IsStronglyAtomic"
+      ? `${a} < ${b} → ∃ ${x}, ${a} ⋖ ${x} ∧ ${x} ≤ ${b}`
+      : `${b} < ${a} → ∃ ${x}, ${x} ⋖ ${a} ∧ ${b} ≤ ${x}`
+  return same(field, parts(`∀ (${a} ${b} : ${type}), ${body}`))
+}
+
+function argument(t: Trace, d: Declaration, orders: Set<string>): Block[] | undefined {
+  const source = d.conclusion
+  if (!source) return
   const { facts, target } = t.before
   const goal = parts(target)
   const claim = (stated: string, checked = stated) =>
@@ -153,6 +224,9 @@ function argument(t: Trace, source: string, orders: Set<string>): Block[] | unde
       ![a, other].every((x) => orders.has(`PartialOrder ${x}`) && orders.has(`OrderBot ${x}`)) ||
       !claim(`IsAtomic ${a} ↔ IsAtomic ${other}`) ||
       !symbol(t, head) ||
+      !atomicClass(d, facts, head) ||
+      !imported(d, facts, "isAtomic_iff") ||
+      !imported(d, facts, "OrderIso") ||
       t.provenance?.symbols?.filter((s) => s.text === head).length !== 2 ||
       !rules(
         t,
@@ -180,6 +254,11 @@ function argument(t: Trace, source: string, orders: Set<string>): Block[] | unde
       !claim(`IsStronglyAtomic ${type}ᵒᵈ ↔ IsStronglyCoatomic ${type}`) ||
       !symbol(t, head) ||
       !symbol(t, "IsStronglyCoatomic") ||
+      !atomicClass(d, facts, head) ||
+      !atomicClass(d, facts, "IsStronglyCoatomic") ||
+      !imported(d, facts, "OrderDual") ||
+      !imported(d, facts, "isStronglyAtomic_iff") ||
+      !imported(d, facts, "isStronglyCoatomic_iff") ||
       !rules(t, "isStronglyAtomic_iff", "isStronglyCoatomic_iff")
     )
       return
@@ -363,7 +442,6 @@ export function standardAtom(d: Declaration, facts: Facts) {
 
 export function atomArgument(t: Trace, d: Declaration): Block[] | undefined {
   if (
-    !d.conclusion ||
     !/^simp\b/.test(t.step.text) ||
     !t.provenance?.symbols?.length ||
     !matchesProof(d, [t]) ||
@@ -372,13 +450,18 @@ export function atomArgument(t: Trace, d: Declaration): Block[] | undefined {
     t.provenance.target !== "goal" ||
     t.provenance.branches?.length ||
     !standardAtom(d, t.before.facts) ||
-    resolveName(d, "IsCoatom") ||
-    ambiguousName(d, "IsCoatom")
+    !imported(d, t.before.facts, "IsCoatom") ||
+    !imported(d, t.before.facts, "CovBy") ||
+    t.provenance.symbols.some(
+      ({ text, name }) =>
+        !["IsAtom", "IsStronglyAtomic", "IsStronglyCoatomic", "IsAtomic"].includes(name) &&
+        (!imported(d, t.before.facts, text) || !imported(d, t.before.facts, name)),
+    )
   )
     return
   try {
     const orders = context(d, t.before.facts)
-    if (orders) return argument(t, d.conclusion, orders)
+    if (orders) return argument(t, d, orders)
   } catch {
     return
   }

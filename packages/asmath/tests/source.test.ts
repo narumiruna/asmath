@@ -385,6 +385,28 @@ example : True := by trivial`)
   assert.deepEqual(ds[4].context, [context[0]])
 })
 
+test("scoped operators follow namespace activation; global and local operators do not", () => {
+  const [inside, closed, once, stillClosed, reopened] = parseSource(`namespace Outer.Inner
+local infix:50 " @@ " => Nat.add
+scoped infix:50 " ↓∩ " => Nat.add
+infix:50 " ## " => Nat.add
+#check 2
+end Outer.Inner
+#check 3
+open scoped Outer.Inner in #check 4
+#check 5
+namespace Outer.Inner
+#check 6
+end Outer.Inner`)
+  const operators = (d: typeof inside) =>
+    d.context.flatMap((s) => s.match(/@@|↓∩|##/g) ?? []).sort()
+  assert.deepEqual(operators(inside), ["##", "@@", "↓∩"])
+  assert.deepEqual(operators(closed), ["##"])
+  assert.deepEqual(operators(once), ["##", "↓∩"])
+  assert.deepEqual(operators(stillClosed), ["##"])
+  assert.deepEqual(operators(reopened), ["##", "↓∩"])
+})
+
 test("name lookup sees earlier declarations, namespace shadowing and ambiguous opens, never future edits", () => {
   const ds = parseSource(`namespace A
 def item := 1

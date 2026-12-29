@@ -152,11 +152,56 @@ local infixl:80 " '' " => stage
   }
   assert.equal(statementBlocks(d), undefined)
   assert.equal(typeset(d).display, null)
-  const other = `def stage (f : ℕ → ℕ) (s : Set ℕ) := s
-local infixl:80 " '' " => stage
+})
+
+test("a local ↓∩ for addition cannot justify a restriction statement or proof", () => {
+  const [d] = parseSource(`local infixl:80 " ↓∩ " => Nat.add
+example (a b : Nat) : a ↓∩ b = a + b := by rfl`)
+  assert.equal(d.conclusion, "a ↓∩ b = a + b")
+  const facts = new Map(["a", "b"].map((name) => [name, "ℕ"]))
+  const t: Trace = {
+    step: d.steps[0],
+    before: { branch: "", facts, target: d.conclusion },
+    after: [],
+    rewrites: [],
+    terms: [],
+  }
+  assert.equal(statementBlocks(d), undefined)
+  assert.equal(typeset(d).display, null)
+  assert.ok(compose([t], d).some((b) => "missing" in b))
+})
+
+const stage = `def stage (f : ℕ → ℕ) (s : Set ℕ) := s
 `
-  const blocks = await localRewrite(["S T : Set ℕ", "f : ℕ → ℕ"], "S = T", "f ''", other)
-  assert.ok(blocks.some((b) => "missing" in b))
+const scoped = `namespace Demo
+${stage}scoped infixl:80 (priority := high) " '' " => stage
+end Demo
+`
+for (const [context, command] of [
+  [stage, `local infixl:80 " '' " => stage`],
+  [scoped, "open scoped Demo"],
+  [scoped, "open Demo"],
+  [scoped, "namespace Demo"],
+]) {
+  test(`matching function and set types do not establish an image after ${command}`, async () => {
+    const prefix = `${context}${command}\n`
+    const [, d] = parseSource(
+      `${prefix}example (S T : Set ℕ) (f : ℕ → ℕ) (h : S = T) : f '' S = f '' T := by rw [h]`,
+    )
+    assert.equal(statementBlocks(d), undefined)
+    assert.equal(typeset(d).display, null)
+    const blocks = await localRewrite(["S T : Set ℕ", "f : ℕ → ℕ"], "S = T", "f ''", prefix)
+    assert.ok(blocks.some((b) => "missing" in b))
+  })
+}
+
+test("image substitution works again after a local infix expires", async () => {
+  const prefix = `${stage}section
+local infixl:80 " '' " => stage
+end
+`
+  const blocks = await localRewrite(["S T : Set ℕ", "f : ℕ → ℕ"], "S = T", "f ''", prefix)
+  assert.match(JSON.stringify(blocks), /Taking the image under .*"f"/)
 })
 
 test("rewriting an index inside an image must preserve the set family or leave a gap", async () => {

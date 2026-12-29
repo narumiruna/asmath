@@ -424,15 +424,28 @@ function contextOf(binders: Part[]) {
   return { assumptions, params }
 }
 
-// A local infix can give the image token an unrelated meaning, even for
-// a function and a set. Do not render it as an image or reason from it.
-export function customImage(d: Declaration) {
-  return d.code.includes("''") && d.context.some((s) => /\b(?:infix[lr]?|notation)\b.*''/s.test(s))
+// These operators have domain-specific renderings. A locally defined
+// notation can have the same operands but a different meaning.
+export function customOperator(d: Declaration) {
+  return d.context.some((entry) => {
+    if (!/\b(?:notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/.test(entry)) return false
+    for (const [, literal] of entry.matchAll(/"([^"]+)"/g)) {
+      const operators = literal.match(/''|↓∩|≃o|→L/g)
+      if (!operators) continue
+      const conflict = (s: string) =>
+        operators.some((op) =>
+          op === "''" ? /(?<![\p{L}\p{M}\d_'₀-₉])''/u.test(s) : s.includes(op),
+        )
+      if (conflict(d.code) || d.context.some((s) => /^variables?\s/.test(s) && conflict(s)))
+        return true
+    }
+    return false
+  })
 }
 
 export function typeset(d: Declaration, hover?: string | null) {
   const assumptions: string[] = []
-  if (customImage(d)) return { assumptions, display: null }
+  if (customOperator(d)) return { assumptions, display: null }
   const definition = ["def", "def_wanted", "abbrev"].includes(d.kind)
   try {
     const lets: string[] = []

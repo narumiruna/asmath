@@ -1,6 +1,6 @@
 import type { Structural } from "./equations.ts"
 import { type Part, parts } from "./math.ts"
-import { ambiguousName, type Declaration, resolveName } from "./source.ts"
+import { ambiguousName, type Declaration, nameKey, resolveName } from "./source.ts"
 
 // References point at binders, not their printed names. In particular the two x's
 // in `x ∈ {x | ...}` need not denote the same object.
@@ -66,7 +66,8 @@ function mention(scope: Scope, name: string) {
   return binding
 }
 
-function reference(scope: Scope, name: string): Reference {
+function reference(scope: Scope, spelling: string): Reference {
+  const name = nameKey(spelling)
   const base = mention(scope, name)
   if (base?.name === name) return { kind: "ref", name, binding: base }
   return {
@@ -91,7 +92,7 @@ function raw(tokens: Part[], scope: Scope): Expr {
   for (const p of tokens) {
     if (typeof p !== "string") raw(p.args, scope)
     else {
-      const dependency = mention(scope, p)
+      const dependency = mention(scope, nameKey(p))
       if (dependency) scope.opaque.add(dependency)
     }
   }
@@ -142,12 +143,12 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     const binder = end === 2 && typeof group === "object" ? group.args : xs.slice(1, end)
     const separator = binder.findIndex((x) => x === ":" || x === "∈")
     const names = separator < 0 ? binder : binder.slice(0, separator)
-    if (!names.length || !names.every((x) => typeof x === "string" && identifier.test(x)))
+    if (!names.length || !names.every((x) => typeof x === "string" && identifier.test(nameKey(x))))
       return raw(xs, scope)
     const type = separator < 0 ? undefined : parse(binder.slice(separator + 1))
     const inner = { ...scope, names: new Map(scope.names) }
     const variables = names.map((name) => {
-      const variable = { name: String(name), type, restricted: binder[separator] === "∈" }
+      const variable = { name: nameKey(String(name)), type, restricted: binder[separator] === "∈" }
       inner.reserved.add(variable.name)
       inner.names.set(variable.name, variable)
       return variable
@@ -205,8 +206,11 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   }
   if (
     typeof first !== "string" ||
-    (xs.length > 1 && !identifier.test(first)) ||
-    !xs.every((x) => typeof x !== "string" || identifier.test(x) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x))
+    (xs.length > 1 && !identifier.test(nameKey(first))) ||
+    !xs.every(
+      (x) =>
+        typeof x !== "string" || identifier.test(nameKey(x)) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x),
+    )
   )
     return raw(xs, scope)
   const head = reference(scope, first)
@@ -265,6 +269,9 @@ export function context(d: Declaration, hover?: string | null) {
   const included = new Set<string>()
   const omitted = new Set<string>()
   const instances = new Map<Binding, string>()
+  function instanceKey(args: Part[]) {
+    return JSON.stringify(args, (_, part) => (typeof part === "string" ? nameKey(part) : part))
+  }
   function add(p: Part, local: boolean) {
     if (typeof p === "string") throw Error("Unsupported binder")
     const instance = p.open === "["
@@ -273,8 +280,9 @@ export function context(d: Declaration, hover?: string | null) {
     const used = new Set<Binding>()
     const type =
       colon >= 0 || instance ? expression(p.args.slice(colon + 1), { ...scope, used }) : undefined
-    for (const name of names) {
-      if (typeof name !== "string") throw Error("Unsupported binder name")
+    for (const spelling of names) {
+      if (typeof spelling !== "string") throw Error("Unsupported binder name")
+      const name = nameKey(spelling)
       const binding = {
         name,
         type: type ?? scope.names.get(name)?.type,
@@ -285,7 +293,7 @@ export function context(d: Declaration, hover?: string | null) {
       if (!binding.type) throw Error("Missing type")
       const previous = scope.names.get(name)
       dependencies.set(binding, !type && previous ? (dependencies.get(previous) ?? used) : used)
-      if (instance) instances.set(binding, JSON.stringify(p.args.slice(colon + 1)))
+      if (instance) instances.set(binding, instanceKey(p.args.slice(colon + 1)))
       if (name) scope.names.set(name, binding)
       if (local) scope.used.add(binding)
     }
@@ -312,7 +320,8 @@ export function context(d: Declaration, hover?: string | null) {
         const type = p.args.slice(p.args.indexOf(":") + 1)
         for (const entry of pending) {
           const name = entry.match(/\bnotation\s+"([^"]+)"/)?.[1]
-          if (!name || !type.includes(name)) continue
+          if (!name || !type.some((p) => typeof p === "string" && nameKey(p) === nameKey(name)))
+            continue
           addNotation(entry)
           pending.delete(entry)
         }
@@ -326,7 +335,7 @@ export function context(d: Declaration, hover?: string | null) {
       addNotation(entry)
       if (/^(include|omit)\b/.test(entry)) {
         for (const p of parts(entry).slice(1)) {
-          const key = typeof p === "string" ? p : JSON.stringify(p.args)
+          const key = typeof p === "string" ? nameKey(p) : instanceKey(p.args)
           if (entry.startsWith("omit")) {
             included.delete(key)
             omitted.add(key)
@@ -388,7 +397,7 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
       } catch {
         return { source }
       }
-      const binding = { name: source.name, type }
+      const binding = { name: nameKey(source.name), type }
       scope.names.set(binding.name, binding)
       return { source, binding }
     })

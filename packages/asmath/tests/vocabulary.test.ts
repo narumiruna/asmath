@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import katex from "katex"
+import { context } from "../src/declarations.ts"
 import { parseSource } from "../src/source.ts"
 import { statementBlocks } from "../src/statements.ts"
 
@@ -56,6 +57,12 @@ test("order vocabulary requires the right arity, bindings and unambiguous head",
     `namespace Demo\ndef «IsLUB» (s : Set Nat) (x : Nat) : Prop := True
 example (s : Set Nat) (x : Nat) : IsLUB s x := by trivial`,
     `${order}\nlocal notation "IsLUB" => IsGLB\nexample : IsLUB S x := by sorry`,
+    `${order}
+namespace LocalOrder
+scoped notation "IsLUB" => IsGLB
+end LocalOrder
+open scoped LocalOrder
+example : IsLUB S x := by sorry`,
     `${order}\nexample : Other.IsLUB S x := by sorry`,
     `${order}\nexample : IsLUB S = IsLUB T := by sorry`,
     `${order}\nexample (A : Type) (z : A) : IsLUB S z := by sorry`,
@@ -69,6 +76,55 @@ open First Second\nexample (s : Set Nat) (a : Nat) : IsLUB s a := by sorry`,
 example (upperBounds : Set A → Set A) : x ∈ upperBounds S := by sorry`),
     /upper bound/,
   )
+})
+
+test("ordinary quoted names share local, quantified, section and field bindings", () => {
+  const args = "(s : Set Nat) (x : Nat)"
+  const predicate = "Set Nat → Nat → Prop"
+  for (const source of [
+    `example («IsLUB» : ${predicate}) ${args} (h : IsLUB s x) : IsLUB s x := h`,
+    `example (IsLUB : ${predicate}) ${args} : «IsLUB» s x := by sorry`,
+    `example ${args} : ∀ «IsLUB» : ${predicate}, IsLUB s x := by sorry`,
+    `def First.IsLUB : ${predicate} := fun _ _ => True
+def Second.«IsLUB» : ${predicate} := fun _ _ => False
+open First Second
+example ${args} : «IsLUB» s x := by sorry`,
+    `structure Demo where
+  «IsLUB» : ${predicate}
+  s : Set Nat
+  x : Nat
+  h : IsLUB s x`,
+  ]) {
+    const out = text(source)
+    assert.match(out, /\\text\{IsLUB\}\(s, x\)/)
+    assert.doesNotMatch(out, /least upper bound/)
+  }
+  assert.match(text(`example ${args} : «IsLUB» s x := by sorry`), /least upper bound/)
+  assert.doesNotMatch(
+    text(`example («IsCompact» : Set Nat → Prop) (s : Set Nat) : IsCompact s := by sorry`),
+    /is compact/,
+  )
+  assert.doesNotMatch(
+    text(`variable {«A» : Type} [LinearOrder A]
+omit [LinearOrder «A»] in
+example (a : A) : a = a := rfl`),
+    /linearly ordered/,
+  )
+  assert.match(
+    text(`variable («P» : Nat → Prop)\nexample (x : Nat) : P x := by sorry`),
+    /Let P be a predicate/,
+  )
+  assert.match(
+    text(`example («x» : Nat) (h : x = 0) (x : Nat) : «x» = x := rfl`),
+    /Suppose that x' = 0\.\nx = x\./,
+  )
+})
+
+test("only ordinary name components lose quotes in scope keys", () => {
+  const signature = "(«A» «a.b» «1» «a b» : Nat) : A = A"
+  const [d] = parseSource(`example ${signature} := rfl`)
+  assert.deepEqual([...context(d).scope.names.keys()], ["A", "«a.b»", "«1»", "«a b»"])
+  assert.equal(d.signature, signature)
 })
 
 test("meet and join tests for disjointness require both operations on the same domain", () => {

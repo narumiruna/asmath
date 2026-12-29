@@ -101,7 +101,10 @@ test("the upper interval carries its own least element, witnessed by the stated 
   assert.equal(atomArgument(t, d), undefined)
 })
 
-function disjoint(proof = "simp [← first.not_le_iff_disjoint, second.le_iff, diff, first.ne_bot]") {
+function disjoint(
+  proof = "simp [← first.not_le_iff_disjoint, second.le_iff, diff, first.ne_bot]",
+  preamble = "",
+) {
   return checked(
     "{A : Type} [SemilatticeInf A] [OrderBot A] {u v : A} (first : IsAtom u) (second : IsAtom v) (diff : u ≠ v) : Disjoint u v",
     {
@@ -117,11 +120,15 @@ function disjoint(proof = "simp [← first.not_le_iff_disjoint, second.le_iff, d
     proof,
     "Disjoint",
     "not_le_iff_disjoint:IsAtom.not_le_iff_disjoint le_iff:IsAtom.le_iff ne_bot:IsAtom.ne_bot",
+    undefined,
+    preamble,
   )
 }
 
 test("a nonleast common lower bound would identify the atoms", () => {
   assert.match(reason(disjoint()), /common lower bound.*equal both.*u \\ne v/)
+  const fake = disjoint(undefined, "def Disjoint {A : Type} (_ _ : A) : Prop := True")
+  assert.equal(atomArgument(fake.t, fake.d), undefined)
   const swapped = disjoint("simp [← second.not_le_iff_disjoint, first.le_iff, diff, first.ne_bot]")
   assert.equal(atomArgument(swapped.t, swapped.d), undefined)
   for (const [key, type] of Object.entries({
@@ -171,21 +178,49 @@ test("in the implication order atoms and coatoms have opposite truth values", ()
     assert.equal(atomArgument(t, d), undefined)
 })
 
-test("dual order exchanges the two ends of a cover", () => {
-  const { t, d } = checked(
+function dual(preamble = "") {
+  return checked(
     "{X : Type} [Preorder X] : IsStronglyAtomic Xᵒᵈ ↔ IsStronglyCoatomic X",
     { X: "Type", inst: "Preorder X" },
     "simp [isStronglyAtomic_iff, isStronglyCoatomic_iff]",
     "IsStronglyAtomic IsStronglyCoatomic",
     "isStronglyAtomic_iff isStronglyCoatomic_iff",
+    undefined,
+    preamble,
   )
+}
+
+test("dual order requires both genuine cover conditions even for canonical names", () => {
+  const classes = `class IsStronglyAtomic (Y : Type) [Preorder Y] : Prop where
+  up (a b : Y) : a < b → ∃ x, a ⋖ x ∧ x ≤ b
+class IsStronglyCoatomic (Y : Type) [Preorder Y] : Prop where
+  down (a b : Y) : b < a → ∃ x, x ⋖ a ∧ b ≤ x`
+  assert.match(reason(dual(classes)), /reverses covers/)
+  for (const preamble of [
+    `def IsStronglyAtomic (X : Type) [Preorder X] : Prop := True
+     def IsStronglyCoatomic (X : Type) [Preorder X] : Prop := True
+     theorem isStronglyAtomic_iff (X : Type) [Preorder X] : IsStronglyAtomic X ↔ True := Iff.rfl
+     theorem isStronglyCoatomic_iff (X : Type) [Preorder X] : IsStronglyCoatomic X ↔ True := Iff.rfl`,
+    "class IsStronglyAtomic (Y : Type) [Preorder Y] : Prop where\n  up : True",
+    classes.replace("a ⋖ x", "x ⋖ a"),
+    classes.replace("b ≤ x", "x ≤ b"),
+    `${classes}\nnamespace Other\ndef IsStronglyAtomic := True\nend Other\nopen Other`,
+    `${classes}\ntheorem isStronglyAtomic_iff : True := trivial`,
+  ]) {
+    const { t, d } = dual(preamble)
+    assert.equal(atomArgument(t, d), undefined, preamble)
+  }
+})
+
+test("dual order exchanges the two ends of a cover", () => {
+  const { t, d } = dual()
   assert.match(reason({ t, d }), /reverses covers.*immediate predecessor/)
   t.before.target = "IsStronglyAtomic X ↔ IsStronglyCoatomic Xᵒᵈ"
   assert.equal(atomArgument(t, d), undefined)
 })
 
-test("an order isomorphism transports atoms and the inverse transports them back", () => {
-  const { t, d } = checked(
+function iso(preamble = "") {
+  return checked(
     "{A B : Type} [PartialOrder A] [PartialOrder B] [OrderBot A] [OrderBot B] (g : A ≃o B) : IsAtomic A ↔ IsAtomic B",
     {
       A: "Type",
@@ -199,7 +234,27 @@ test("an order isomorphism transports atoms and the inverse transports them back
     "simp only [isAtomic_iff, g.surjective.forall, g.surjective.exists, ← map_bot g, g.eq_iff_eq, g.le_iff_le, g.isAtom_iff]",
     "IsAtomic IsAtomic",
     "isAtomic_iff surjective:OrderIso.surjective forall:Function.Surjective.forall surjective:OrderIso.surjective exists:Function.Surjective.exists map_bot:OrderIso.map_bot eq_iff_eq:RelIso.eq_iff_eq le_iff_le:OrderIso.le_iff_le isAtom_iff:OrderIso.isAtom_iff",
+    undefined,
+    preamble,
   )
+}
+
+test("atomicity requires an atom below each nonleast element", () => {
+  const cls = `class IsAtomic (Y : Type) [PartialOrder Y] [OrderBot Y] : Prop where
+  property : ∀ b : Y, b = ⊥ ∨ ∃ a : Y, IsAtom a ∧ a ≤ b`
+  assert.match(reason(iso(cls)), /preimage/)
+  for (const preamble of [
+    cls.replace("a ≤ b", "b ≤ a"),
+    cls.replace(/property :.*/, "property : True"),
+    "def IsAtomic (X : Type) : Prop := True",
+  ]) {
+    const { t, d } = iso(preamble)
+    assert.equal(atomArgument(t, d), undefined, preamble)
+  }
+})
+
+test("an order isomorphism transports atoms and the inverse transports them back", () => {
+  const { t, d } = iso()
   assert.match(reason({ t, d }), /isomorphism g.*preimage.*inverse/)
   t.before.facts.set("g", "B ≃o A")
   assert.equal(atomArgument(t, d), undefined)

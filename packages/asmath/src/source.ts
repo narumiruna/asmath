@@ -158,6 +158,7 @@ const command =
 const declaration =
   /^(theorem|lemma|def|abbrev|example|axiom|opaque|def_wanted|proof_wanted|structure|class|inductive|class inductive|instance)$/
 const contextual = /^(variables?|notation|infix[lr]?|prefix|postfix|include|omit|open)$/
+const syntaxCommand = /^(notation|infix[lr]?|prefix|postfix)$/
 
 function headerParts(header: string, record: boolean, inductive = false) {
   let lets = 0
@@ -266,19 +267,30 @@ export function parseSource(source: string): Declaration[] {
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
   const names = new Map<string, Declaration[]>()
+  const retained: { scope: string; code: string }[] = []
   for (const [i, match] of commands.entries()) {
     const kind = (match[1] ?? match[2]).replace(/\s+/, " ")
     const start = match.index
     const end = commands[i + 1]?.index ?? clean.length
     const code = clean.slice(start, end).trimEnd()
     let rest = code.slice(match[0].length).trimStart()
-    if (contextual.test(kind) && /\s+in$/.test(code)) {
+    // Retain just the syntax header of a macro that can redefine a
+    // mathematical operator. Never include its implementation in every entry.
+    const headerSyntax = /^(syntax|macro|elab)$/.test(kind) ? code.split("=>", 1)[0].trim() : ""
+    const operator = /"[^"]*(?:''|↓∩|≃o|→L)/.test(headerSyntax)
+    const syntax = syntaxCommand.test(kind) || operator
+    const entry = operator ? headerSyntax : code.trim()
+    if ((contextual.test(kind) || operator) && /\s+in$/.test(code)) {
       local.push(code.replace(/\s+in$/, "").trim())
       continue
     }
     if ((kind === "set_option" || kind === "attribute") && /\s+in$/.test(code)) continue
     const visible = local.length ? [...context, ...local] : context
     local = []
+    // Local notation lives in the lexical context. Global and scoped
+    // declarations can also affect later uses outside that context.
+    if (syntax && !/\blocal\b/.test(match[0]))
+      retained.push({ scope: /\bscoped\b/.test(match[0]) ? nameKey(namespace) : "", code: entry })
     if (kind === "section" || kind === "mutual") {
       scopes.push({ context, namespace })
       context = visible
@@ -296,7 +308,7 @@ export function parseSource(source: string): Declaration[] {
         }
       }
     }
-    if (contextual.test(kind)) context = [...context, code.trim()]
+    if (contextual.test(kind) || operator) context = [...context, entry]
     if (!declaration.test(kind) && kind !== "#check") continue
     const check = kind === "#check"
     if (kind === "instance") rest = rest.replace(/^\(\s*priority\s*:=\s*[^()]+\)\s*/, "")
@@ -313,7 +325,7 @@ export function parseSource(source: string): Declaration[] {
       name,
       namespace,
       doc: check ? "" : (docs.get(docEnd) ?? ""),
-      context: visible,
+      context: withNotation(visible, namespace, retained),
       position: position(check ? start : finish - rest.length),
       end: position(finish),
       signature: check ? rest : parts.signature,
@@ -363,6 +375,31 @@ export function parseSource(source: string): Declaration[] {
   return out
 }
 
+function withNotation(
+  context: string[],
+  namespace: string,
+  retained: { scope: string; code: string }[],
+) {
+  if (!retained.length) return context
+  const current = nameKey(namespace)
+  const extra = retained.filter(({ scope, code }) => {
+    if (context.includes(code)) return false
+    if (!scope || current === scope || current.startsWith(scope + ".")) return true
+    return context.some(
+      (entry) =>
+        /^open\s/.test(entry) &&
+        entry
+          .split(/\s+/)
+          .slice(1)
+          .some((part) => {
+            const ns = nameKey(part).replace(/^_root_\./, "")
+            return ns === scope || scope.endsWith("." + ns)
+          }),
+    )
+  })
+  return extra.length ? [...context, ...extra.map((s) => s.code)] : context
+}
+
 // Keep a single name index per buffer, outside the serializable declarations.
 const files = new WeakMap<Declaration, Map<string, Declaration[]>>()
 
@@ -381,7 +418,7 @@ function qualify(namespace: string, name: string) {
 
 // Only unquote ordinary identifiers in lookup keys. Keep source spelling for
 // offsets and preserve components like «a.b» and «1» as distinct names.
-function nameKey(name: string) {
+export function nameKey(name: string) {
   if (!name.includes("«")) return name
   return name.replace(/(^|\.)«([\p{L}_][\p{L}\p{M}\d_'₀-₉]*)»(?=\.|$)/gu, "$1$2")
 }

@@ -17,7 +17,7 @@ import {
   type Statement,
 } from "./declarations.ts"
 import { finiteResult, structuralStatement } from "./equations.ts"
-import { customImage, type Part, parts, render } from "./math.ts"
+import { customOperator, type Part, parts, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Declaration } from "./source.ts"
 
@@ -774,7 +774,7 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
     // Preserve the specialized metric projection, cone and product-space notation
     // and the existing renderer for local assignments and unsupported clauses.
     const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
-    if (customImage(d) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
+    if (customOperator(d) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
     // The equations after a universally quantified claim are proof branches,
     // not defining equations. Read only the stated conclusion here.
     const proof =

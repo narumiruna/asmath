@@ -3,6 +3,7 @@ import test from "node:test"
 import katex from "katex"
 import { formula, parts, relation, render, typeset } from "../src/math.ts"
 import { leanBlock, parseSource } from "../src/source.ts"
+import { statementBlocks } from "../src/statements.ts"
 
 function check(tex: string | null) {
   assert.ok(tex)
@@ -49,6 +50,26 @@ test("set images keep applications together and adjacent operations outside", ()
     assert.doesNotMatch(check(formula(input)), /\\left\[/)
   assert.doesNotMatch(check(formula("s ↓∩ u ↓∩ t")), /incl/)
   assert.equal(check(formula("f'' s")), "f'' s")
+})
+
+test("a local infix does not match a prime suffix on an identifier", () => {
+  const [d] = parseSource(`local infixl:80 " '' " => Nat.add
+example (f'' : Nat → Nat) (s : Nat) : f'' s = f'' s := by rfl`)
+  assert.equal(check(typeset(d).display), "f'' s = f'' s")
+  assert.ok(statementBlocks(d))
+})
+
+test("local set notation expires at the end of its section", () => {
+  const [image, restriction] = parseSource(`section
+local infixl:80 " '' " => Nat.add
+local infixl:80 " ↓∩ " => Nat.add
+end
+example (f : ℕ → ℕ) (s : Set ℕ) : f '' s = f '' s := by rfl
+example (s t : Set ℕ) : s ↓∩ t = s ↓∩ t := by rfl`)
+  assert.match(check(typeset(image).display), /f\\left\[s\\right\]/)
+  assert.match(check(typeset(restriction).display), /\\mathrm\{incl\}_\{s\}/)
+  assert.ok(statementBlocks(image))
+  assert.ok(statementBlocks(restriction))
 })
 
 test("continuous linear arrows are distinct from implication and ordinary application", () => {
