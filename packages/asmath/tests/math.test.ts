@@ -52,6 +52,31 @@ test("set images keep applications together and adjacent operations outside", ()
   assert.equal(check(formula("f'' s")), "f'' s")
 })
 
+test("only visible notation aliases appear in fallback assumptions", () => {
+  const [normal, active] = parseSource(`namespace Demo.Set
+scoped notation:max (priority := high) "IsLUB" => IsGLB
+end Demo.Set
+open Set
+example (s : Set Nat) (x : Nat) : IsLUB s x := by sorry
+open scoped Demo.Set in
+example (s : Set Nat) (x : Nat) : IsLUB s x := by sorry`)
+  assert.doesNotMatch(typeset(normal).assumptions.join(" "), /IsGLB/)
+  assert.match(JSON.stringify(statementBlocks(normal)), /least upper bound/)
+  assert.match(typeset(active).assumptions.join(" "), /IsLUB.*:=.*IsGLB/)
+  assert.doesNotMatch(JSON.stringify(statementBlocks(active)), /least upper bound/)
+})
+
+test("competing notation priorities do not select the last expansion", () => {
+  const [d] = parseSource(`local notation (priority := high) "IsLUB" => IsGLB
+local notation (priority := low) "IsLUB" => IsLeast
+example (s : Set Nat) (x : Nat) (h : IsGLB s x) : IsLUB s x := h`)
+  const blocks = statementBlocks(d)
+  assert.ok(blocks)
+  assert.match(JSON.stringify(blocks), /greatest lower bound/)
+  assert.doesNotMatch(JSON.stringify(blocks), /:=|least upper bound|least element/)
+  assert.doesNotMatch(typeset(d).assumptions.join(" "), /:=/)
+})
+
 test("a local infix does not match a prime suffix on an identifier", () => {
   const [d] = parseSource(`local infixl:80 " '' " => Nat.add
 example (f'' : Nat → Nat) (s : Nat) : f'' s = f'' s := by rfl`)

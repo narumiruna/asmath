@@ -5,10 +5,10 @@ import { context } from "../src/declarations.ts"
 import { parseSource } from "../src/source.ts"
 import { statementBlocks } from "../src/statements.ts"
 
-function text(source: string) {
+function text(source: string, hover?: string) {
   const d = parseSource(source).at(-1)
   assert.ok(d)
-  const blocks = statementBlocks(d)
+  const blocks = statementBlocks(d, hover)
   assert.ok(blocks, d.name)
   function check(s: string) {
     katex.renderToString(s, { throwOnError: true, strict: "error", trust: false })
@@ -76,6 +76,42 @@ open First Second\nexample (s : Set Nat) (a : Nat) : IsLUB s a := by sorry`,
 example (upperBounds : Set A → Set A) : x ∈ upperBounds S := by sorry`),
     /upper bound/,
   )
+})
+
+test("notation modifiers and pattern literals shadow order vocabulary in source and hover", () => {
+  for (const [notation, claim, incorrect] of [
+    ['local notation:max "IsLUB" => IsGLB', "IsLUB s x", /least upper bound/],
+    ['local notation (priority := high) "BddAbove" => BddBelow', "BddAbove s", /bounded above/],
+    [
+      `namespace Demo
+scoped notation:max (priority := high) "IsLeast" => IsGreatest
+end Demo
+open scoped Demo`,
+      "IsLeast s x",
+      /least element/,
+    ],
+    ['local notation:65 "IsLUB " a:max b:max => IsGLB a b', "IsLUB s x", /least upper bound|:=/],
+  ] as const) {
+    const signature = `(s : Set Nat) (x : Nat) (h : ${claim}) : ${claim}`
+    const source = `${notation}\ntheorem demo ${signature} := h`
+    for (const hover of [undefined, `\`\`\`lean\ndemo ${signature}\n\`\`\``]) {
+      const out = text(source, hover)
+      assert.doesNotMatch(out, incorrect, notation)
+      assert.ok(out.includes(claim.split(" ")[0]), notation)
+      if (notation.includes('"IsLUB"')) assert.match(out, /IsLUB\} := \\text\{IsGLB\}/)
+    }
+  }
+})
+
+test("simple notation keeps its expansion and section parameter", () => {
+  const source = `variable (n : ℕ)
+local notation "X" => EuclideanSpace ℝ (Fin n)
+theorem demo (x : X) : x = x := rfl`
+  for (const hover of [undefined, "```lean\ndemo (n : ℕ) (x : X) : x = x\n```"])
+    assert.match(
+      text(source, hover),
+      /n \\in \\mathbb\{N\}.*X := \\mathbb\{R\}\^\{\\text\{Fin\}\(n\)\}/,
+    )
 })
 
 test("ordinary quoted names share local, quantified, section and field bindings", () => {

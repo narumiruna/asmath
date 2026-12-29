@@ -1,4 +1,4 @@
-import type { Declaration } from "./source.ts"
+import { type Declaration, notations } from "./source.ts"
 
 const tex = String.raw
 const symbols = new Map(
@@ -460,10 +460,9 @@ export function typeset(d: Declaration, hover?: string | null) {
     const ctx = contextOf(binders(d, header, hover))
     const params = ctx.params
     assumptions.push(...ctx.assumptions)
-    for (const entry of d.context) {
-      const notation = entry.match(/notation\s+"([^"]+)"\s*=>\s*(.*)/)
-      if (notation) assumptions.push(`${identifier(notation[1])} := ${render(parts(notation[2]))}`)
-    }
+    for (const rules of notations(d.context).values())
+      for (const { name, value } of rules)
+        if (value) assumptions.push(`${identifier(name)} := ${render(parts(value))}`)
     const target = colon < 0 && d.kind !== "expr" ? [] : signature.slice(colon + 1)
     let display = statement(target)
     if (definition) {

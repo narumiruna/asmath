@@ -1,6 +1,13 @@
 import type { Structural } from "./equations.ts"
 import { type Part, parts } from "./math.ts"
-import { ambiguousName, type Declaration, nameKey, resolveName } from "./source.ts"
+import {
+  ambiguousName,
+  type Declaration,
+  type Notation,
+  nameKey,
+  notations,
+  resolveName,
+} from "./source.ts"
 
 // References point at binders, not their printed names. In particular the two x's
 // in `x ∈ {x | ...}` need not denote the same object.
@@ -50,6 +57,7 @@ export type Scope = {
   free: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
+  notationLiterals?: Set<string>
 }
 const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
 const quantifiers = new Set(["∀", "forall", "∃", "∃!", "⨅", "⨆", "fun"])
@@ -70,6 +78,7 @@ function reference(scope: Scope, spelling: string): Reference {
   const name = nameKey(spelling)
   const base = mention(scope, name)
   if (base?.name === name) return { kind: "ref", name, binding: base }
+  if (scope.notationLiterals?.has(name)) return { kind: "ref", name, ambiguous: true }
   return {
     kind: "ref",
     name,
@@ -256,6 +265,12 @@ export function isCondition(e?: Expr): boolean {
   )
 }
 
+function containsName(tokens: Part[], name: string): boolean {
+  return tokens.some((p) =>
+    typeof p === "string" ? nameKey(p) === name : containsName(p.args, name),
+  )
+}
+
 export function context(d: Declaration, hover?: string | null) {
   const scope: Scope = {
     source: d,
@@ -307,21 +322,23 @@ export function context(d: Declaration, hover?: string | null) {
       ? parts(checked[2])
       : []
   const colon = inferred.indexOf(":")
-  function addNotation(entry: string) {
-    const notation = entry.match(/\bnotation\s+"([^"]+)"\s*=>\s*(.+)/s)
-    if (notation) add({ open: "notation", args: [notation[1], ":", ...parts(notation[2])] }, false)
+  const aliases = notations(d.context)
+  function addNotation({ name, value }: Notation) {
+    if (value) add({ open: "notation", args: [name, ":", ...parts(value)] }, false)
+    else {
+      scope.notationLiterals ??= new Set()
+      scope.notationLiterals.add(name)
+    }
   }
   if (colon >= local.length) {
     // Hover can print a local abbreviation inside an inferred binder. Bind it
     // after its parameters, but before the first use rather than after the header.
-    const pending = new Set(d.context.filter((entry) => /\bnotation\s+"/.test(entry)))
+    const pending = new Set([...aliases.values()].flat())
     for (const p of inferred.slice(0, colon)) {
       if (typeof p !== "string" && pending.size) {
         const type = p.args.slice(p.args.indexOf(":") + 1)
         for (const entry of pending) {
-          const name = entry.match(/\bnotation\s+"([^"]+)"/)?.[1]
-          if (!name || !type.some((p) => typeof p === "string" && nameKey(p) === nameKey(name)))
-            continue
+          if (!containsName(type, entry.name)) continue
           addNotation(entry)
           pending.delete(entry)
         }
@@ -332,7 +349,7 @@ export function context(d: Declaration, hover?: string | null) {
   } else {
     for (const entry of d.context) {
       if (/^variables?\b/.test(entry)) for (const p of parts(entry).slice(1)) add(p, false)
-      addNotation(entry)
+      for (const notation of aliases.get(entry) ?? []) addNotation(notation)
       if (/^(include|omit)\b/.test(entry)) {
         for (const p of parts(entry).slice(1)) {
           const key = typeof p === "string" ? nameKey(p) : instanceKey(p.args)

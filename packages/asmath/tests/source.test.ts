@@ -407,6 +407,78 @@ end Outer.Inner`)
   assert.deepEqual(operators(reopened), ["##", "↓∩"])
 })
 
+test("open resolves scoped notation where the command occurs, not where it is used", () => {
+  const notation = 'scoped notation "IsLUB" => IsGLB'
+  const checks = parseSource(`namespace Demo.Set
+${notation}
+end Demo.Set
+open Set
+#check IsLUB
+namespace Demo
+#check IsLUB
+open _root_.Set in #check IsLUB
+open Set
+#check IsLUB
+end Demo
+#check IsLUB
+namespace Demo.Set
+#check IsLUB
+end Demo.Set`)
+  assert.deepEqual(
+    checks.map((d) => d.context.includes(notation)),
+    [false, false, false, true, false, true],
+  )
+})
+
+test("only full opens resolve subsequent relative namespace names", () => {
+  const token = 'scoped notation "Bound" => True'
+  const checks = parseSource(`namespace A.B
+${token}
+end A.B
+section
+open scoped A
+open B in #check True
+end
+section
+open A
+open scoped B in #check True
+#check True
+end
+open A B in #check True
+namespace A.B.C
+#check True
+end A.B.C`)
+  assert.deepEqual(
+    checks.map((d) => d.context.includes(token)),
+    [false, true, false, true, true],
+  )
+})
+
+test("open … in respects notation filters and expires after one command", () => {
+  const notation = 'scoped notation "IsLUB" => IsGLB'
+  for (const [target, active] of [
+    ["N", true],
+    ["N M", true],
+    ["M N", true],
+    ["N (n)", false],
+    ["N renaming n → j", false],
+    ["N hiding n", true],
+    ["M hiding N", false],
+    ["scoped N", true],
+    ["_root_.N", true],
+  ] as const) {
+    const [, , once, after] = parseSource(`namespace N
+def n := 1
+${notation}
+end N
+def M.N := 2
+open ${target} in #check IsLUB
+#check IsLUB`)
+    assert.equal(once.context.includes(notation), active, target)
+    assert.equal(after.context.includes(notation), false, target)
+  }
+})
+
 test("name lookup sees earlier declarations, namespace shadowing and ambiguous opens, never future edits", () => {
   const ds = parseSource(`namespace A
 def item := 1

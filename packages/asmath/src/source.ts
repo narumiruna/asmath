@@ -262,7 +262,9 @@ export function parseSource(source: string): Declaration[] {
   }
   let context: string[] = []
   let namespace = ""
-  const scopes: { context: string[]; namespace: string }[] = []
+  const namespaces = new Set<string>()
+  let opens: OpenScopes = new Map()
+  const scopes: { context: string[]; namespace: string; opens: OpenScopes }[] = []
   let local: string[] = []
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
@@ -286,28 +288,36 @@ export function parseSource(source: string): Declaration[] {
     }
     if ((kind === "set_option" || kind === "attribute") && /\s+in$/.test(code)) continue
     const visible = local.length ? [...context, ...local] : context
+    let active = opens
+    for (const command of local)
+      if (/^open\s/.test(command)) active = openScopes(command, namespace, active, namespaces)
     local = []
     // Local notation lives in the lexical context. Global and scoped
     // declarations can also affect later uses outside that context.
     if (syntax && !/\blocal\b/.test(match[0]))
       retained.push({ scope: /\bscoped\b/.test(match[0]) ? nameKey(namespace) : "", code: entry })
     if (kind === "section" || kind === "mutual") {
-      scopes.push({ context, namespace })
+      scopes.push({ context, namespace, opens })
       context = visible
+      opens = active
     }
     if (kind === "namespace" || kind === "end") {
       const path = nameParts(rest)
       for (const part of path.length ? path : [""]) {
         if (kind === "namespace") {
-          scopes.push({ context, namespace })
+          scopes.push({ context, namespace, opens })
           namespace = qualify(namespace, part)
+          namespaces.add(nameKey(namespace))
+          opens = active
         } else {
           const previous = scopes.pop()
           context = previous?.context ?? []
           namespace = previous?.namespace ?? ""
+          opens = previous?.opens ?? new Map()
         }
       }
     }
+    if (kind === "open") opens = openScopes(entry, namespace, opens, namespaces)
     if (contextual.test(kind) || operator) context = [...context, entry]
     if (!declaration.test(kind) && kind !== "#check") continue
     const check = kind === "#check"
@@ -325,7 +335,7 @@ export function parseSource(source: string): Declaration[] {
       name,
       namespace,
       doc: check ? "" : (docs.get(docEnd) ?? ""),
-      context: withNotation(visible, namespace, retained),
+      context: withNotation(visible, namespace, active, retained),
       position: position(check ? start : finish - rest.length),
       end: position(finish),
       signature: check ? rest : parts.signature,
@@ -375,28 +385,93 @@ export function parseSource(source: string): Declaration[] {
   return out
 }
 
+export type Notation = { name: string; value?: string }
+
+function notationNames(entry: string): Notation[] {
+  const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
+  const command = entry.match(/^\s*(?:(?:local|scoped)\s+)?notation\b/)
+  if (!command) return []
+  const body = entry.slice(command[0].length)
+  const alias = body.match(
+    /^\s*(?::\s*\w+\s*)?(?:\(\s*(?:name|priority)\s*:=\s*[^)]*\)\s*)*"([^"]+)"\s*=>\s*(.+)$/s,
+  )
+  if (alias && identifier.test(alias[1].trim()))
+    return [{ name: nameKey(alias[1].trim()), value: alias[2] }]
+  // Pattern literals shadow names too, but their arguments are not section variables.
+  const literals: Notation[] = []
+  for (const token of body.matchAll(/"([^"]*)"|=>/g)) {
+    if (token[0] === "=>") break
+    const name = token[1].trim()
+    if (identifier.test(name)) literals.push({ name: nameKey(name) })
+  }
+  return literals
+}
+
+// Declaration order alone does not resolve notation priorities. Keep the
+// name opaque when more than one active rule can introduce it.
+export function notations(context: string[]) {
+  const entries = new Map<string, Notation[]>()
+  const seen = new Map<string, Notation>()
+  for (const entry of context) {
+    const names = notationNames(entry)
+    if (!names.length) continue
+    entries.set(entry, names)
+    for (const rule of names) {
+      const earlier = seen.get(rule.name)
+      if (earlier) {
+        earlier.value = undefined
+        rule.value = undefined
+      }
+      seen.set(rule.name, rule)
+    }
+  }
+  return entries
+}
+
+type OpenScopes = Map<string, "scoped" | "full">
+
+// Resolve at the open command, not in the namespace of a later declaration.
+// Only full opens participate in resolving subsequent namespace names.
+function openScopes(entry: string, namespace: string, prior: OpenScopes, known: Set<string>) {
+  const words = entry.match(/(?:«[^»]*»|[^\s«()])+|[()]/gu) ?? []
+  const scoped = words[1] === "scoped"
+  const targets = words.slice(scoped ? 2 : 1)
+  if (targets[1] === "(" || targets[1] === "renaming") return prior
+  const active = new Map(prior)
+  for (const target of targets) {
+    if (target === "hiding") break
+    const key = nameKey(target)
+    const activate = (path: string) => {
+      if (!known.has(path)) return false
+      if (!scoped || !active.has(path)) active.set(path, scoped ? "scoped" : "full")
+      return true
+    }
+    if (key.startsWith("_root_.")) {
+      activate(key.slice(7))
+      continue
+    }
+    const path = nameParts(nameKey(namespace))
+    const previous = [...active]
+    for (let i = path.length; i >= 0; i--)
+      if (activate(qualify(path.slice(0, i).join("."), key))) break
+    for (const [prefix, mode] of previous) if (mode === "full") activate(qualify(prefix, key))
+  }
+  return active
+}
+
 function withNotation(
   context: string[],
   namespace: string,
+  active: OpenScopes,
   retained: { scope: string; code: string }[],
 ) {
   if (!retained.length) return context
   const current = nameKey(namespace)
-  const extra = retained.filter(({ scope, code }) => {
-    if (context.includes(code)) return false
-    if (!scope || current === scope || current.startsWith(scope + ".")) return true
-    return context.some(
-      (entry) =>
-        /^open\s/.test(entry) &&
-        entry
-          .split(/\s+/)
-          .slice(1)
-          .some((part) => {
-            const ns = nameKey(part).replace(/^_root_\./, "")
-            return ns === scope || scope.endsWith("." + ns)
-          }),
-    )
-  })
+  const extra = retained.filter(
+    ({ scope, code }) =>
+      !context.includes(code) &&
+      (!scope || active.has(scope) || current === scope || current.startsWith(scope + ".")),
+  )
   return extra.length ? [...context, ...extra.map((s) => s.code)] : context
 }
 
