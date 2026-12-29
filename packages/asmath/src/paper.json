@@ -10,6 +10,10 @@
     "module": "Collecting terms and combining coefficients gives {target}.",
     "trivial": "The claim follows immediately."
   },
+  "order": {
+    "antisymmetry": "Combining the two inequalities yields {target}.",
+    "distribute": "Taking the maximum with a fixed element preserves either inequality. In each case, the smaller of the two maxima is the maximum with the smaller element."
+  },
   "exact": {
     "add_comm": "By commutativity, {target}.",
     "mul_comm": "By commutativity, {target}."

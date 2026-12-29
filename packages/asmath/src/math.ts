@@ -4,6 +4,10 @@ const tex = String.raw
 const symbols = new Map(
   Object.entries({
     ℝ: "\\mathbb{R}",
+    "ℝ≥0": "\\mathbb{R}_{\\ge 0}",
+    "ℝ≥0∞": "[0,+\\infty]",
+    NNReal: "\\mathbb{R}_{\\ge 0}",
+    ENNReal: "[0,+\\infty]",
     ℕ: "\\mathbb{N}",
     ℤ: "\\mathbb{Z}",
     ℚ: "\\mathbb{Q}",
@@ -39,6 +43,8 @@ const symbols = new Map(
     "•": "\\cdot",
     "*": "\\cdot",
     "∩": "\\cap",
+    "⋃": "\\bigcup",
+    "⋂": "\\bigcap",
     "∪": "\\cup",
     "∅": "\\emptyset",
     "⊆": "\\subseteq",
@@ -83,7 +89,7 @@ const symbols = new Map(
 
 // Delimiters keep applications, binders and nested logical operators distinct.
 type Group = { open: string; args: Part[] }
-type Part = string | Group
+export type Part = string | Group
 const pairs = new Map(
   Object.entries({
     "(": ")",
@@ -108,13 +114,13 @@ const delimiters = new Map(
     "⌊": ["\\lfloor", "\\rfloor"],
   }),
 )
-function parts(source: string) {
+export function parts(source: string) {
   const stack: Group[] = [{ open: "", args: [] }]
   const tokens =
     source
       .replace(/❰([\w.]+)❱/g, "$1")
       .match(
-        /"(?:\\.|[^"\\])*"|«[^»]*»|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/gu,
+        /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/gu,
       ) ?? []
   for (const token of tokens) {
     const top = stack.at(-1)!
@@ -139,7 +145,8 @@ function identifier(s: string): string {
   const sub = s.match(/^([a-zA-Zα-ωΑ-Ω])(?:_(\d+|[a-z])|([₀-₉]+))$/)
   if (sub)
     return `${sub[1]}_{${sub[2] ?? sub[3].replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 8320))}}`
-  const safe = s.replace(/[\\{}_%$#&~^]/g, (c) => (c === "\\" ? "\\textbackslash{}" : `\\${c}`))
+  const name = s.startsWith("«") && s.endsWith("»") ? s.slice(1, -1) : s
+  const safe = name.replace(/[\\{}_%$#&~^]/g, (c) => (c === "\\" ? "\\textbackslash{}" : `\\${c}`))
   return `\\text{${safe}}`
 }
 
@@ -153,7 +160,7 @@ function arg(p: Part, ungroup = false): string {
   return tex`\left${left} ${render(p.args)} \right${right}`
 }
 
-function render(xs: Part[]): string {
+export function render(xs: Part[]): string {
   const out: string[] = []
   for (let i = 0; i < xs.length; i++) {
     const x = xs[i]
@@ -179,12 +186,21 @@ function render(xs: Part[]): string {
         const power = out.pop()
         out.push(tex`\left(${out.pop()}${power}\right)`)
       }
-      out.push(`^{${arg(y, true)}}`)
-      i++
+      // Postfix powers bind to the exponent: a ^ (b - c)⁻¹.
+      if (typeof z === "string" && ["⁻¹", "²", "³"].includes(z)) {
+        out.push(`^{${arg(y)}${identifier(z)}}`)
+        i += 2
+      } else {
+        out.push(`^{${arg(y, true)}}`)
+        i++
+      }
     } else if ((x === "Real.sqrt" || x === "√") && y) {
       out.push(tex`\sqrt{${arg(y, true)}}`)
       i++
-    } else if ((x === "⨅" || x === "⨆" || x === "∑" || x === "∏") && xs.indexOf(",", i) > i) {
+    } else if (
+      (x === "⨅" || x === "⨆" || x === "∑" || x === "∏" || x === "⋃" || x === "⋂") &&
+      xs.indexOf(",", i) > i
+    ) {
       const end = xs.indexOf(",", i)
       const op = x === "⨅" ? "\\inf" : x === "⨆" ? "\\sup" : identifier(x)
       out.push(`${op}_{${render(xs.slice(i + 1, end)).replace(" : ", " \\in ")}}`)
@@ -276,6 +292,8 @@ export function relation(input: string) {
       return null
     if (i < 0 && xs.some((x) => x === "∧" || x === "∨")) return null
     return {
+      leftTerms: xs.slice(0, j),
+      rightTerms: xs.slice(j + 1),
       left: render(xs.slice(0, j)),
       op: identifier(xs[j] as string),
       right: render(xs.slice(j + 1)),

@@ -1,0 +1,436 @@
+import {
+  type Binding,
+  builtin,
+  declaration,
+  type Expr,
+  effectiveDomain,
+  equalValues,
+  exampleFunction,
+  expandAlias,
+  fresh,
+  isCondition,
+  minimizer,
+  nonemptyReceiver,
+  refers,
+  resolvedDefinition,
+  type Statement,
+} from "./declarations.ts"
+import { type Part, render } from "./math.ts"
+import type { Block } from "./paper.ts"
+import type { Declaration } from "./source.ts"
+
+const tex = String.raw
+const symbol = (s: string) => render([s])
+const math = (math: string) => ({ math })
+function paragraph(strings: TemplateStringsArray, ...values: string[]): Block {
+  const runs: Run[] = []
+  strings.forEach((s, i) => {
+    if (s) runs.push(s)
+    if (i < values.length) runs.push(math(values[i]))
+  })
+  return { paragraph: runs }
+}
+
+// Use the rendered expression, not the source signature: fields and expanded
+// aliases can introduce binders that never occur in the signature.
+function reserveNames(e: Expr, used: Set<string>) {
+  function token(p: Part) {
+    if (typeof p === "string") used.add(p.split(".")[0])
+    else p.args.forEach(token)
+  }
+  switch (e.kind) {
+    case "raw":
+      e.tokens.forEach(token)
+      break
+    case "ref":
+      token(e.binding?.name ?? e.receiver?.name ?? e.name)
+      break
+    case "apply":
+      reserveNames(e.head, used)
+      for (const arg of e.args) reserveNames(arg, used)
+      break
+    case "binary":
+      reserveNames(e.left, used)
+      reserveNames(e.right, used)
+      break
+    case "binder":
+      used.add(e.variable.name)
+      if (e.variable.type) reserveNames(e.variable.type, used)
+      reserveNames(e.body, used)
+  }
+}
+function argmin(f: string, s: string, x: string) {
+  return tex`\underset{${x}\in ${s}}{\operatorname{argmin}}\,${f}(${x})`
+}
+function universe(e: Expr) {
+  if (e.kind === "raw") return e.tokens[0] === "Type" || e.tokens[0] === "Sort"
+  const head = e.kind === "apply" ? e.head : e
+  return builtin(head, "Type") || builtin(head, "Sort")
+}
+
+// Only the notation below is constructed here. All source atoms, including
+// names, and all expressions outside our fragment go through the math renderer.
+function formatter(stmt: Statement) {
+  const used = new Set(stmt.bindings.map((b) => b.name))
+  function show(e: Expr, nested = false): string {
+    const group = (text: string) => (nested ? `(${text})` : text)
+    if (e.kind === "raw") return render(e.grouped ? [{ open: "(", args: e.tokens }] : e.tokens)
+    if (e.kind === "ref") {
+      if (builtin(e, "EReal")) return "\\overline{\\mathbb{R}}"
+      if (builtin(e, "Set.univ")) return "\\text{the whole space}"
+      const set = nonemptyReceiver(e)
+      if (set) return group(`${symbol(set.name)} \\ne \\emptyset`)
+      if (e.receiver) return symbol(e.receiver.name + e.name.slice(e.name.indexOf(".")))
+      return symbol(e.binding?.name ?? e.name)
+    }
+    if (e.kind === "binary") {
+      const op = e.op === "→" && isCondition(e.left) ? "\\Rightarrow" : symbol(e.op)
+      const join = (x: Expr) =>
+        show(
+          x,
+          // Applications and projections can expand into quantified propositions.
+          x.kind !== "binary" ||
+            !["→", "->", "↔", "<->", "∧", "∨"].includes(e.op) ||
+            !["=", "≤", "≥", "<", ">", "≠", "∈"].includes(x.op),
+        )
+      return group(`${join(e.left)} ${op} ${join(e.right)}`)
+    }
+    if (e.kind === "binder") {
+      let index = quantified(e.variable, show)
+      let body = e.body
+      if (
+        e.op === "∀" &&
+        !e.variable.type &&
+        body.kind === "binary" &&
+        ["→", "->"].includes(body.op) &&
+        body.left.kind === "binary" &&
+        body.left.op === "∈" &&
+        refers(body.left.left, e.variable)
+      ) {
+        index = `${index} \\in ${show(body.left.right)}`
+        body = body.right
+      }
+      if (e.op === "setOf") return tex`\left\{${index}\mid ${show(body)}\right\}`
+      if (e.op === "⨅" || e.op === "⨆")
+        return `${e.op === "⨅" ? "\\inf" : "\\sup"}_{${index}} ${show(body)}`
+      if (e.op === "fun") return group(`${index} \\mapsto ${show(body)}`)
+      return group(tex`${symbol(e.op)} ${index},\, ${show(body)}`)
+    }
+    const { head, args } = e
+    const names = args.map((x) => show(x))
+    const [f, s, x] = names
+    if (builtin(head, "Set") && args.length === 1) return `\\mathcal{P}(${f})`
+    if (builtin(head, "Set.Nonempty") && args.length === 1) return group(`${f} \\ne \\emptyset`)
+    if ((builtin(head, "min") || builtin(head, "max")) && args.length === 2)
+      return `${head.name === "min" ? "\\min" : "\\max"}\\{${f}, ${s}\\}`
+    const objective = args[0].kind === "ref" ? f : `(${f})`
+    if ((builtin(head, "IsMinOn") || builtin(head, "IsMaxOn")) && args.length === 3) {
+      const y = symbol(fresh("y", used))
+      return group(
+        tex`\forall ${y}\in ${s},\, ${objective}(${x}) ${head.name === "IsMinOn" ? "\\le" : "\\ge"} ${objective}(${y})`,
+      )
+    }
+    const target = resolvedDefinition(e)
+    if (target && args.length === 2 && minimizer(target)) {
+      return argmin(objective, s, symbol(fresh("z", used)))
+    }
+    if (target && args.length === 1 && effectiveDomain(target)) return `\\operatorname{dom}(${f})`
+    return `${show(head)}(${names.join(", ")})`
+  }
+  return (e: Expr) => {
+    reserveNames(e, used)
+    return show(e)
+  }
+}
+
+type Format = ReturnType<typeof formatter>
+
+function quantified(variable: Binding, show: Format): string {
+  const name = symbol(variable.name)
+  if (!variable.type) return name
+  if (variable.restricted) return `${name} \\in ${show(variable.type)}`
+  return typed(name, variable.type, show)
+}
+
+function knownDomain(type: Expr) {
+  if (type.kind === "apply") return builtin(type.head, "ContinuousMap") || builtin(type.head, "Fin")
+  if (type.kind !== "ref") return false
+  if (type.binding?.type) {
+    const t = type.binding.type
+    return universe(t) || (type.binding.notation && t.kind === "apply" && builtin(t.head, "Set"))
+  }
+  return (
+    builtin(type, type.name) &&
+    /^(?:ℕ|ℤ|ℚ|ℝ|ℂ|ℝ≥0∞?|Nat|Int|Rat|Real|Complex|EReal|NNReal|ENNReal)$/.test(type.name)
+  )
+}
+
+function typed(names: string, type: Expr, show: Format) {
+  if (universe(type)) return `${names} \\text{ (a set)}`
+  if (type.kind === "apply" && builtin(type.head, "Set") && type.args.length === 1)
+    return `${names} \\subseteq ${show(type.args[0])}`
+  // An unrecognized type can be a proposition. A type annotation is neutral;
+  // membership would turn a proof parameter into an element of a set.
+  return `${names} ${knownDomain(type) ? "\\in" : ":"} ${show(type)}`
+}
+
+const spaces = new Map(
+  Object.entries({
+    LinearOrder: "a linearly ordered set",
+    PartialOrder: "a partially ordered set",
+    Preorder: "a preordered set",
+    TopologicalSpace: "a topological space",
+    MetricSpace: "a metric space",
+  }),
+)
+type Run = string | { math: string }
+function list(intro: string, items: Run[][]): Block[] {
+  if (!items.length) return []
+  const paragraph: Run[] = [intro]
+  for (const [i, item] of items.entries()) {
+    if (i) paragraph.push(i === items.length - 1 ? (i === 1 ? " and " : ", and ") : ", ")
+    paragraph.push(...item)
+  }
+  paragraph.push(".")
+  return [{ paragraph }]
+}
+function background(stmt: Statement, show: Format) {
+  const objects: Run[][] = []
+  const conditions: Run[][] = []
+  const instances = stmt.bindings.filter((b) => b.instance)
+  const described = new Set<Binding>()
+  for (const b of stmt.bindings) {
+    if (!b.type) continue
+    const type = b.type
+    if (b.instance && b.name && b.referenced) {
+      objects.push([math(`${symbol(b.name)} : ${show(type)}`)])
+      continue
+    }
+    if (described.has(b)) continue
+    if (b.notation) {
+      objects.push([math(`${symbol(b.name)} := ${show(type)}`)])
+      continue
+    }
+    if (b.instance || isCondition(type)) {
+      const parameter = b.explicit && stmt.content.kind === "definition"
+      if (b.name && !b.instance && (b.referenced || parameter))
+        objects.push([math(symbol(b.name)), " be a proof of ", math(show(type))])
+      else conditions.push([math(show(type))])
+      continue
+    }
+    if (universe(type)) {
+      const classes = new Map<string, Binding>()
+      for (const instance of instances) {
+        const t = instance.type
+        if (t?.kind !== "apply" || !builtin(t.head, t.head.name)) continue
+        if (t.args.length === 1 && refers(t.args[0], b)) classes.set(t.head.name, instance)
+        if (t.args.length === 2 && builtin(t.args[0], "ℝ") && refers(t.args[1], b))
+          classes.set(`real ${t.head.name}`, instance)
+      }
+      const take = (name: string) => {
+        const instance = classes.get(name)
+        if (instance) described.add(instance)
+        return !!instance
+      }
+      const phrase: Run[] = [math(symbol(b.name)), " be a set"]
+      if (take("real InnerProductSpace")) {
+        take("NormedAddCommGroup")
+        phrase[1] = take("CompleteSpace")
+          ? " be a real Hilbert space"
+          : " be a real inner product space"
+      } else if (take("real NormedSpace")) {
+        take("NormedAddCommGroup")
+        phrase[1] = " be a real normed space"
+      } else if (take("LT")) phrase.push(" with a relation ", math("<"))
+      else if (take("LE")) phrase.push(" with a relation ", math("\\le"))
+      else
+        for (const [name, kind] of spaces) {
+          if (!take(name)) continue
+          phrase[1] = ` be ${kind}`
+          break
+        }
+      objects.push(phrase)
+    } else {
+      const group = stmt.bindings.filter((x) => x.type === type)
+      for (const x of group) described.add(x)
+      const names = group.map((x) => symbol(x.name)).join(", ")
+      if (builtin(type, "Prop"))
+        objects.push([math(names), group.length === 1 ? " be a proposition" : " be propositions"])
+      else if (
+        type.kind === "binary" &&
+        ["→", "->"].includes(type.op) &&
+        builtin(type.right, "Prop")
+      )
+        objects.push([
+          math(names),
+          group.length === 1 ? " be a predicate on " : " be predicates on ",
+          math(show(type.left)),
+        ])
+      else objects.push([math(typed(names, type, show))])
+    }
+  }
+  return [...list("Let ", objects), ...list("Suppose that ", conditions)]
+}
+
+function definition(stmt: Statement, show: Format): Block[] {
+  if (stmt.content.kind !== "definition") return []
+  const { result, value } = stmt.content
+  const minimum = minimizer(stmt)
+  if (minimum) {
+    const f = symbol(minimum.f.name)
+    const s = symbol(minimum.set.name)
+    const x = symbol(minimum.variable.name)
+    const y = symbol(fresh("y", new Set([minimum.f.name, minimum.set.name, minimum.variable.name])))
+    return [
+      paragraph`The set of global minimizers of ${f} over ${s} is defined by`,
+      {
+        display: tex`${argmin(f, s, x)} := \left\{${x}\in ${s}\mid ${f}(${x})\le ${f}(${y})\ \text{for all }${y}\in ${s}\right\}.`,
+      },
+    ]
+  }
+  const domain = effectiveDomain(stmt)
+  if (domain && value.kind === "binder") {
+    const f = symbol(domain.name)
+    const x = symbol(value.variable.name)
+    return [
+      paragraph`The effective domain of ${f} is`,
+      { display: tex`\operatorname{dom}(${f}) := \{${x}\mid ${f}(${x})\ne +\infty\}.` },
+    ]
+  }
+  const args = stmt.bindings.filter((b) => b.explicit).map((b) => symbol(b.name))
+  const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
+  if (value.kind === "binder" && value.op === "⨅" && result && builtin(result, "EReal")) {
+    const rhs =
+      value.body.kind === "binary" && value.body.op === ":" && builtin(value.body.right, "EReal")
+        ? { ...value, body: value.body.left }
+        : value
+    return [
+      paragraph`Define ${lhs} as the following infimum in the extended real line ${show(result)}:`,
+      { display: `${lhs} := ${show(rhs)}.` },
+    ]
+  }
+  const rhs = stmt.source.kind === "abbrev" ? expandAlias(stmt, value) : value
+  if (builtin(result, "Prop"))
+    return [paragraph`The condition ${lhs} means that`, { display: `${show(rhs)}.` }]
+  const declared = result ? typed(lhs, result, show) : lhs
+  return [paragraph`Define ${declared} by`, { display: `${lhs} := ${show(rhs)}.` }]
+}
+
+function record(stmt: Statement, show: Format): Block[] {
+  if (stmt.content.kind !== "record") return []
+  const { property, parents, fields } = stmt.content
+  const name = symbol(stmt.source.name)
+  const blocks: Block[] = [
+    property
+      ? paragraph`The condition ${name} has the following requirements.`
+      : paragraph`We define ${name} as follows.`,
+  ]
+  for (const parent of parents)
+    blocks.push(paragraph`The structure inherits the data and conditions of ${show(parent)}.`)
+  const data: string[] = []
+  function flush() {
+    if (data.length) blocks.push(paragraph`The components include ${data.join(",\\quad ")}.`)
+    data.length = 0
+  }
+  // Group only adjacent components: a later type can refer to a proof field.
+  for (const { source, binding } of fields) {
+    if (binding?.type && !property && !isCondition(binding.type)) {
+      data.push(typed(symbol(binding.name), binding.type, show))
+      continue
+    }
+    flush()
+    if (!binding?.type) {
+      blocks.push({ missing: source.position.line + 1, character: source.position.character })
+      continue
+    }
+    const condition = binding.type
+    if (binding.referenced) {
+      blocks.push(paragraph`We require a proof ${symbol(binding.name)} of ${show(condition)}.`)
+      continue
+    }
+    if (condition.kind === "binder" && condition.op === "∀") {
+      const { variable, body } = condition
+      const x = quantified(variable, show)
+      if (body.kind === "binder" && body.op === "∃") {
+        const y = quantified(body.variable, show)
+        blocks.push(paragraph`For every ${x}, there is some ${y} such that ${show(body.body)}.`)
+        continue
+      }
+      if (
+        body.kind === "binary" &&
+        body.op === "≠" &&
+        builtin(body.right, "⊥") &&
+        body.left.kind === "apply"
+      ) {
+        const type = body.left.head.binding?.type
+        if (type?.kind === "binary" && builtin(type.right, "EReal")) {
+          const constraint = `${show(body.left)} \\ne -\\infty`
+          blocks.push(paragraph`For every ${x}, we require ${constraint}.`)
+          continue
+        }
+      }
+    }
+    if (condition.kind === "apply" && builtin(condition.head, "Set.Nonempty")) {
+      const target = resolvedDefinition(condition.args[0])
+      if (target && effectiveDomain(target)) {
+        blocks.push(paragraph`The effective domain must be nonempty: ${show(condition)}.`)
+        continue
+      }
+    }
+    blocks.push(paragraph`We require ${show(condition)}.`)
+  }
+  flush()
+  return blocks.length > 1 ? blocks : []
+}
+
+function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
+  const example = exampleFunction(stmt)
+  if (example) {
+    const { fn, name } = example
+    const x = symbol(fn.variable.name)
+    const f = symbol(name)
+    const real = symbol("ℝ")
+    const type = `${f} : ${real} \\to ${real}`
+    // A name in the point can mean a different object from the lambda binder.
+    const literal = example.point.kind === "ref" && /^\d+$/.test(example.point.name)
+    const value = literal ? `${f}(${x}) = ${show(fn.body)}` : show(fn)
+    const point = literal ? `${x} = ${show(example.point)}` : show(example.point)
+    return [
+      paragraph`The function ${type} defined by ${value} attains its global minimum at ${point}.`,
+    ]
+  }
+  if (equalValues(stmt))
+    return [paragraph`Then the two global minimizers attain the same value: ${show(conclusion)}.`]
+  return [{ display: `${show(conclusion)}.` }]
+}
+
+/** Undefined retains the existing rendering for fragments outside this grammar. */
+export function statementBlocks(d: Declaration, hover?: string | null): Block[] | undefined {
+  try {
+    // Preserve the specialized metric projection, cone and product-space notation
+    // and the existing renderer for local assignments and equation clauses.
+    const text = `${d.signature} ${["def", "abbrev"].includes(d.kind) ? d.body : ""}`
+    if (/\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text) || /^\s*\|/.test(d.body))
+      return
+    const stmt = declaration(d, hover)
+    if (!stmt) return
+    if (
+      stmt.bindings.some(
+        ({ type }) =>
+          type?.kind === "apply" &&
+          ["ProperCone", "WithLp", "EuclideanSpace"].some((name) => builtin(type.head, name)),
+      )
+    )
+      return
+    const show = formatter(stmt)
+    const body =
+      stmt.content.kind === "definition"
+        ? definition(stmt, show)
+        : stmt.content.kind === "record"
+          ? record(stmt, show)
+          : claim(stmt, show, stmt.content.conclusion)
+    if (body.length) return [...background(stmt, show), ...body]
+  } catch {
+    return
+  }
+}

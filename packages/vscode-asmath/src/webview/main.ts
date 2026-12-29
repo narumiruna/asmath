@@ -1,4 +1,13 @@
-import { details, el, goalState, renderCard, renderManuscript, statement } from "asmath/cards"
+import {
+  cardState,
+  details,
+  el,
+  goalState,
+  proofHint,
+  renderCard,
+  renderManuscript,
+  statement,
+} from "asmath/cards"
 import type { Message, Request, Snapshot } from "../protocol.ts"
 
 declare function acquireVsCodeApi(): { postMessage(message: Request): void }
@@ -10,7 +19,7 @@ type Slot = {
   card: HTMLElement
   entry?: Entry | null
   manuscript?: HTMLElement
-  latexOpen: boolean
+  expanded?: ReturnType<typeof cardState>
   lastStep?: number
 }
 
@@ -268,11 +277,9 @@ function update(data: Snapshot) {
     card.append(el("code", label), el("p", "Reading declaration…", "hint"))
     // Reserve the old layout while replacing stale content and jump targets.
     if (heights[index]) card.style.minHeight = `${heights[index]}px`
-    const latexOpen =
-      same &&
-      snapshot.labels[index] === label &&
-      !!slots[index].card.querySelector(".latex-panel:not([hidden])")
-    return { card, latexOpen }
+    const expanded =
+      same && snapshot.labels[index] === label ? cardState(slots[index].card) : undefined
+    return { card, expanded }
   })
   snapshot = data
   main.removeAttribute("aria-busy")
@@ -297,12 +304,11 @@ function render(index: number) {
   } else {
     const number = (numbers.get(entry.kind) ?? 0) + 1
     numbers.set(entry.kind, number)
-    const hint = snapshot.status === "checked" ? "" : status.textContent
-    slot.manuscript = renderCard(card, entry, number, hint, () => openSteps(index))
+    const hint = proofHint(snapshot.status)
+    slot.manuscript = renderCard(card, entry, number, hint, () => openSteps(index), slot.expanded)
     card.querySelector(".sources")?.remove()
     card.querySelector(".meta code")?.remove()
     card.querySelector(".line")?.replaceWith(lineButton(index, entry.position.line))
-    if (slot.latexOpen) card.querySelector<HTMLButtonElement>(".latex")?.click()
     const jump = card.querySelector<HTMLButtonElement>(".show-steps")
     if (jump) {
       jump.disabled = snapshot.status !== "checked"

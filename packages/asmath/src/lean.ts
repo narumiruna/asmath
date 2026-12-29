@@ -17,6 +17,7 @@ type Snapshot = {
   version: number
   diagnostics: Diagnostic[]
   checked: boolean
+  requests: Map<string, Promise<unknown>>
 }
 
 /** One Lean server and at most one open document. */
@@ -88,7 +89,7 @@ export class LeanClient {
     if (this.current?.uri === uri && version <= this.current.version) {
       throw new Error("Stale Lean document version")
     }
-    const doc: Snapshot = { uri, version, diagnostics: [], checked: false }
+    const doc: Snapshot = { uri, version, diagnostics: [], checked: false, requests: new Map() }
     this.current = doc
     await this.ready
     if (this.closed) throw new Error("Lean client closed")
@@ -126,15 +127,29 @@ export class LeanClient {
   private async query<T>(method: string, position: Position, version: number): Promise<T | null> {
     const doc = this.current
     if (!doc?.checked || doc.version !== version) return null
-    try {
-      const result = await this.timed(
+    // Steps and proof rendering often request the same cursor. Never share a
+    // result across snapshots, even for a file reopened at the same position.
+    const key = `${method}:${position.line}:${position.character}`
+    const { requests } = doc
+    let pending = requests.get(key)
+    if (!pending) {
+      pending = this.timed(
         this.rpc.sendRequest<T | null>(method, {
           textDocument: { uri: doc.uri },
           position,
         }),
       )
-      return doc === this.current ? result : null
+      if (requests.size >= 128) {
+        const oldest = requests.keys().next().value
+        if (oldest) requests.delete(oldest)
+      }
+      requests.set(key, pending)
+    }
+    try {
+      const result = await pending
+      return doc === this.current ? (result as T | null) : null
     } catch (error) {
+      if (requests.get(key) === pending) requests.delete(key)
       if (doc !== this.current) return null
       throw error
     }

@@ -26,6 +26,8 @@ test("goal notation handles implicit membership binders, absolute values and nes
   assert.match(forall, /^\\forall w \\in K_\{E\} , 0 \\le/)
   assert.match(check(formula("|⟪x, y⟫| ≤ ‖x‖ * ‖y‖")), /lvert.*rvert.*\\le.*lVert/)
   assert.match(check(formula("‖x‖⁻¹ ^ 2")), /\\left\(.*\^\{-1\}\\right\) \^\{2\}/)
+  assert.match(check(formula("x ^ (a - 1)⁻¹")), /x \^\{\\left\( a - 1 \\right\)\^\{-1\}\}/)
+  assert.match(check(formula("⋃ i, ⋂ j, s i j")), /bigcup_\{i\}.*bigcap_\{j\}/)
 })
 
 test("projection uses the right cone and preserves all three conditions", () => {

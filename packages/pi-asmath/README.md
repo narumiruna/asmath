@@ -50,16 +50,16 @@ Only the selected file is watched. Saving it updates the preview automatically. 
 
 ## Reading the preview
 
-**Paper** displays one card for each recognized declaration in source order. There is no declaration menu in this view. Statements appear first. After Lean checks the source, available proofs appear below their statements automatically.
+**Paper** reads definitions, abbreviations, theorems, lemmas, examples, structures and classes in source order. It shows the objects, assumptions and conclusion of each supported statement. Later cards can use notation from an earlier definition. Statements appear first, even in unchecked snippets. After Lean checks the source, supported proofs appear below their statements. A new edit clears the previous proofs.
 
 - Select **LaTeX** to show the main formula on a card, then **Copy LaTeX** to copy it. Only wide display equations scroll horizontally.
 - Expand **Lean source** for the original code or **Inferred type** for the type Lean reports, when available.
 - Select **Steps →** on a proof to open **Proof Steps**. This view keeps the declaration and step menus. Each tactic shows the goals before and after it. Expand **Hypotheses and full goals** for Lean's output.
 - Return to **Paper** to resume reading. If you select a different declaration in **Proof Steps**, the preview returns to that card instead.
 
-AsMath splits `by` proofs at lines and semicolons outside paired delimiters.
+AsMath splits `by` proofs at tactic boundaries. Multiline arguments, balanced groups and calculation rows can belong to the same step.
 
-The interface and generated explanations are in English. Source text, declaration comments, identifiers and Lean diagnostics retain their original wording.
+The interface and generated explanations are in English. Source text, identifiers and Lean diagnostics retain their original wording. The formatter does not use comments as proof evidence.
 
 [`trace.ts`](../asmath/src/trace.ts) reads branch hypotheses, intermediate rewrites and proof-term types from Lean. [`paper.ts`](../asmath/src/paper.ts) uses rules to present supported calculations, rewrites, transitivity arguments, case splits and cone proofs. It summarizes automated tactics rather than reconstructing their internal search.
 

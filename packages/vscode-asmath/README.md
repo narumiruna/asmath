@@ -20,16 +20,16 @@ Use desktop VS Code 1.146 or later. Install Lean 4 and make sure `lean` is on th
    ```
 
 2. Click the preview icon in the editor title bar or run **AsMath: Open Preview to the Side**. If you join the editor groups, run the command again from the Lean file to restore the split.
-3. Change `3` to `5` without saving. The formula in **Paper** updates first. The proof follows after Lean checks this revision.
+3. Change `3` to `5` without saving. The mathematical statement in **Paper** updates first. The proof follows after Lean checks this revision.
 
 ## Reading a proof
 
-- **Paper** shows mathematical statements and English proofs. Use **LaTeX** to view the formula source. Click a line number to return to the editor.
+- **Paper** shows definitions, abbreviations, theorems, lemmas, examples, structures and classes in source order. It introduces the objects and conditions of a statement and reuses supported notation from earlier declarations. Use **LaTeX** to view the main formula source. Click a line number to return to the editor.
 - **Proof Steps** shows the goals before and after the selected tactic. Use **Back to Paper** to return to your reading position.
 - The preview follows the most recent eligible Lean editor. An edit or file switch hides the previous proof immediately. Switching to a non-Lean tab keeps the preview open.
 - Close the last tab for the source file to preview another visible Lean file or return to the empty page. Close the preview to stop its Lean server.
 
-AsMath does not guess missing arguments. A Lean error, incomplete proof, unsupported step or unavailable server can leave a gap. Read the diagnostic, inspect the step or go to the source. Untitled documents, files outside the workspace and virtual workspaces are not supported.
+The English text is a rule-based rendering, not a second verification of the proof. Unrecognized syntax can fall back to a formula or Lean source. A Lean error, incomplete proof, unsupported step or unavailable server can leave a gap. Read the diagnostic, inspect the step or go to the source. Untitled documents, files outside the workspace and virtual workspaces are not supported.
 
 ## Install from source
 
