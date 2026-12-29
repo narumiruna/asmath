@@ -40,6 +40,19 @@ asmath Example.lean > Example.md
 
 Lean can execute code. Only check files and projects you trust. The [CLI guide](packages/asmath-cli/README.md) describes the output and exit codes. In Node.js, import `fileToMarkdown` from `asmath/markdown` and call `await fileToMarkdown("Example.lean")` to get the same text without starting a browser or file watcher.
 
+### Translate theorems with Lean
+
+Use `asmath --lean <file.lean>` for English with Unicode symbols instead of the default Paper article with LaTeX. This mode needs `lake` on your `PATH` and the Lean version in [lean-toolchain](packages/asmath-lean/lean-toolchain) (`v4.38.0-rc2`). Use a trusted project with its imports built under that version.
+
+After `npm ci`, run this example from the AsMath root without linking the CLI:
+
+```sh
+(cd packages/asmath-lean && lake build)
+node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinMax.lean > MinMax.md
+```
+
+In Node.js, import `leanFileToMarkdown` from `asmath/markdown` and call `await leanFileToMarkdown("Example.lean")`. Only theorems with source locations are included. **Conclusion only** may omit hypotheses. See the [CLI guide](packages/asmath-cli/README.md#translate-theorems-with-lean) for limits and standalone files.
+
 ## Reading a mathematical article
 
 **Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure`, `class`, `inductive`, `class inductive`, `instance` and `opaque`, including individual members of `mutual` blocks. Recognition does not guarantee a translation. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.
@@ -123,7 +136,7 @@ Each package extends [`tsconfig.base.json`](tsconfig.base.json).
 [`packages/asmath-lean`](packages/asmath-lean) is a standalone Lake project, not an npm
 workspace. It reads trusted Lean source from stdin and returns JSON for named theorem
 conclusions and selected proof steps. TypeScript renders the supported cases.
-This experiment does not change the CLI or live previews.
+Only `asmath --lean` uses this extractor in the CLI. Live previews do not use it.
 
 From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
 Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,

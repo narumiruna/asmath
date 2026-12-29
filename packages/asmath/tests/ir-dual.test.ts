@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import test from "node:test"
+import { leanFileToMarkdown } from "asmath/markdown"
 import { extractFile, renderConclusion, renderProof } from "../src/ir.ts"
 import { inventory } from "../tools/inventory.ts"
 import { alignTheorems } from "../tools/lean-pilot.ts"
@@ -10,7 +11,7 @@ const project = process.cwd()
 const file = resolve(project, "Mathlib/Order/MinMax.lean")
 const skip = !existsSync(file) && "Run from a trusted Mathlib checkout"
 
-test("MinMax links duals to source declarations, not internal proofs", { skip }, () => {
+test("MinMax links duals to source declarations, not internal proofs", { skip }, async () => {
   const input = readFileSync(file, "utf8")
   const { commands, errors, module } = inventory(input, file, project)
   assert.deepEqual(errors, [])
@@ -183,6 +184,14 @@ test("MinMax links duals to source declarations, not internal proofs", { skip },
   assert.equal(selected.get("min_le_of_left_le"), "min_le_of_left_le")
   assert.equal(links.get("instLawfulOrderSup_mathlib"), "instLawfulOrderInf_mathlib")
   assert.equal(selected.get("instLawfulOrderSup_mathlib"), "instance")
+
+  const article = await leanFileToMarkdown(file)
+  const names = Array.from(article.matchAll(/^(?:## Theorem |- )`([^`]+)`/gm), (m) => m[1])
+  assert.deepEqual(names.sort(), [...selected.keys()].sort())
+  assert.ok(article.includes("## Theorem `min_idem`\n\nFor every element x"))
+  assert.ok(article.includes("**Proof.** The minimum selects one of its two arguments."))
+  assert.ok(article.includes("Suppose a < b. Then a < max(b, c)."))
+  assert.ok(article.includes("By the hypothesis, min(b, c) ≤ b < a."))
 
   const helpers = commands.flatMap((c) => c.declarations).filter((d) => d.internal)
   const other = new Set(report.other.map((r) => r.conclusion.name))

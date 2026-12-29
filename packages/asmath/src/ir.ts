@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
 import {
@@ -152,9 +153,12 @@ export function decodeConclusions(json: string): Conclusion[] {
   return conclusions(JSON.parse(json))
 }
 
-// Offline experiment only. Both the Lake project and the source must be trusted.
+// Both the Lake project and the source must be trusted.
 function run(input: string, project: string, ...args: string[]) {
   const exe = resolve(import.meta.dirname, "../../asmath-lean/.lake/build/bin/asmath-order")
+  if (!existsSync(exe)) {
+    throw Error("Build the Lean extractor first: (cd packages/asmath-lean && lake build)")
+  }
   return execFileSync("lake", ["env", exe, ...args], {
     cwd: project,
     input,
@@ -204,14 +208,39 @@ export function decodeFile(json: string, file: string, request: string, expected
   }
 }
 
-export function extractFile(input: string, file: string, project: string, expectedModule?: string) {
+function runFile(
+  input: string,
+  file: string,
+  project: string,
+  expectedModule: string | undefined,
+  ...args: string[]
+) {
   const path = resolve(project, file)
   const request = createHash("sha256").update(input).digest("hex")
   const start = performance.now()
-  const json = run(input, project, path, request)
+  const json = run(input, project, ...args, path, request)
   const received = performance.now()
   const result = decodeFile(json, path, request, expectedModule)
   return { ...result, request, elapsedMs: received - start, decodeMs: performance.now() - received }
+}
+
+export function extractFile(input: string, file: string, project: string, expectedModule?: string) {
+  return runFile(input, file, project, expectedModule)
+}
+
+export function extractTheorems(input: string, file: string, project: string) {
+  try {
+    return runFile(input, file, project, undefined, "--theorems").rows
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw Error("Could not start Lake. Check that lake is on your PATH.", { cause: error })
+    }
+    if (error instanceof Error && "stderr" in error && typeof error.stderr === "string") {
+      const message = error.stderr.trim().replace(/^uncaught exception: /, "")
+      if (message) throw Error(message, { cause: error })
+    }
+    throw error
+  }
 }
 
 export function renderConclusion(row: Conclusion) {

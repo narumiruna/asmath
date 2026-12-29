@@ -33,8 +33,37 @@ To save the article, redirect standard output:
 asmath Example.lean > Example.md
 ```
 
-The article uses LaTeX between `$` delimiters for inline math and `$$` delimiters for display math. Translation gaps and incomplete proofs are marked in the article. Exit code 0 means the command ran successfully, not that every argument was translated.
+The default Paper article uses LaTeX between `$` delimiters for inline math and `$$` delimiters for display math. Translation gaps and incomplete proofs are marked in the article. Exit code 0 means the command ran successfully, not that every argument was translated.
 
-File errors, unavailable Lean and Lean check errors go to standard error and return exit code 1 without printing an article. Passing anything other than one argument returns exit code 2.
+See [Reading a mathematical article](../../README.md#reading-a-mathematical-article) for Paper's translation limits.
 
-See [Reading a mathematical article](../../README.md#reading-a-mathematical-article) for translation limits.
+## Translate theorems with Lean
+
+Run `asmath --lean <file.lean>` to print English with Unicode symbols instead of LaTeX. Use only trusted files and projects. Put `lake` on your `PATH` and install the Lean version in [lean-toolchain](../asmath-lean/lean-toolchain) (`v4.38.0-rc2`). Build the project's imports with that same version.
+
+After `npm ci`, build the native extractor from the AsMath root. You can run the CLI directly without `npm link`:
+
+```sh
+(cd packages/asmath-lean && lake build)
+node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinMax.lean > MinMax.md
+```
+
+For a standalone file, AsMath runs in the file's directory. If Elan would select another version there, specify the toolchain:
+
+```sh
+ELAN_TOOLCHAIN=leanprover/lean4:v4.38.0-rc2 asmath --lean Example.lean
+```
+
+AsMath runs the native extractor once under `lake env` in the same project as the default command. It passes the file path and sends the source text on standard input. It does not load a plugin, open a browser or fall back to Paper.
+
+The article covers only theorem constants with source locations, including generated duals and theorem-valued instances. It excludes definitions, examples, projections and names Lean marks as internal. Lean treats a name component starting with `_` as internal, even in user code. Private theorems keep their full names.
+
+- **Conclusion only** may omit hypotheses. Proof gaps are marked separately.
+- A theorem is incomplete if it or a local dependency uses `sorry`.
+- The article lists untranslated theorems. If the file contains no eligible theorems, it says so.
+
+In Node.js, import `leanFileToMarkdown` from `asmath/markdown` and call `await leanFileToMarkdown("Example.lean")`. The native extraction step runs synchronously. Use `fileToMarkdown` for the default Paper article.
+
+## Exit codes
+
+Both modes return 0 on success, even for incomplete translations. File, tool and Lean errors go to standard error and return 1 without printing an article. Invalid usage returns 2.
