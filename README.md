@@ -202,11 +202,13 @@ The JSON report pairs explicit `theorem` and `lemma` declarations with extractor
 results by source blob, command, full name and UTF-16 selection. Two theorems
 cannot claim the same identifier. Lean identifies the parent structure of each
 projection so the pilot can list these separately from source theorems.
-The `unlocated` list records theorem constants without
-a source selection, including compiler-generated results. They do not count
-as source theorems. If the pilot cannot match the parsed declaration name to
-one checked constant, it reports the missing selection as an issue. It also
-flags missing declaration syntax and selections outside the declaration body.
+If a projection matches `theorem` or `lemma` syntax, the pilot reports the
+conflict instead of accepting it as a source theorem. The `unlocated` list
+records theorem constants without a source selection, including results that
+the compiler generates. They do not count as source theorems. If the pilot
+cannot match the parsed declaration name to one checked constant, it reports
+the missing selection as an issue. It also flags missing declaration syntax
+and selections outside the declaration body.
 Tool and alignment errors give a nonzero exit status.
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the command took 6.9 seconds including the

@@ -90,6 +90,23 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
     proof: false,
   }
   const field = { ...command.declarations[0], projectionOf: parent.name }
+  const projected = { ...command, declarations: [field] }
+  for (const parsed of [
+    projected,
+    { ...projected, kind: "lemma", items: [] },
+    { ...projected, kind: "Lean.Parser.Command.in" },
+  ]) {
+    for (const output of [rows, []]) {
+      const report = alignTheorems([parsed], output)
+      assert.ok(report.issues.some((issue) => issue.includes(name)))
+      assert.ok(report.theorems.every((theorem) => !("ir" in theorem)))
+    }
+  }
+  const extra = { ...field, name: "N.p", userName: "N.p", selection: nested }
+  const ambiguous = { ...command, declarations: [...command.declarations, extra] }
+  const conflict = alignTheorems([ambiguous], rows)
+  assert.ok(conflict.issues.length)
+  assert.ok(conflict.theorems.every((theorem) => !("ir" in theorem)))
   const structure = {
     ...command,
     identifier: parent.selection,

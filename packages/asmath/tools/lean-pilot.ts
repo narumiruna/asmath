@@ -36,6 +36,7 @@ function outerDeclaration(cmd: Command) {
   const owners = cmd.declarations.filter(
     (c) =>
       !c.auxiliary &&
+      c.projectionOf === undefined &&
       isDeepStrictEqual(c.selection, identifier) &&
       (structure ? c.kind === "inductive" : kind === `Lean.Parser.Command.${c.kind}`),
   )
@@ -96,6 +97,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
       }
       if (!c?.selection || !encloses(cmd, item) || names.get(c.name)?.length !== 1)
         return fail("missing or ambiguous declaration")
+      if (c.projectionOf !== undefined) return fail("projection in theorem syntax")
       if (selections.get(location(c.selection))?.length !== 1) return fail("duplicate selection")
       if (
         (cmd.kind === "Lean.Parser.Command.declaration" || cmd.kind === "lemma") &&
