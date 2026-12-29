@@ -61,6 +61,9 @@ test("missing or mismatched premises and unvisited siblings cannot close an argu
     assert.deepEqual(compose([other]), [gap])
   }
   assert.deepEqual(compose([step("exact add_comm a b", goal("a * b = b * a"))]), [gap])
+  const local = goal("P")
+  local.facts.set("rfl", "P")
+  assert.match(JSON.stringify(compose([step("exact rfl", local)])), /hypotheses/)
 })
 
 test("bounds require the matching premise, order, operation and endpoints", () => {

@@ -98,6 +98,30 @@ test("hover adds inferred binders without erasing the notation in the definition
   }
 })
 
+test("expanded quantifiers and set predicates are grouped inside other conditions", () => {
+  for (const extreme of ["IsMinOn", "IsMaxOn"]) {
+    const [d] = parseSource(feasible.replace("x ∈ S ∧ IsMinOn f S x", `${extreme} f S x ∧ x ∈ S`))
+    assert.match(text(d), /\(\\forall y\\in S,.*f\(y\)\) \\land x \\in S/)
+  }
+  const [mapped] = parseSource(
+    "example (S : Set ℝ) (a : ℝ) : IsMinOn (fun t => t ^ 2) S a := by sorry",
+  )
+  assert.match(text(mapped), /\(t \\mapsto t \^\{2\}\)\(a\)/)
+  const [d] = parseSource("example (S : Set ℝ) : S.Nonempty = Set.Nonempty S := by rfl")
+  assert.match(text(d), /\(S \\ne \\emptyset\) = \(S \\ne \\emptyset\)/)
+})
+
+test("bundled functions keep their names while continuity is a condition", () => {
+  const [d] = parseSource(
+    "example (f : ContinuousMap ℝ ℝ) (x : ℝ) (h : Continuous f) : f x = f x := by rfl",
+  )
+  const output = text(d)
+  assert.match(
+    output,
+    /Let f \\in .*ContinuousMap.*\nSuppose that .*Continuous\}\(f\).*\nf\(x\) = f\(x\)/,
+  )
+})
+
 test("conditional branches are not function arguments", () => {
   const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
   const value = declaration(d)?.content

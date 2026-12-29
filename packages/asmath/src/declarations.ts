@@ -170,7 +170,8 @@ export function isCondition(e?: Expr): boolean {
     return builtin(type, "Prop")
   }
   if (head.definition) return head.definition.conclusion === "Prop"
-  return /^(?:True|False|Is[A-Z]\w*|Continuous\w*|(?:Strong)?Convex(?:On)?|(?:Lower|Upper)Semicontinuous(?:On)?|Differentiable(?:On|At)?|HasFDerivAt|Lipschitz(?:On)?With|Tendsto|(?:.+\.)?Nonempty)$/.test(
+  // An unknown type may carry data (for example ContinuousMap). Keep its binder.
+  return /^(?:True|False|Is(?:Compact|Closed|Open|Connected|Bounded|Preconnected|LocallyClosed|(?:Local)?(?:Min|Max)(?:On|At))|Continuous(?:On|At|WithinAt)?|(?:Strong)?Convex(?:On)?|(?:Lower|Upper)Semicontinuous(?:On)?|Differentiable(?:On|At)?|HasFDerivAt|Lipschitz(?:On)?With|Tendsto|(?:.+\.)?Nonempty)$/.test(
     head.name,
   )
 }

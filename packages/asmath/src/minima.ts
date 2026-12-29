@@ -23,7 +23,15 @@ export function competingPoints(d: Declaration, proof: Inference) {
   const { facts } = proof.source.before
   for (const fact of facts.values()) {
     const [point, op, name, fn, s, ...rest] = fact.split(/\s+/)
-    if (point !== x || op !== "∈" || fn !== f || !s || rest.length || !isMinimizerSet(d, name))
+    if (
+      point !== x ||
+      op !== "∈" ||
+      fn !== f ||
+      !s ||
+      rest.length ||
+      facts.has(name.split(".")[0]) ||
+      !isMinimizerSet(d, name)
+    )
       continue
     if ([...facts.values()].includes(`${y} ∈ ${name} ${f} ${s}`)) return { f, x, y, s }
   }
@@ -42,6 +50,7 @@ export function squareMinimum(d: Declaration, trace: Trace[]) {
     point !== "0" ||
     op !== "∈" ||
     typeof set !== "string" ||
+    choose.before.facts.has(set.split(".")[0]) ||
     !isMinimizerSet(d, set) ||
     domain !== "Set.univ" ||
     extra.length ||

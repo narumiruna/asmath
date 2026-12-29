@@ -258,8 +258,8 @@ function exact(p: Passage, t: Trace, d?: Declaration) {
     } else p.say`Combining the two relations gives`
     p.display(deduction.display)
     if (deduction.bound) p.say`It follows that ${target}.`
-  } else if (/^(?:Iff\.)?rfl$/.test(body)) p.template(rules.finish.rfl, target)
-  else if (t.before.facts.has(body)) p.say`The hypotheses give ${target}.`
+  } else if (t.before.facts.has(body)) p.say`The hypotheses give ${target}.`
+  else if (/^(?:Iff\.)?rfl$/.test(body)) p.template(rules.finish.rfl, target)
   else if (premise && argument && body === `${head} ${arg}` && relation(premise)?.op === "\\to") {
     const [domain, claim, ...rest] = premise.split(" → ")
     if (domain !== argument || claim !== t.before.target || rest.length) return p.missing(t)

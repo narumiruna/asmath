@@ -52,12 +52,14 @@ function universe(e: Expr) {
 function formatter(stmt: Statement) {
   const used = identifiers(stmt)
   function show(e: Expr, nested = false): string {
+    const group = (text: string) => (nested ? `(${text})` : text)
     if (e.kind === "raw") return render(e.tokens)
     if (e.kind === "ref") {
       if (builtin(e, "EReal")) return "\\overline{\\mathbb{R}}"
       if (builtin(e, "Set.univ")) return "\\text{the whole space}"
       const nonempty = e.name.match(/^([\p{L}_][\p{L}\d_']*)\.Nonempty$/u)
-      if (nonempty) return `${symbol(nonempty[1])} \\ne \\emptyset`
+      if (nonempty && !e.definition && !e.binding)
+        return group(`${symbol(nonempty[1])} \\ne \\emptyset`)
       return symbol(e.binding?.name ?? e.name)
     }
     if (e.kind === "binary") {
@@ -65,13 +67,12 @@ function formatter(stmt: Statement) {
       const join = (x: Expr) =>
         show(
           x,
-          x.kind === "binder" ||
-            (x.kind === "binary" &&
-              (!["→", "->", "↔", "<->", "∧", "∨"].includes(e.op) ||
-                !["=", "≤", "≥", "<", ">", "≠", "∈"].includes(x.op))),
+          // Applications and projections can expand into quantified propositions.
+          x.kind !== "binary" ||
+            !["→", "->", "↔", "<->", "∧", "∨"].includes(e.op) ||
+            !["=", "≤", "≥", "<", ">", "≠", "∈"].includes(x.op),
         )
-      const result = `${join(e.left)} ${op} ${join(e.right)}`
-      return nested ? `(${result})` : result
+      return group(`${join(e.left)} ${op} ${join(e.right)}`)
     }
     if (e.kind === "binder") {
       const x = symbol(e.variable.name)
@@ -93,24 +94,26 @@ function formatter(stmt: Statement) {
       if (e.op === "setOf") return tex`\left\{${index}\mid ${show(body)}\right\}`
       if (e.op === "⨅" || e.op === "⨆")
         return `${e.op === "⨅" ? "\\inf" : "\\sup"}_{${index}} ${show(body)}`
-      if (e.op === "fun") return `${index} \\mapsto ${show(body)}`
-      const result = tex`${symbol(e.op)} ${index},\, ${show(body)}`
-      return nested ? `(${result})` : result
+      if (e.op === "fun") return group(`${index} \\mapsto ${show(body)}`)
+      return group(tex`${symbol(e.op)} ${index},\, ${show(body)}`)
     }
     const { head, args } = e
     const names = args.map((x) => show(x))
     const [f, s, x] = names
     if (builtin(head, "Set") && args.length === 1) return `\\mathcal{P}(${f})`
-    if (builtin(head, "Set.Nonempty") && args.length === 1) return `${f} \\ne \\emptyset`
+    if (builtin(head, "Set.Nonempty") && args.length === 1) return group(`${f} \\ne \\emptyset`)
     if ((builtin(head, "min") || builtin(head, "max")) && args.length === 2)
       return `${head.name === "min" ? "\\min" : "\\max"}\\{${f}, ${s}\\}`
+    const objective = args[0].kind === "ref" ? f : `(${f})`
     if ((builtin(head, "IsMinOn") || builtin(head, "IsMaxOn")) && args.length === 3) {
       const y = symbol(fresh("y", used))
-      return tex`\forall ${y}\in ${s},\, ${f}(${x}) ${head.name === "IsMinOn" ? "\\le" : "\\ge"} ${f}(${y})`
+      return group(
+        tex`\forall ${y}\in ${s},\, ${objective}(${x}) ${head.name === "IsMinOn" ? "\\le" : "\\ge"} ${objective}(${y})`,
+      )
     }
     const target = resolvedDefinition(e)
     if (target && args.length === 2 && minimizer(target)) {
-      return argmin(args[0].kind === "binder" ? `(${f})` : f, s, symbol(fresh("z", used)))
+      return argmin(objective, s, symbol(fresh("z", used)))
     }
     if (target && args.length === 1 && effectiveDomain(target)) return `\\operatorname{dom}(${f})`
     return `${show(head)}(${names.join(", ")})`

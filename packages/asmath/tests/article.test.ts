@@ -164,6 +164,21 @@ test("Optimlib: a definition, theorem and example read as one article after chec
   assert.deepEqual(next.diagnostics, [])
   assert.equal(article((await doc.entry(next.version, 2))?.paragraphs), example)
   assert.equal(article((await doc.paper(next.version, 2))?.blocks), square)
+
+  checked = Promise.withResolvers<DocumentState>()
+  const shadowed = `example (f : ℝ → ℝ) (S : Set ℝ) (x y : ℝ)
+    (h : f x ≤ f y) (k : f y ≤ f x) :
+    ∀ (minimizers : (ℝ → ℝ) → Set ℝ → Set ℝ),
+      x ∈ minimizers f S → y ∈ minimizers f S → f x = f y := by
+  intro minimizers hx hy
+  exact le_antisymm h k`
+  doc.show({ name: "Minimizers.lean", code: `${fixture}\n${shadowed}` }, true)
+  const local = await checked.promise
+  assert.equal(local.status, "checked")
+  assert.ok(!local.diagnostics.some((d) => d.severity === 1))
+  const generic = article((await doc.paper(local.version, 3))?.blocks)
+  assert.match(generic, /Combining the two inequalities/)
+  assert.doesNotMatch(generic, /minimizes|is a minimizer|[xy] \\in S/)
 })
 
 test("Optimlib and Mathlib: retain the original eleven proofs and check the new reasons", {
