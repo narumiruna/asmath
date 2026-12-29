@@ -178,7 +178,10 @@ recover those steps. Keep the matching build artifacts, including
 
 The extractor omits the proof explanation if a branch is unsupported or the
 expanded proof exceeds 64 steps. This limit includes rule applications and
-arithmetic constraint nodes across all branches.
+arithmetic constraint nodes across all branches. Before expanding a proof,
+Lean checks its dependencies in the current file for `sorry`. A placeholder
+in a helper prevents a proof explanation even if substitution would discard
+that argument. An unrelated draft does not block a complete proof.
 
 ### Compare a file with Lean's declaration inventory
 
@@ -226,6 +229,25 @@ edits. The optional fourth argument checks the returned module against the
 expected name. The versioned response includes the file and input identifier.
 Without arguments, `asmath-order` still reads stdin as `Input.lean` and prints a
 JSON array.
+
+### Compare unsaved proofs with the offline extractor
+
+This optional test loads a **native plugin** into a dedicated Lean server and
+its workers. Use only trusted code and build artifacts. It requires Linux x64,
+Bubblewrap (`bwrap`), Elan, Lean `4.38.0-rc2`, and the built Mathlib checkout
+above. It does not install the plugin or enable it in any preview.
+
+```sh
+asmath_root="$PWD"
+(cd packages/asmath-lean && lake build asmath-order AsMath:shared)
+(cd ~/src/mathlib4 && LEAN_NUM_THREADS=2 node "$asmath_root/packages/asmath-lean/Tests/Server.mts" --trusted)
+```
+
+The server runs with read-only project files and no network. The test changes
+in-memory text, not the files on disk. It checks that changing only the proof
+changes the explanation, rejects stale or incomplete evidence, and records
+30 warm edits. It closes the server before running the offline comparisons.
+The JSON timings end at the rendered strings, not at a visible UI update.
 
 ## Replay trusted Lean sources
 

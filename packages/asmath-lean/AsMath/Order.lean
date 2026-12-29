@@ -22,7 +22,7 @@ private def classify (e : Expr) : MetaM Kind := do
     return if matches? == some true then .meetEqBot else .disjoint
   | _, _, _ => return .unsupported
 
-def conclusion (thm : TheoremVal) : MetaM Conclusion := do
+def conclusion (thm : TheoremVal) (incomplete : Bool) : MetaM Conclusion := do
   let fallback : Conclusion := { name := thm.name.toString, kind := .unsupported }
   forallTelescope thm.type fun vars body => do
     let body := body.consumeMData
@@ -35,7 +35,7 @@ def conclusion (thm : TheoremVal) : MetaM Conclusion := do
     let some b ← operand? right | return fallback
     let proof? ← match kind with
       | .le =>
-        if thm.type.hasSorry || thm.value.hasSorry then pure none
+        if incomplete then pure none
         else explainLe? rel (a, b) (thm.value.beta vars)
       | _ => pure none
     return { fallback with kind, args := #[a, b], proof? }

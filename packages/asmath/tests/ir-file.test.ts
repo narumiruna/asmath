@@ -63,6 +63,23 @@ end B`
   assert.equal(existsSync(file), false)
 })
 
+test("file IR does not erase an incomplete argument during substitution", { skip }, () => {
+  const input = `import Init
+private theorem gap : True := by sorry
+private theorem keep (a b : Nat) (h : a ≤ b) (_ : True) : a ≤ b := h
+private theorem bound (a b : Nat) (h : a ≤ b) : a ≤ b := keep a b h gap
+`
+  const { rows } = extractFile(input, disjoint, project)
+  const [, keep, bound] = rows
+  const explanation = "The inequality a ≤ b is a hypothesis."
+  assert.equal(renderProof(keep.conclusion), explanation)
+  assert.equal(renderConclusion(bound.conclusion), "a ≤ b")
+  assert.equal(renderProof(bound.conclusion), undefined)
+
+  const updated = extractFile(input.replace("by sorry", "by trivial"), disjoint, project)
+  assert.equal(renderProof(updated.rows[2].conclusion), `Expanding keep: ${explanation}`)
+})
+
 test("a wrapped Mathlib lemma keeps its own name and selection", { skip }, () => {
   const input = `import Mathlib.Basic.Real.Basic
 open Classical in

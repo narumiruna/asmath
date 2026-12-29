@@ -3,8 +3,16 @@ import AsMath.Minimum
 
 open Lean
 
-def AsMath.analyze (thm : TheoremVal) : MetaM Json := do
-  let row ← AsMath.conclusion thm
+structure AsMath.Analysis where
+  conclusion : Json
+  incomplete : Bool
+
+def AsMath.analyze (thm : TheoremVal) : MetaM AsMath.Analysis := do
+  -- Check local dependencies before substitution can erase an unused proof argument.
+  let deps ← collectAxiomsCore thm.name (localOnly := true)
+  let incomplete := deps.axioms.contains ``sorryAx
+  let row ← AsMath.conclusion thm incomplete
   if let .unsupported := row.kind then
-    if let some equality ← AsMath.minimumEquality? thm then return equality
-  return toJson row
+    if let some equality ← AsMath.minimumEquality? thm incomplete then
+      return ⟨equality, incomplete⟩
+  return ⟨toJson row, incomplete⟩

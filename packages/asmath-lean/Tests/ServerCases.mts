@@ -1,0 +1,67 @@
+import { readFileSync } from "node:fs"
+
+function fixture(module: string, version: number, text: string, name: string, expect: string) {
+  const identifier = name.slice(name.lastIndexOf(".") + 1)
+  const prefix = text.slice(0, text.indexOf(identifier))
+  const line = prefix.split("\n").length - 1
+  const character = prefix.length - prefix.lastIndexOf("\n") - 1
+  const selection = {
+    start: { line, character },
+    end: { line, character: character + identifier.length },
+  }
+  return { module, version, text, name, selection, expect }
+}
+
+export function cases() {
+  const source = readFileSync(new URL("./Minimum.lean", import.meta.url), "utf8")
+  const [imports, bestPoints] = source.split("\n\n", 2)
+  const minimum = (ns: string, h: string, proof: string) => `${imports}
+
+namespace ${ns}
+
+${bestPoints}
+
+theorem minimumValue {X : Type*} {f : X → ℝ} {S : Set X} {x y : X}
+    (hx : x ∈ bestPoints f S) (hy : y ∈ bestPoints f S) (${h} : f x = f y) : f x = f y := by
+  exact ${proof}
+
+end ${ns}
+`
+  const antisymmetry = minimum("AsMathProbe", "h", "le_antisymm (hx.2 hy.1) (hy.2 hx.1)")
+  const given = minimum("AsMathProbe", "h", "h")
+  const renamed = minimum("RenamedProbe", "heq", "heq")
+  const unsupported = renamed.replace("y ∈ bestPoints f S", "y ∈ S")
+  const invalid = unsupported.replace("exact heq", "exact hx")
+  const bound = `${imports}
+
+namespace Demo
+private theorem /- 🐈 -/ bound (a b : Nat) (h : a ≤ b) : a ≤ b := h
+end Demo
+`
+  const unfinished = bound
+    .replace(
+      "private theorem",
+      `theorem gap : True := by sorry
+theorem keep (a b : Nat) (h : a ≤ b) (_ : True) : a ≤ b := h
+private theorem`,
+    )
+    .replace(":= h\nend Demo", ":= keep a b h gap\nend Demo")
+  const disjoint = "Mathlib.Order.Disjoint"
+  const minMax = "Mathlib.Order.MinMax"
+  const original = "AsMathProbe.minimumValue"
+  const edited = "RenamedProbe.minimumValue"
+  const privateName = `_private.${minMax}.0.Demo.bound`
+  return [
+    fixture(disjoint, 1, antisymmetry, original, "antisymmetry"),
+    fixture(disjoint, 2, given, original, "assumption"),
+    fixture(disjoint, 3, renamed, edited, "assumption"),
+    fixture(disjoint, 4, unsupported, edited, "unsupported"),
+    fixture(disjoint, 5, invalid, edited, "invalid"),
+    fixture(disjoint, 6, antisymmetry, original, "antisymmetry"),
+    fixture(minMax, 6, given, original, "assumption"),
+    fixture(minMax, 7, bound, privateName, "assumption"),
+    fixture(minMax, 8, bound.replace(":= h", ":= sorry"), privateName, "incomplete"),
+    fixture(minMax, 9, unfinished, privateName, "incomplete"),
+    fixture(minMax, 10, unfinished.replace(":= keep a b h gap", ":= h"), privateName, "assumption"),
+  ]
+}

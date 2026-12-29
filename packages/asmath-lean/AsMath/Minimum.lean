@@ -44,7 +44,7 @@ private def binderName? (v : Expr) : MetaM (Option String) := do
   return some name
 
 -- The array index identifies a local binder. Display names are never used for matching.
-def minimumEquality? (thm : TheoremVal) : MetaM (Option Json) :=
+def minimumEquality? (thm : TheoremVal) (incomplete : Bool) : MetaM (Option Json) :=
   forallTelescope thm.type fun vars goal => do
     unless vars.size == 7 || vars.size == 8 do return none
     let_expr Eq codomain lhs rhs := goal.consumeMData | return none
@@ -87,7 +87,7 @@ def minimumEquality? (thm : TheoremVal) : MetaM (Option Json) :=
     let row := [("name", toJson thm.name.toString), ("kind", toJson "minimumEquality"),
       ("args", args), ("binders", Json.arr binders)]
     let body := (thm.value.beta vars).consumeMData
-    if thm.type.hasSorry || thm.value.hasSorry then return some (Json.mkObj row)
+    if incomplete then return some (Json.mkObj row)
     if equality == some body then
       let proof := Json.mkObj [("rule", toJson "assumption"), ("source", id body)]
       return some (Json.mkObj (("proof", proof) :: row))

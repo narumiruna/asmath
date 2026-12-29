@@ -30,8 +30,9 @@ def main (args : List String) : IO UInt32 := do
     | .thmInfo thm, some loc => acc.push (loc, thm)
     | _, _ => acc
   let ordered := theorems.qsort fun a b => a.1.selectionRange.pos.lt b.1.selectionRange.pos
-  let (results, _, _) ← (ordered.mapM fun t => AsMath.analyze t.2).toIO
+  let (analyses, _, _) ← (ordered.mapM fun t => AsMath.analyze t.2).toIO
     { fileName, fileMap := FileMap.ofString input } { env }
+  let results := analyses.map (·.conclusion)
   let output ← match request with
     | none => pure (Json.arr results)
     | some id => do
