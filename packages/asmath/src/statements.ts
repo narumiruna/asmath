@@ -187,7 +187,10 @@ function background(stmt: Statement, show: Format) {
       continue
     }
     if (b.instance || isCondition(type)) {
-      conditions.push([math(show(type))])
+      const parameter = b.explicit && stmt.content.kind === "definition"
+      if (b.name && !b.instance && (b.referenced || parameter))
+        objects.push([math(symbol(b.name)), " be a proof of ", math(show(type))])
+      else conditions.push([math(show(type))])
       continue
     }
     if (universe(type)) {

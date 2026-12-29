@@ -144,6 +144,27 @@ abbrev Renamed (y : ℝ → ℝ) (S : Set ℝ) : Prop := AllMin y S`)
   assert.match(text(renamed), /\\forall y' \\in S,.*\\forall y''\\in S,.*y\(y'\) \\le y\(y''\)/)
 })
 
+test("shadowed parameters stay distinct from inner quantifiers and free constants", () => {
+  const [nested, , constant] = parseSource(`example (x : Nat) (h : ∀ x' : Nat, x = x') (x : Nat) :
+    0 = 1 := (h 0).symm.trans (h 1)
+def x' : Nat := 1
+example (x : Nat) (h : x = x') (x : Nat) : x = x := rfl`)
+  assert.match(text(nested), /Let x'' .*Suppose that \\forall x' .*x'' = x'\.\n0 = 1\./s)
+  assert.match(text(constant), /Let x'' .*Suppose that x'' = x'\.\nx = x\./s)
+})
+
+test("proof arguments are introduced only when the statement actually names them", () => {
+  const [limited, use, dependent, unused] =
+    parseSource(`def limited (n : Nat) (h : n ≤ 5) : Nat := n
+example (n : Nat) (hp : n ≤ 5) : limited n hp = n := rfl
+def element (n : Nat) {h : n < 5} : Fin 5 := ⟨n, h⟩
+example (n : Nat) (hp : n ≤ 5) : n ≤ 5 := hp`)
+  assert.match(text(limited), /h be a proof of n \\le 5.*limited\}\(n, h\) := n/s)
+  assert.match(text(use), /\\text\{hp\} be a proof of n \\le 5.*limited\}\(n, \\text\{hp\}\) = n/s)
+  assert.match(text(dependent), /h be a proof of n < 5.*n , h/s)
+  assert.doesNotMatch(text(unused), /hp|proof of/)
+})
+
 test("conditional branches are not function arguments", () => {
   const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
   const value = declaration(d)?.content

@@ -10,6 +10,7 @@ export type Binding = {
   instance?: boolean
   restricted?: boolean
   notation?: boolean
+  referenced?: boolean
 }
 type Reference = {
   kind: "ref"
@@ -36,6 +37,7 @@ export type Statement = { source: Declaration; bindings: Binding[]; content: Con
 type Scope = {
   source: Declaration
   names: Map<string, Binding>
+  reserved: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
 }
@@ -43,14 +45,20 @@ const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
 const quantifiers = new Set(["∀", "forall", "∃", "∃!", "⨅", "⨆", "fun"])
 const relations = new Set(["=", "≠", "∈", "∉", "⊆", "⊂", "≤", "≥", "<", ">", "<=", ">="])
 
-function reference(scope: Scope, name: string): Reference {
-  const binding = scope.names.get(name)
+function mention(scope: Scope, name: string) {
+  const base = name.split(".")[0]
+  scope.reserved.add(base)
+  const binding = scope.names.get(name) ?? scope.names.get(base)
   if (binding) {
+    binding.referenced = true
     scope.used.add(binding)
-    return { kind: "ref", name, binding }
   }
-  const base = scope.names.get(name.split(".")[0])
-  if (base) scope.used.add(base)
+  return binding
+}
+
+function reference(scope: Scope, name: string): Reference {
+  const base = mention(scope, name)
+  if (base?.name === name) return { kind: "ref", name, binding: base }
   return {
     kind: "ref",
     name,
@@ -73,11 +81,8 @@ function raw(tokens: Part[], scope: Scope): Expr {
   for (const p of tokens) {
     if (typeof p !== "string") raw(p.args, scope)
     else {
-      const dependency = scope.names.get(p.split(".")[0])
-      if (dependency) {
-        scope.used.add(dependency)
-        scope.opaque.add(dependency)
-      }
+      const dependency = mention(scope, p)
+      if (dependency) scope.opaque.add(dependency)
     }
   }
   return { kind: "raw", tokens, reason: "unsupported" }
@@ -115,6 +120,7 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     const inner = { ...scope, names: new Map(scope.names) }
     const variables = names.map((name) => {
       const variable = { name: String(name), type, restricted: binder[separator] === "∈" }
+      inner.reserved.add(variable.name)
       inner.names.set(variable.name, variable)
       return variable
     })
@@ -188,7 +194,13 @@ export function isCondition(e?: Expr): boolean {
 }
 
 function context(d: Declaration, hover?: string | null) {
-  const scope: Scope = { source: d, names: new Map(), used: new Set(), opaque: new Set() }
+  const scope: Scope = {
+    source: d,
+    names: new Map(),
+    reserved: new Set(),
+    used: new Set(),
+    opaque: new Set(),
+  }
   const dependencies = new Map<Binding, Set<Binding>>()
   const included = new Set<string>()
   const omitted = new Set<string>()
@@ -273,7 +285,8 @@ function context(d: Declaration, hover?: string | null) {
       .map(([b]) => b)
     // Keep the innermost spelling. References to a hidden outer parameter
     // still point at that parameter and follow its fresh name.
-    const names = new Set(bindings.map((b) => b.name))
+    // Renaming must also avoid free constants and binders inside assumptions.
+    const names = new Set([...scope.reserved, ...bindings.map((b) => b.name)])
     for (const b of bindings) {
       if (!b.name || scope.names.get(b.name) === b) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
