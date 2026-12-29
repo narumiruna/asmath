@@ -2,11 +2,15 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import {
+  closeSync,
   existsSync,
+  globSync,
   linkSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   statSync,
@@ -32,6 +36,65 @@ function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex")
 }
 
+// Only the executable is large. Cache its digest, never its bytes or a whole runtime pin.
+let cachedExecutable: { key: string; digest: string } | undefined
+
+function executableDigest(path: string) {
+  function key() {
+    const info = statSync(path, { bigint: true, throwIfNoEntry: false })
+    if (!info) return
+    assert(info.isFile() && realpathSync(path) === path, "Expected a local extractor executable")
+    return [path, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":")
+  }
+  const before = key()
+  if (!before) {
+    cachedExecutable = undefined
+    return null
+  }
+  if (cachedExecutable?.key === before) return cachedExecutable.digest
+  const hash = createHash("sha256")
+  const chunk = Buffer.alloc(1 << 20)
+  const fd = openSync(path, "r")
+  try {
+    for (;;) {
+      const n = readSync(fd, chunk)
+      if (!n) break
+      hash.update(chunk.subarray(0, n))
+    }
+  } finally {
+    closeSync(fd)
+  }
+  assert.equal(key(), before, "Extractor changed while hashing")
+  cachedExecutable = { key: before, digest: hash.digest("hex") }
+  return cachedExecutable.digest
+}
+
+export function extractorRuntime(root: string) {
+  const files = globSync(
+    [
+      "Main.lean",
+      "AsMath.lean",
+      "AsMath/**/*.lean",
+      "lakefile.toml",
+      "lakefile.lean",
+      "lake-manifest.json",
+      "lean-toolchain",
+      ".lake/build/lib/lean/**/*.{olean,olean.private,olean.server,ilean,ir,so,dll,dylib}",
+    ],
+    { cwd: root },
+  )
+    .map((file) => file.split(sep).join("/"))
+    .sort()
+  return {
+    files: files.map((file) => {
+      const path = join(root, file)
+      assert.equal(realpathSync(path), path, `Expected a local extractor input: ${file}`)
+      return [file, digest(readFileSync(path))]
+    }),
+    executable: executableDigest(join(root, ".lake/build/bin/asmath-order")),
+  }
+}
+
 function runtime() {
   const root = resolve(import.meta.dirname, "../../..")
   const files = ["package-lock.json", "packages/asmath/package.json"]
@@ -43,6 +106,7 @@ function runtime() {
     node: process.version,
     head: revision(root),
     files: files.map((path) => [path, digest(readFileSync(join(root, path)))]),
+    extractor: extractorRuntime(join(root, "packages/asmath-lean")),
   }
 }
 

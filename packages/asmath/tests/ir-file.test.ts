@@ -1,0 +1,97 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { existsSync, readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import test from "node:test"
+import { extractFile, renderConclusion, renderProof } from "../src/ir.ts"
+import { inventory } from "../tools/inventory.ts"
+import { alignTheorems } from "../tools/lean-pilot.ts"
+
+const project = process.cwd()
+const disjoint = resolve(project, "Mathlib/Order/Disjoint.lean")
+const skip = !existsSync(disjoint) && "Run from a trusted Mathlib checkout"
+
+test("file IR uses the real module for private names and UTF-16 for selections", { skip }, () => {
+  const prefix = "private theorem /- 🐈 -/ "
+  const input = `namespace Demo
+${prefix}bound (a b : Nat) (h : a ≤ b) : a ≤ b := h
+end Demo`
+  const { module, rows } = extractFile(input, disjoint, project)
+  assert.equal(module, "Mathlib.Order.Disjoint")
+  assert.equal(rows.length, 1)
+  const [row] = rows
+  assert.match(row.conclusion.name, /^_private\.Mathlib\.Order\.Disjoint\.\d+\.Demo\.bound$/)
+  assert.equal(row.conclusion.kind, "le")
+  assert.deepEqual(row.selection, {
+    start: { line: 1, character: prefix.length },
+    end: { line: 1, character: prefix.length + "bound".length },
+  })
+})
+
+test("file IR distinguishes namespaces and rechecks edits to an unsaved file", { skip }, () => {
+  const name = `AsMathDraft${randomUUID().replaceAll("-", "")}`
+  const file = resolve(project, `${name}.lean`)
+  assert.equal(existsSync(file), false)
+  const input = `namespace A
+theorem bound (a b : Nat) (h : a ≤ b) : a ≤ b := h
+end A
+namespace B
+theorem bound : True := True.intro
+end B`
+  const { module, rows } = extractFile(input, file, project)
+  assert.equal(module, name)
+  assert.deepEqual(
+    rows.map(({ selection, conclusion: c }) => [selection.start.line, c.name, c.kind]),
+    [
+      [1, "A.bound", "le"],
+      [4, "B.bound", "unsupported"],
+    ],
+  )
+  const edited = "theorem edited : True := True.intro"
+  const updated = extractFile(edited, file, project)
+  assert.equal(updated.rows.length, 1)
+  assert.equal(updated.rows[0].conclusion.name, "edited")
+  const broken = `${edited}\ntheorem broken : True := False.intro`
+  assert.throws(() => extractFile(broken, file, project), { status: 1 })
+  assert.equal(existsSync(file), false)
+})
+
+test("the same minimum equality can have different proofs or no supported explanation", {
+  skip,
+}, () => {
+  const fixture = resolve(import.meta.dirname, "../../asmath-lean/Tests/Minimum.lean")
+  const input = readFileSync(fixture, "utf8")
+  const file = resolve(project, "AsMathMinimum.lean")
+  const { rows } = extractFile(input, file, project)
+  const independent = inventory(input, file, project)
+  assert.deepEqual(independent.errors, [])
+  const aligned = alignTheorems(independent.commands, rows)
+  assert.deepEqual(aligned.issues, [])
+  assert.deepEqual(aligned.other, [])
+  assert.deepEqual(
+    aligned.theorems.map((t) => t.id.fullName),
+    [
+      "minimumValue",
+      "renamedMinimum",
+      "swappedMinimum",
+      "givenMinimum",
+      "sameGoal",
+      "byReference",
+      "maximumValue",
+      "dualMinimum",
+    ],
+  )
+  const [base, renamed, swapped, given, same, reference, maximum, dual] = rows.map(
+    (r) => r.conclusion,
+  )
+  assert.match(renderProof(base) ?? "", /y ∈ S, f\(x\) ≤ f\(y\).*x ∈ S, f\(y\) ≤ f\(x\)/)
+  assert.match(renderProof(renamed) ?? "", /g\(p\) ≤ g\(q\).*g\(q\) ≤ g\(p\)/)
+  assert.match(renderProof(swapped) ?? "", /f\(y\) ≤ f\(x\).*f\(x\) ≤ f\(y\)/)
+  assert.equal(renderConclusion(given), renderConclusion(same))
+  assert.equal(renderProof(given), "The equality f(x) = f(y) is a hypothesis.")
+  assert.equal(renderProof(same), renderProof(base))
+  assert.equal(renderConclusion(reference), renderConclusion(base))
+  assert.equal(renderProof(reference), undefined)
+  assert.equal(maximum.kind, "unsupported")
+  assert.equal(dual.kind, "unsupported")
+})

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { resolve } from "node:path"
 import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
+import {
+  decodeMinimum,
+  type MinimumEquality,
+  minimumProof,
+  minimumStatement,
+} from "./ir-minimum.ts"
 import {
   expression,
   type Hypothesis,
@@ -10,6 +17,7 @@ import {
   type Pair,
   pair,
 } from "./ir-terms.ts"
+import type { Position } from "./lean.ts"
 
 const kinds = ["leastUpperBound", "greatestLowerBound", "meetEqBot", "disjoint"] as const
 
@@ -22,6 +30,7 @@ type Step =
 type Proof = Step | { rule: "assumption"; premises: [Hypothesis] }
 
 type Conclusion = { name: string } & (
+  | MinimumEquality
   | { kind: (typeof kinds)[number]; args: [string, string] }
   | { kind: "le"; args: Pair; proof?: Proof }
   | { kind: "unsupported"; args: [] }
@@ -94,10 +103,11 @@ function decodeProof(value: unknown, goal: Pair, spend: () => void): Proof {
   return { rule, premises: [first, second] }
 }
 
-export function decodeConclusions(json: string): Conclusion[] {
-  const rows: unknown = JSON.parse(json)
+function conclusions(rows: unknown): Conclusion[] {
   assert(Array.isArray(rows))
-  return rows.map(({ name, kind, args, proof }) => {
+  return rows.map((row) => {
+    const { name, kind, args, proof } = row
+    if (kind === "minimumEquality") return decodeMinimum(row)
     assert(typeof name === "string" && Array.isArray(args))
     if (proof !== undefined) {
       assert.equal(kind, "le")
@@ -116,20 +126,71 @@ export function decodeConclusions(json: string): Conclusion[] {
   })
 }
 
+export function decodeConclusions(json: string): Conclusion[] {
+  return conclusions(JSON.parse(json))
+}
+
 // Offline experiment only. Both the Lake project and the source must be trusted.
-export function extractConclusions(input: string, project: string) {
+function run(input: string, project: string, ...args: string[]) {
   const exe = resolve(import.meta.dirname, "../../asmath-lean/.lake/build/bin/asmath-order")
-  const output = execFileSync("lake", ["env", exe], {
+  return execFileSync("lake", ["env", exe, ...args], {
     cwd: project,
     input,
     encoding: "utf8",
     timeout: 120_000,
+    maxBuffer: 64 << 20,
     stdio: "pipe",
   })
-  return decodeConclusions(output)
+}
+
+export function extractConclusions(input: string, project: string) {
+  return decodeConclusions(run(input, project))
+}
+
+function position(p: Position) {
+  assert(Number.isSafeInteger(p.line) && p.line >= 0)
+  assert(Number.isSafeInteger(p.character) && p.character >= 0)
+  return { line: p.line, character: p.character }
+}
+
+export function decodeFile(json: string, file: string, request: string) {
+  const data = JSON.parse(json)
+  assert.equal(data.schema, 1, "Unsupported IR version")
+  assert.equal(data.file, file, "Wrong source file")
+  assert.equal(data.request, request, "Stale IR response")
+  assert(typeof data.module === "string" && data.module.length > 0)
+  const raw: unknown = data.rows
+  assert(Array.isArray(raw))
+  const results = conclusions(raw.map((row) => row.conclusion))
+  const rows = results.map((conclusion, i) => {
+    const range = raw[i].selection
+    const start = position(range.start)
+    const end = position(range.end)
+    assert(start.line < end.line || (start.line === end.line && start.character < end.character))
+    return { selection: { start, end }, conclusion }
+  })
+  const { frontendMs, analysisMs } = data
+  for (const ms of [frontendMs, analysisMs]) assert(Number.isSafeInteger(ms) && ms >= 0)
+  return {
+    module: data.module as string,
+    rows,
+    frontendMs: Number(frontendMs),
+    analysisMs: Number(analysisMs),
+  }
+}
+
+export function extractFile(input: string, file: string, project: string) {
+  const path = resolve(project, file)
+  const request = createHash("sha256").update(input).digest("hex")
+  const start = performance.now()
+  const json = run(input, project, path, request)
+  const received = performance.now()
+  const result = decodeFile(json, path, request)
+  return { ...result, request, elapsedMs: received - start, decodeMs: performance.now() - received }
 }
 
 export function renderConclusion(row: Conclusion) {
+  if (row.kind === "minimumEquality") return minimumStatement(row)
   if (row.kind === "unsupported") return undefined
   if (row.kind === "le") return inequality(row.args)
   const [left, right] = row.args
@@ -146,6 +207,7 @@ export function renderConclusion(row: Conclusion) {
 }
 
 export function renderProof(row: Conclusion) {
+  if (row.kind === "minimumEquality") return minimumProof(row)
   if (row.kind !== "le" || !row.proof) return undefined
   if (row.proof.rule === "assumption")
     return `The inequality ${renderConclusion(row)} is a hypothesis.`
