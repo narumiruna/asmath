@@ -241,7 +241,11 @@ checks identity, not complete explanations. Neither test changes live previews.
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved
 edits. The optional fourth argument checks the returned module against the
-expected name. The versioned response includes the file and input identifier.
+expected name. The file response (schema 2) includes the file and input
+identifier. Each row has an `incomplete` flag. A local definition that depends
+on `sorry` sets this flag on theorems that use it. The extractor can retain
+their conclusions, but the pilot reports an issue instead of counting them as
+checked. A complete theorem with an unsupported proof has `incomplete: false`.
 Without arguments, `asmath-order` still reads stdin as `Input.lean` and prints a
 JSON array.
 

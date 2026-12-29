@@ -272,12 +272,13 @@ for (const [i, doc] of inputs.entries()) {
   assert.equal(matches.length, 1)
   const [match] = matches
   assert.deepEqual(match.selection, doc.selection)
+  assert.equal(match.incomplete, doc.expect === "incomplete")
   if (doc.expect === "incomplete") {
     assert.equal(renderProof(match.conclusion), undefined)
     continue
   }
   assert("row" in result)
-  assert.deepEqual(result.row, match)
+  assert.deepEqual({ ...result.row, incomplete: false }, match)
   assert.equal(result.statement, renderConclusion(match.conclusion) ?? null)
   assert.equal(result.proof, renderProof(match.conclusion) ?? null)
 }

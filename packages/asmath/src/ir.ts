@@ -155,7 +155,7 @@ function position(p: Position) {
 
 export function decodeFile(json: string, file: string, request: string, expectedModule?: string) {
   const data = JSON.parse(json)
-  assert.equal(data.schema, 1, "Unsupported IR version")
+  assert.equal(data.schema, 2, "Unsupported IR version")
   assert.equal(data.file, file, "Wrong source file")
   assert.equal(data.request, request, "Stale IR response")
   assert(typeof data.module === "string" && data.module.length > 0)
@@ -164,11 +164,13 @@ export function decodeFile(json: string, file: string, request: string, expected
   assert(Array.isArray(raw))
   const results = conclusions(raw.map((row) => row.conclusion))
   const rows = results.map((conclusion, i) => {
-    const range = raw[i].selection
-    const start = position(range.start)
-    const end = position(range.end)
+    const { selection, incomplete } = raw[i]
+    assert(typeof incomplete === "boolean", "Missing proof status")
+    if (incomplete) assert(!("proof" in raw[i].conclusion), "Proof for incomplete declaration")
+    const start = position(selection.start)
+    const end = position(selection.end)
     assert(start.line < end.line || (start.line === end.line && start.character < end.character))
-    return { selection: { start, end }, conclusion }
+    return { selection: { start, end }, conclusion, incomplete }
   })
   const { frontendMs, analysisMs } = data
   for (const ms of [frontendMs, analysisMs]) assert(Number.isSafeInteger(ms) && ms >= 0)

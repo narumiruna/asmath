@@ -32,14 +32,14 @@ def main (args : List String) : IO UInt32 := do
   let ordered := theorems.qsort fun a b => a.1.selectionRange.pos.lt b.1.selectionRange.pos
   let (analyses, _, _) ← (ordered.mapM fun t => AsMath.analyze t.2).toIO
     { fileName, fileMap := FileMap.ofString input } { env }
-  let results := analyses.map (·.conclusion)
   let output ← match request with
-    | none => pure (Json.arr results)
+    | none => pure (Json.arr (analyses.map (·.conclusion)))
     | some id => do
-      let rows := ordered.zipWith (fun (r, _) c =>
+      let rows := ordered.zipWith (fun (r, _) analysis =>
         let selection := (Lsp.DeclInfo.ofDeclarationRanges r).selectionRange
-        Json.mkObj [("selection", toJson selection), ("conclusion", c)]) results
-      pure <| Json.mkObj [("schema", toJson 1), ("request", toJson id), ("file", toJson fileName),
+        Json.mkObj [("selection", toJson selection), ("incomplete", toJson analysis.incomplete),
+          ("conclusion", analysis.conclusion)]) analyses
+      pure <| Json.mkObj [("schema", toJson 2), ("request", toJson id), ("file", toJson fileName),
         ("module", toJson moduleName.toString), ("rows", toJson rows),
         ("frontendMs", toJson (checked - start)), ("analysisMs", toJson ((← IO.monoMsNow) - checked))]
   IO.println output.compress

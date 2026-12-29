@@ -93,6 +93,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
     const [row] = matches
     if (!isDeepStrictEqual(row.selection, id.selection)) return fail("wrong selection")
     claimed.add(row)
+    if (row.incomplete !== false) return fail("incomplete theorem or local dependency")
     const ir = row.conclusion
     return { id, ir, statement: renderConclusion(ir) ?? null, proof: renderProof(ir) ?? null }
   }
@@ -213,6 +214,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
     .map((row) => {
       const name = row.conclusion.name
       const decls = names.get(name)
+      if (row.incomplete !== false) issues.push(`${name}: incomplete theorem or local dependency`)
       if (
         decls?.length !== 1 ||
         byName.get(name)?.length !== 1 ||

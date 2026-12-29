@@ -8,9 +8,9 @@ const start = { line: 0, character: 8 }
 const selection = { start, end: { line: 0, character: 9 } }
 const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 28 } }
 const name = "N.t"
-const row = { selection, conclusion: { name, kind: "unsupported", args: [] } }
+const row = { selection, incomplete: false, conclusion: { name, kind: "unsupported", args: [] } }
 const response = {
-  schema: 1,
+  schema: 2,
   request: "original",
   module: "N",
   file: "N.lean",
@@ -43,18 +43,57 @@ const command: Inventory["commands"][number] = {
   failed: false,
 }
 
+function assertIncomplete(report: ReturnType<typeof alignTheorems>, fullName: string) {
+  assert.ok(
+    report.issues.some((issue) => issue.includes(fullName) && /incomplete/i.test(issue)),
+    `Expected an incomplete diagnostic for ${fullName}, got: ${report.issues.join("; ")}`,
+  )
+  const results = [...report.theorems, ...(report.generated ?? [])]
+  assert.ok(results.every((t) => t.id.fullName !== fullName || !("ir" in t)))
+}
+
 test("file IR rejects a different snapshot, schema, invalid position or malformed conclusion", () => {
-  assert.equal(decode().rows[0].conclusion.name, name)
+  assert.deepEqual(decode().rows, [row])
   for (const patch of [
     { file: "M.lean" },
     { request: "later" },
-    { schema: 2 },
+    { schema: 1 },
+    { schema: 3 },
     { module: null },
     { rows: [{ ...row, selection: { start, end: start } }] },
     { rows: [{ ...row, selection: { ...selection, start: { line: -1, character: 8 } } }] },
-    { rows: [{ selection, conclusion: { name, kind: "le", args: [] } }] },
+    { rows: [{ ...row, conclusion: { name, kind: "le", args: [] } }] },
   ])
     assert.throws(() => decode(patch))
+})
+
+test("file IR and theorem alignment require a boolean incomplete flag on each row", () => {
+  for (const incomplete of [undefined, null, 0, 1, "false"]) {
+    const rows = [{ ...row, incomplete }]
+    assert.throws(() => decode({ rows }))
+    // Bypass the decoder to check that alignment also rejects missing or invalid flags.
+    assertIncomplete(alignTheorems([command], JSON.parse(JSON.stringify(rows))), name)
+  }
+})
+
+test("file IR rejects an otherwise valid proof on an incomplete row", () => {
+  const args = ["x", "y"]
+  const proof = { rule: "assumption", premises: [{ name: "h", args }] }
+  const proved = { ...row, conclusion: { name, kind: "le", args, proof } }
+  assert.deepEqual(decode({ rows: [proved] }).rows, [proved])
+  assert.throws(() => decode({ rows: [{ ...proved, incomplete: true }] }))
+})
+
+test("an incomplete source row gets no IR credit despite clean inventory flags", () => {
+  const draft = { ...row, incomplete: true }
+  const { rows } = decode({ rows: [draft] })
+  assert.deepEqual(rows, [draft])
+  const report = alignTheorems([command], rows)
+  assertIncomplete(report, name)
+  assert.deepEqual(
+    report.theorems.map((t) => t.id.fullName),
+    [name],
+  )
 })
 
 test("file IR rejects a different module even when the private theorem name matches", () => {
@@ -128,6 +167,9 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
   }
   const generated = alignTheorems([structure], rows)
   assert.deepEqual(generated, { issues: [], theorems: [], other: rows, unlocated: [] })
+  const incomplete = alignTheorems([structure], [{ ...rows[0], incomplete: true }])
+  assertIncomplete(incomplete, name)
+  assert.deepEqual(incomplete.theorems, [])
   assert.ok(alignTheorems([structure], []).issues.some((issue) => issue.includes(name)))
   for (const patch of [
     { projectionOf: undefined },
@@ -190,7 +232,7 @@ test("a lemma and its to_dual target require separate declaration and IR evidenc
   const attributed = { ...lemma, dual }
   const { rows } = decode({
     rows: [
-      { selection, conclusion: { ...row.conclusion, name: target.name } },
+      { ...row, conclusion: { ...row.conclusion, name: target.name } },
       { ...row, selection: nested },
     ],
   })
@@ -206,6 +248,22 @@ test("a lemma and its to_dual target require separate declaration and IR evidenc
   assert.deepEqual(valid.theorems, [expected(sourceRow)])
   assert.deepEqual(valid.generated ?? [], [{ ...expected(targetRow), source: name }])
   assert.deepEqual(valid.other, [])
+
+  const draftTarget = alignTheorems([attributed], [{ ...targetRow, incomplete: true }, sourceRow])
+  assertIncomplete(draftTarget, target.name)
+  assert.deepEqual(
+    draftTarget.generated?.map((t) => t.id.fullName),
+    [target.name],
+  )
+  assert.deepEqual(draftTarget.theorems, valid.theorems)
+
+  const draftSource = alignTheorems([attributed], [targetRow, { ...sourceRow, incomplete: true }])
+  assertIncomplete(draftSource, name)
+  assert.deepEqual(
+    draftSource.theorems.map((t) => t.id.fullName),
+    [name],
+  )
+  assert.deepEqual(draftSource.generated, valid.generated)
 
   const reject = (input: typeof command, output = rows) => {
     const report = alignTheorems([input], output)
@@ -329,6 +387,7 @@ test("one aligned theorem does not account for another selection outside its syn
   }
   const [firstRow] = decode().rows
   const secondRow = {
+    ...firstRow,
     selection: second.selection,
     conclusion: { ...firstRow.conclusion, name: second.name },
   }

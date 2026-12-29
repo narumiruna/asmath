@@ -94,11 +94,45 @@ private theorem bound (a b : Nat) (h : a ≤ b) : a ≤ b := keep a b h gap
   const [, keep, bound] = rows
   const explanation = "The inequality a ≤ b is a hypothesis."
   assert.equal(renderProof(keep.conclusion), explanation)
+  assert.equal(bound.incomplete, true)
   assert.equal(renderConclusion(bound.conclusion), "a ≤ b")
   assert.equal(renderProof(bound.conclusion), undefined)
 
   const updated = extractFile(input.replace("by sorry", "by trivial"), disjoint, project)
+  assert.equal(updated.rows[2].incomplete, false)
   assert.equal(renderProof(updated.rows[2].conclusion), `Expanding keep: ${explanation}`)
+})
+
+test("file IR flags only the theorem that depends on an incomplete definition", { skip }, () => {
+  const file = resolve(project, `AsMathDraft${randomUUID().replaceAll("-", "")}.lean`)
+  assert.equal(existsSync(file), false)
+  const input = `def draft : { n : Nat // False } := by sorry
+theorem bad (a b : Nat) : a ≤ b := False.elim draft.property
+theorem clean (a b : Nat) (h : a ≤ b) : a ≤ b := h`
+  const independent = inventory(input, file, project)
+  assert.deepEqual(independent.errors, [])
+  const { rows } = extractFile(input, file, project, independent.module)
+  assert.equal(rows.length, 2)
+  const [bad, clean] = rows
+  assert.equal(bad.conclusion.name, "bad")
+  assert.equal(bad.incomplete, true)
+  assert.equal(renderConclusion(bad.conclusion), "a ≤ b")
+  assert.ok(!("proof" in bad.conclusion))
+  assert.equal(clean.conclusion.name, "clean")
+  assert.equal(clean.incomplete, false)
+  assert.equal(renderProof(clean.conclusion), "The inequality a ≤ b is a hypothesis.")
+
+  const { issues, theorems } = alignTheorems(independent.commands, rows)
+  assert.equal(issues.length, 1)
+  assert.match(issues[0], /\bbad\b/)
+  assert.match(issues[0], /\bincomplete\b/i)
+  assert.equal(theorems.length, 2)
+  const [rejected, accepted] = theorems
+  assert.equal(rejected.id.fullName, "bad")
+  assert.ok(!("ir" in rejected))
+  assert.equal(accepted.id.fullName, "clean")
+  assert.ok("ir" in accepted)
+  assert.deepEqual(accepted.ir, clean.conclusion)
 })
 
 test("a wrapped Mathlib lemma keeps its own name and selection", { skip }, () => {
