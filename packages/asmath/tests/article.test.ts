@@ -1,0 +1,186 @@
+import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import test from "node:test"
+import { createDocument, type DocumentState } from "asmath/document"
+import katex from "katex"
+import { LeanClient } from "../src/lean.ts"
+import type { Block } from "../src/paper.ts"
+
+const fixture = await readFile(new URL("fixtures/Minimizers.lean", import.meta.url), "utf8")
+const project = process.cwd()
+const mathlib = ".lake/packages/mathlib/Mathlib"
+const skip =
+  !existsSync(join(project, mathlib, "Order/MinMax.lean")) ||
+  !existsSync(join(project, "Optimlib/Problem/Basic.lean"))
+
+function article(blocks?: Block[]) {
+  assert.ok(blocks?.length, "no paragraphs")
+  const formula = (tex: string) => {
+    katex.renderToString(tex, { throwOnError: true, trust: false, strict: "ignore" })
+    return tex
+  }
+  return blocks
+    .map((block) => {
+      if ("missing" in block) assert.fail(`Gap at line ${block.missing}`)
+      if ("display" in block) return formula(block.display)
+      return block.paragraph.map((r) => (typeof r === "string" ? r : formula(r.math))).join("")
+    })
+    .join("\n")
+}
+
+test("a new buffer rebinds downstream notation immediately, even during a delayed check", async (t) => {
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<[]>()
+  const check = t.mock.method(LeanClient.prototype, "check", () => {
+    started.resolve()
+    return finish.promise
+  })
+  const doc = createDocument(project, () => {})
+  t.after(() => doc.close())
+  const source = { name: "First.lean", code: fixture }
+  doc.show(source)
+  assert.equal(doc.state.status, "preview")
+  assert.equal(check.mock.callCount(), 0)
+  doc.show(source, true)
+  const v = doc.state.version
+  await started.promise
+  const read = async (index: number) =>
+    article((await doc.entry(doc.state.version, index))?.paragraphs)
+  assert.match(await read(1), /same value/)
+  assert.doesNotMatch(await read(2), /X|Set\.univ/)
+  assert.equal(await doc.paper(v, 1), undefined)
+  doc.show({ ...source, code: fixture.replace("x ∈ S ∧ IsMinOn f S x", "x ∈ S") })
+  assert.doesNotMatch(await read(1), /same value|argmin/)
+  finish.resolve([])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(doc.state.status, "preview")
+  assert.equal(await doc.entry(v, 1), undefined)
+  assert.equal(await doc.paper(v, 1), undefined)
+  assert.equal(await doc.goals(v, 2, 0), undefined)
+  doc.show({ name: "Other.lean", code: fixture.slice(fixture.indexOf("example")) })
+  assert.deepEqual(doc.state.labels, ["example · L1"])
+  assert.doesNotMatch(await read(0), /argmin|global minimum/)
+  assert.equal(doc.position(0, 0)?.line, 1)
+  doc.show({ ...source, code: fixture.replaceAll("minimizers", "best").split("simpa")[0] })
+  assert.match(await read(1), /same value/)
+  assert.equal(check.mock.callCount(), 1)
+})
+
+test("a timed-out proof query never replaces a statement or yields a completion mark", async (t) => {
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(project, (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  doc.show({ name: "Timeout.lean", code: "example : 1 = 1 := by rfl" }, true)
+  const { version, status } = await ready.promise
+  assert.equal(status, "checked")
+  const failed = t.mock.method(LeanClient.prototype, "goals", async () => {
+    throw Error("Lean server timed out")
+  })
+  const [result, concurrent] = await Promise.all([doc.paper(version, 0), doc.paper(version, 0)])
+  assert.deepEqual(result?.blocks, [])
+  assert.match(result?.reason ?? "", /query failed/)
+  assert.deepEqual(concurrent, result)
+  assert.equal(failed.mock.callCount(), 2) // one shared pair of before/after queries
+  assert.match(article((await doc.entry(version, 0))?.paragraphs), /1 = 1/)
+  failed.mock.restore()
+  assert.match(article((await doc.paper(version, 0))?.blocks), /by definition/)
+})
+
+test("Optimlib: a definition, theorem and example read as one article after checking", {
+  skip,
+}, async (t) => {
+  const checked = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(project, (state) => {
+    if (state.status !== "checking") checked.resolve(state)
+  })
+  t.after(() => doc.close())
+  doc.show({ name: "Minimizers.lean", code: fixture }, true)
+  const { version, diagnostics, status, error } = await checked.promise
+  assert.equal(status, "checked", error)
+  assert.deepEqual(diagnostics, [])
+  const entries = await Promise.all([0, 1, 2].map((i) => doc.entry(version, i)))
+  assert.deepEqual(
+    entries.map((e) => e?.kind),
+    ["def", "theorem", "example"],
+  )
+  const [definition, theorem, example] = entries.map((e) => article(e?.paragraphs))
+  const equality = article((await doc.paper(version, 1))?.blocks)
+  const square = article((await doc.paper(version, 2))?.blocks)
+  assert.match(definition, /global minimizers.*argmin.*x\\in S.*for all .*y\\in S/s)
+  assert.match(theorem, /same value: f\(x\) = f\(y\)/)
+  assert.match(
+    equality,
+    /y \\in S.*f\(x\) \\le f\(y\).*x \\in S.*f\(y\) \\le f\(x\).*f\(x\) = f\(y\)/s,
+  )
+  assert.match(example, /global minimum at x = 0/)
+  assert.match(square, /nonnegative.*f\(0\) = 0 \\le y\^\{2\} = f\(y\)/s)
+  assert.doesNotMatch(example + square, /X|unique/)
+  assert.doesNotMatch(
+    [definition, theorem, equality, example, square].join("\n"),
+    /\b(?:hx|hy|exact|Type|IsMinOn|Set.univ|refine|simpa)\b|x = y/,
+  )
+})
+
+test("Optimlib and Mathlib: retain the original eleven proofs and check the new reasons", {
+  skip,
+}, async (t) => {
+  let ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(project, (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  async function load(module: string) {
+    const path = join(project, module + ".lean")
+    ready = Promise.withResolvers<DocumentState>()
+    doc.show({ name: module, path, code: await readFile(path, "utf8") }, true)
+    const { status, diagnostics, version, error, labels } = await ready.promise
+    assert.equal(status, "checked", error)
+    assert.deepEqual(
+      diagnostics.filter((d) => d.severity === 1),
+      [],
+    )
+    return async (name: string, reason?: RegExp) => {
+      const index = labels.indexOf(name)
+      assert.ok(index >= 0, `${module}: ${name}`)
+      const proof = await doc.paper(version, index)
+      assert.ok(proof?.blocks.length, proof?.reason ?? name)
+      const text = article(proof.blocks)
+      if (reason) assert.match(text, reason)
+    }
+  }
+  const basic = await load("Optimlib/Problem/Basic")
+  for (const name of [
+    "mem_minimizers_iff",
+    "mem_minimizers_neg_iff",
+    "optimalValue_empty",
+    "mem_localMinimizers_iff",
+  ])
+    await basic(name)
+  await basic("optimalValue_le", /infimum/)
+  await basic("eq_of_mem_minimizers", /two inequalities/)
+  const existence = await load("Optimlib/Problem/Existence")
+  await existence(
+    "minimizers_nonempty_of_isCompact_sublevel",
+    /nonempty and compact.*lower semicontinuous.*If instead.*In either case/s,
+  )
+  const descent = await load("Optimlib/Analysis/Descent")
+  await descent("gradient_step_le", /descent bound.*substitutions.*collecting/s)
+  await descent("add_fderiv_le_of_convexOn", /slope of the chord.*chain rule/s)
+  const order = await load(mathlib + "/Order/MinMax")
+  for (const name of ["min_le_max", "min_right_comm", "le_of_max_le_left", "le_of_max_le_right"])
+    await order(name)
+  await order("max_le_max", /bounded above/)
+  await order("lt_max_of_lt_left", /a &< b .*&\\le/)
+  await order("max_min_distrib_left", /Either b .* or c .* smaller/)
+  const ring = await load(mathlib + "/Algebra/Order/Ring/Basic")
+  for (const name of [
+    "Even.pow_le_pow_of_nonpos",
+    "Even.pow_lt_pow_of_nonpos",
+    "Odd.pow_nonpos_iff",
+  ])
+    await ring(name)
+})

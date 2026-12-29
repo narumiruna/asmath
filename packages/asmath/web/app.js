@@ -1,8 +1,10 @@
 import {
+  cardState,
   details,
   el,
   goalState,
   heading,
+  proofHint,
   renderCard,
   renderManuscript,
   sources,
@@ -33,7 +35,7 @@ function cancelReads() {
 setupFiles(async (path) => {
   if (path || snapshot?.watching) cancelReads()
   const { signal } = reading
-  const route = path ? "open/" + encodeURIComponent(path) : "follow"
+  const route = path ? `open/${encodeURIComponent(path)}` : "follow"
   const response = await fetch(route, { method: "POST" }).catch(() => null)
   if (!response?.ok) {
     if (!signal.aborted && snapshot) update(snapshot)
@@ -51,48 +53,48 @@ function declaration(index) {
   return entries.get(index)
 }
 
-function statusHint() {
-  return snapshot.status === "preview"
-    ? (snapshot.checkHint ?? "Check this snippet only if you trust it.")
-    : $("#status").textContent
-}
-
-async function loadCards() {
+async function loadCards(changed) {
   const { signal } = reading
   const { labels, status } = snapshot
-  const hint = status === "checked" ? "" : statusHint()
+  const hint = proofHint(status, snapshot.checkHint)
   const numbers = new Map()
   const proofs = []
   while (cards.childElementCount > labels.length) cards.lastElementChild.remove()
+  // Keep layout and disclosure choices, never the previous version's content or links.
+  const heights = changed ? [...cards.children].map((card) => card.offsetHeight) : []
   const slots = labels.map((label, index) => {
     const card = cards.children[index] || el("article")
-    if (card.dataset.label !== label) {
+    const same = card.dataset.label === label
+    const expanded = changed && same ? cardState(card) : undefined
+    if (changed || !same) {
       card.dataset.label = label
+      if (heights[index]) card.style.minHeight = `${heights[index]}px`
       card.replaceChildren(el("code", label), el("p", "Reading declaration…", "hint"))
     }
     if (!card.parentNode) cards.append(card)
-    return card
+    return { card, expanded }
   })
 
   // Show statements in source order before starting expensive Lean proof traces.
   for (let start = 0; start < slots.length; start += 4) {
     const batch = slots.slice(start, start + 4)
-    const items = await Promise.allSettled(batch.map((_, i) => declaration(start + i)))
-    if (signal.aborted) return
-    batch.forEach((card, i) => {
+    const items = batch.map((_, i) => declaration(start + i).catch(() => undefined))
+    for (const [i, { card, expanded }] of batch.entries()) {
+      const entry = await items[i]
+      if (signal.aborted) return
+      card.style.minHeight = ""
       const index = start + i
-      if (items[i].status === "rejected") {
+      if (!entry) {
         card.replaceChildren(
           el("code", labels[index]),
           el("p", "Could not load this declaration.", "bad"),
         )
-        return
+        continue
       }
-      const entry = items[i].value
       const number = (numbers.get(entry.kind) || 0) + 1
       numbers.set(entry.kind, number)
       const jump = (n) => openSteps(index, n)
-      const section = renderCard(card, entry, number, hint, jump)
+      const section = renderCard(card, entry, number, hint, jump, expanded)
       if (section && status === "checked")
         proofs.push(async () => {
           try {
@@ -103,7 +105,7 @@ async function loadCards() {
               section.replaceChildren(el("p", "Could not load this proof.", "bad"))
           }
         })
-    })
+    }
   }
   for (let i = 0; !signal.aborted && i < proofs.length; i += 2) {
     await Promise.all(proofs.slice(i, i + 2).map((load) => load()))
@@ -166,6 +168,7 @@ function navigate(n) {
 async function loadSteps(focus = false) {
   const id = ++stepRequest
   const index = picker.selectedIndex
+  proof.replaceChildren(el("p", "Reading declaration…", "hint"))
   let entry
   try {
     entry = await declaration(index)
@@ -210,7 +213,7 @@ async function loadSteps(focus = false) {
   const explanation = explain(s.text)
   if (explanation) view.append(el("p", explanation, "hint"))
   if (snapshot.status !== "checked") {
-    view.append(el("p", statusHint()))
+    view.append(el("p", proofHint(snapshot.status, snapshot.checkHint)))
     return
   }
   const loading = el("p", "Reading goals from Lean…")
@@ -286,20 +289,22 @@ picker.onchange = () => {
 }
 
 function update(data) {
+  if (snapshot && data.version < snapshot.version) return
   cancelReads()
   if (!snapshot && data.followLabel) {
     for (const label of document.querySelectorAll("[data-follow-label]"))
       label.textContent = data.followLabel
   }
   const same = snapshot?.name === data.name && snapshot.watching === data.watching
+  const changed = !same || snapshot.version !== data.version
   const previous = picker.selectedIndex
   const selected = same ? picker.value : data.watching && declarations.get(data.name)
   const added = same && data.labels.length > snapshot.labels.length
   snapshot = data
+  if (changed) proof.replaceChildren()
   if (!same) {
     returnTo = undefined
     cards.replaceChildren()
-    proof.replaceChildren()
     main.scrollTop = 0
     showSelection(data.watching ? data.name : null)
   }
@@ -347,7 +352,7 @@ function update(data) {
   else if (selected && data.labels.includes(selected)) picker.value = selected
   if (!same || selected !== picker.value) step = 0
   showMode()
-  void loadCards()
+  void loadCards(changed)
   if (!proof.hidden) void loadSteps()
 }
 const events = new EventSource("events")

@@ -1,0 +1,233 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import katex from "katex"
+import { declaration, equalValues, isMinimizerSet, minimizer } from "../src/declarations.ts"
+import { typeset } from "../src/math.ts"
+import { type Declaration, parseSource } from "../src/source.ts"
+import { statementBlocks } from "../src/statements.ts"
+
+function text(d: Declaration, hover?: string) {
+  const blocks = statementBlocks(d, hover)
+  assert.ok(blocks, d.name)
+  function check(s: string) {
+    katex.renderToString(s, { throwOnError: true, strict: "error", trust: false })
+    return s
+  }
+  return blocks
+    .map((b) => {
+      if ("display" in b) return check(b.display)
+      assert.ok("paragraph" in b)
+      return b.paragraph.map((r) => (typeof r === "string" ? r : check(r.math))).join("")
+    })
+    .join("\n")
+}
+
+const feasible = `variable {X : Type*}
+def best (f : X → ℝ) (S : Set X) : Set X := {x | x ∈ S ∧ IsMinOn f S x}`
+const theorem = `theorem shared {f : X → ℝ} {S : Set X} {x y : X}
+  (hx : x ∈ best f S) (hy : y ∈ best f S) : f x = f y := by sorry`
+
+test("a definition introduces global minimizers; both hypotheses and the values survive renaming", () => {
+  const [d, t, e] = parseSource(`${feasible}\n${theorem}
+example : (0 : ℝ) ∈ best (fun x => x ^ 2) Set.univ := by sorry`)
+  const def = declaration(d)
+  assert.ok(def && minimizer(def))
+  assert.deepEqual(
+    declaration(t)?.bindings.map((b) => b.name),
+    ["X", "f", "S", "x", "y", "hx", "hy"],
+  )
+  assert.ok(isMinimizerSet(t, "best"))
+  assert.deepEqual(declaration(e)?.bindings, [])
+  assert.match(
+    text(d),
+    /global minimizers.*\n.*argmin.*x\\in S.*f\(x\)\\le f\(y\).*for all .*y\\in S/,
+  )
+  const claim = text(t)
+  assert.match(claim, /x \\in .*argmin.* and y \\in .*argmin/)
+  assert.match(claim, /same value: f\(x\) = f\(y\)/)
+  assert.doesNotMatch(claim, /hx|hy|Type|IsMinOn|x = y/)
+  const example = text(e)
+  assert.match(example, /function.*mathbb\{R\}.*f\(x\) = x \^\{2\}.*global minimum at x = 0/)
+  assert.doesNotMatch(example, /X|Set.univ|unique/)
+})
+
+test("the global interpretation requires a resolved definition and the matching bindings", () => {
+  for (const changed of [
+    feasible.replace("x ∈ S ∧ ", ""),
+    feasible.replace("IsMinOn", "IsMaxOn"),
+    feasible.replace("f S x", "f S y"),
+    feasible.replace("{x |", "{x ∈ T |"),
+    feasible.replace("IsMinOn f S x", "∀ y ∈ S, f y ≤ f x"),
+    `def IsMinOn (f S x : ℕ) := True\n${feasible}`,
+    `local notation "IsMinOn" => IsMaxOn\n${feasible}`,
+  ]) {
+    const [t] = parseSource(`${changed}\n${theorem}`).slice(-1)
+    assert.equal(isMinimizerSet(t, "best"), false)
+    assert.doesNotMatch(text(t), /argmin|global minimizer/)
+  }
+  const [d] = parseSource(feasible.replace("x ∈ S ∧ ", ""))
+  assert.match(text(d), /\\forall .*f\(x\) \\le f\(y\)/)
+  assert.doesNotMatch(text(d), /x\s*\\in S|argmin/)
+  for (const positive of [
+    feasible.replace("x | x ∈ S ∧", "x ∈ S |"),
+    feasible.replace("IsMinOn f S x", "∀ y ∈ S, f x ≤ f y"),
+  ]) {
+    const [, t] = parseSource(`${positive}\n${theorem}`)
+    assert.ok(isMinimizerSet(t, "best"))
+    assert.match(text(t), /same value/)
+  }
+  for (const change of [
+    theorem.replace("f x = f y", "x = y"),
+    theorem.replace("{S :", "{S T :").replace("y ∈ best f S", "y ∈ best f T"),
+    theorem.replace("(hy : y", "(hy : x"),
+  ]) {
+    const [, t] = parseSource(`${feasible}\n${change}`)
+    const claim = declaration(t)
+    assert.ok(claim && !equalValues(claim))
+    assert.doesNotMatch(text(t), /same value/)
+  }
+})
+
+test("namespace, binder shadowing, and aliases determine the identity used for later claims", () => {
+  const ds = parseSource(`namespace Good\n${feasible}\nend Good
+namespace Other
+def best (f : ℝ → ℝ) (S : Set ℝ) := S
+end Other
+open Good Other
+example : True := trivial`)
+  assert.equal(isMinimizerSet(ds[2], "best"), false)
+  assert.ok(isMinimizerSet(ds[2], "Good.best"))
+  assert.equal(isMinimizerSet(ds[2], "Other.best"), false)
+  const [, alias, t, shadow] = parseSource(`${feasible}
+abbrev same (g : X → ℝ) (T : Set X) := best g T
+${theorem.replaceAll("best", "same")}
+example (best : ℕ → ℕ) : best 0 = 0 := by sorry`)
+  assert.match(text(alias), /argmin/)
+  assert.ok(isMinimizerSet(t, "same"))
+  assert.equal(isMinimizerSet(shadow, "best"), false)
+})
+
+test("only dependent variables, inherited instances and explicitly included conditions appear", () => {
+  const [d, omit, note] =
+    parseSource(`variable {α β : Type u} [LinearOrder α] [LinearOrder β] {a b c d : α}
+variable (h : a < b)
+include h in
+lemma bound : a ≤ b := by sorry
+omit [LinearOrder α] in
+lemma self : a = a := rfl
+local notation "V" => Set β
+example (s : V) : s = s := rfl`)
+  assert.deepEqual(
+    declaration(d)?.bindings.map((b) => b.name),
+    ["α", "", "a", "b", "h"],
+  )
+  assert.match(text(d), /linearly ordered set.*a, b \\in α.*\nSuppose that a < b/)
+  assert.doesNotMatch(text(omit), /linearly ordered|β|Suppose/)
+  assert.match(text(note), /β.*V := .*β.*s \\in V/)
+  const [claim] = parseSource(
+    `lemma dist (a b c : α) : max a (min b c) = min (max a b) (max a c) := by sorry`,
+  )
+  const hover = "```lean\ndist.{u} {α : Type u} [LinearOrder α] (a b c : α) : …\n```"
+  const result = text(claim, hover)
+  assert.match(result, /linearly ordered set.*a, b, c \\in α/)
+  assert.match(result, /\\max.*\\min.* = \\min.*\\max.*\\max/)
+})
+
+test("local shadowing does not move an assumption or erase a set restriction", () => {
+  const [shadow, member, hilbert] = parseSource(`example (x : ℕ) (h : x < 5) (x : ℝ) : x = x := rfl
+example (S : Set ℝ) (x : ℝ) : x ∈ {x ∈ S | x < 5} := by sorry
+variable {H : Type*} [NormedAddCommGroup H] [InnerProductSpace ℝ H] [CompleteSpace H]
+lemma smooth (f : H → ℝ) (L : ℝ≥0) (hL : LipschitzWith L f) : f = f := rfl`)
+  assert.match(
+    text(shadow),
+    /x' \\in \\mathbb\{N\}.*x \\in \\mathbb\{R\}.*\nSuppose that x' < 5.*\nx = x/,
+  )
+  assert.match(text(member), /x \\in .*x \\in S.*x < 5/)
+  const output = text(hilbert)
+  assert.match(output, /real Hilbert space.*L \\in \\mathbb\{R\}_\{\\ge 0\}/)
+  assert.match(output, /Suppose that .*LipschitzWith/)
+  assert.doesNotMatch(output, /hL/)
+})
+
+test("simultaneous substitution preserves composition order and avoids capturing caller arguments", () => {
+  const [, right, renamed, shadow] = parseSource(`namespace Set
+variable {α : Type u} {β : Type v}
+def LeftInvOn (g : β → α) (f : α → β) (s : Set α) : Prop := ∀ ⦃x⦄, x ∈ s → g (f x) = x
+abbrev RightInvOn (g : β → α) (f : α → β) (t : Set β) : Prop := LeftInvOn f g t
+abbrev Flip (g : β → α) (x : α → β) (t : Set β) : Prop := LeftInvOn x g t
+abbrev Other (LeftInvOn : α → Prop) (a : α) : Prop := LeftInvOn a`)
+  assert.match(text(right), /\\forall x \\in t,\\, f\(g\(x\)\) = x/)
+  assert.doesNotMatch(text(right), /LeftInvOn|g\(f\(x/)
+  assert.match(text(renamed), /\\forall x' \\in t,\\, x\(g\(x'\)\) = x'/)
+  assert.doesNotMatch(text(shadow), /\\forall/)
+})
+
+test("record components, inherited data and required properties are separate", () => {
+  const [state, property, record, mixed] = parseSource(`structure State (X Z Y : Type*) where
+  x : X
+  z : Z
+  y : Y
+class Above (α : Type*) [LT α] : Prop where
+  exists_gt (a : α) : ∃ b, a < b
+class Value (X : Type*) where
+  val : X
+structure Count extends Value ℕ where
+  n : ℕ
+  positive : 0 < n`)
+  assert.match(text(state), /components.*x \\in X.*z \\in Z.*y \\in Y/)
+  assert.match(
+    text(property),
+    /relation <.*condition .*Above.*For every a \\in α, there is some b such that a < b/s,
+  )
+  assert.match(text(record), /components.*val.*\\in X/)
+  assert.match(text(mixed), /inherits.*Value.*\nThe components.*n \\in.*\nWe require 0 < n/)
+  const bad = {
+    ...state,
+    fields: [{ name: "", type: "", position: { line: 2, character: 4 }, unsupported: true }],
+  }
+  assert.ok(
+    statementBlocks(bad)?.some((b) => "missing" in b && b.missing === 3 && b.character === 4),
+  )
+})
+
+test("an extended-real infimum need not be attained and a proper function need not be finite everywhere", () => {
+  const [inf, domain, proper] = parseSource(`variable {α : Type*}
+def value (f : α → ℝ) (S : Set α) : EReal := ⨅ x ∈ S, (f x : EReal)
+def domain (g : α → EReal) : Set α := {x | g x ≠ ⊤}
+structure Proper (g : α → EReal) : Prop where
+  ne_bot : ∀ x, g x ≠ ⊥
+  nonempty : (domain g).Nonempty`)
+  assert.match(text(inf), /infimum.*extended real.*\n.*\\inf_\{x \\in S\} f\(x\)/)
+  assert.doesNotMatch(text(inf), /minimum|attain/)
+  assert.match(text(domain), /effective domain.*\n.*g\(x\)\\ne \+\\infty/)
+  assert.match(
+    text(proper),
+    /For every x.*g\(x\) \\ne -\\infty.*\n.*effective domain must be nonempty/,
+  )
+  assert.doesNotMatch(text(proper), /everywhere|finite/)
+})
+
+test("quantifier order, constraints and operations are preserved before formatting", () => {
+  const [all, some, a, b, both] = parseSource(`example : ∀ a, ∃ b, a < b := by sorry
+example : ∃ a, ∀ b, a ≤ b := by sorry
+example : a • b = c := by sorry
+example : a * b = c := by sorry
+example : ∀ x ∈ S, x ∈ T → P x := by sorry`)
+  assert.match(text(all), /\\forall a.*\\exists b.*a < b/)
+  assert.match(text(some), /\\exists a.*\\forall b.*a \\le b/)
+  assert.match(text(both), /x \\in S.*x \\in T.*P\(x\)/)
+  assert.notDeepEqual(declaration(a)?.content, declaration(b)?.content)
+  assert.deepEqual(text(a), text(b))
+})
+
+test("unsupported fragments fall back; escaped identifiers cannot introduce TeX commands", () => {
+  const [literal, letBinding, projection] =
+    parseSource(String.raw`def «a_\href{foo}» := "\href{url}{text}"
+example : let n := 1
+  n = 1 := by rfl
+theorem proj (x y : WithLp 2 (ℝ × E)) : coneProjection (secondOrderCone E) (x - y) = x := by sorry`)
+  assert.doesNotMatch(text(literal), /\\href/)
+  assert.equal(statementBlocks(letBinding), undefined)
+  assert.equal(statementBlocks(projection), undefined)
+  assert.match(typeset(projection).display ?? "", /\\Pi_\{K_\{E\}/)
+})

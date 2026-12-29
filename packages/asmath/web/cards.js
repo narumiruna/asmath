@@ -4,6 +4,8 @@ const kinds = new Map(
     lemma: "Lemma",
     def: "Definition",
     abbrev: "Abbreviation",
+    structure: "Structure",
+    class: "Class",
     example: "Example",
     axiom: "Axiom",
     expr: "Expression",
@@ -21,9 +23,16 @@ export function el(tag, text, cls) {
 export function math(tex, display = false) {
   const node = el(display ? "div" : "span", "", display ? "equation" : "")
   try {
-    katex.render(tex, node, { displayMode: display, trust: false, strict: "ignore", maxSize: 20 })
+    if (!tex?.trim()) throw Error("Empty formula")
+    katex.render(tex, node, {
+      displayMode: display,
+      throwOnError: true,
+      trust: false,
+      strict: "ignore",
+      maxSize: 20,
+    })
   } catch {
-    node.append(el("code", tex))
+    node.replaceChildren(el("code", tex?.trim() || "Formula unavailable."))
   }
   return node
 }
@@ -51,6 +60,11 @@ export function statement(entry) {
 }
 function paperBody(entry) {
   const view = el("div", "", "paper")
+  if (entry.paragraphs) {
+    if (entry.paragraphs.length) renderBlocks(view, entry.paragraphs, entry)
+    else view.append(el("p", "The declaration text is unavailable.", "gap"))
+    return view
+  }
   if (entry.doc) view.append(el("p", entry.doc))
   if (entry.assumptions.length) {
     const intro = el("p", "Let ")
@@ -79,8 +93,8 @@ export function heading(entry, number) {
   const title = el("div", "", "meta row")
   const kind = kinds.get(entry.kind) || entry.kind
   title.append(
-    el("h2", number ? kind + " " + number : kind),
-    el("span", "L" + (entry.position.line + 1), "line"),
+    el("h2", number ? `${kind} ${number}` : kind),
+    el("span", `L${entry.position.line + 1}`, "line"),
   )
   if (entry.name) title.append(el("code", entry.name))
   return title
@@ -110,19 +124,33 @@ function latexPanel(tex) {
   return panel
 }
 
-export function renderCard(card, entry, number, hint, showSteps) {
+export function proofHint(status, checkHint = "Check this snippet only if you trust it.") {
+  if (status === "preview") return `Unchecked. ${checkHint}`
+  if (status === "checking") return "Checking the proof with Lean…"
+  if (status === "unavailable") return "Lean is unavailable. The proof has not been checked."
+  return ""
+}
+
+export function cardState(card) {
+  return {
+    latex: !!card.querySelector(".latex-panel:not([hidden])"),
+    sources: [...card.querySelectorAll(".sources details")].map((node) => node.open),
+  }
+}
+
+export function renderCard(card, entry, number, hint, showSteps, expanded = cardState(card)) {
   const title = heading(entry, number)
   const actions = el("div", "", "actions row")
   const body = paperBody(entry)
   const source = sources(entry)
   for (const [i, d] of source.querySelectorAll("details").entries()) {
-    d.open = !!card.querySelectorAll(".sources details")[i]?.open
+    d.open = !!expanded.sources[i]
   }
   title.append(actions)
   if (entry.display) {
     const button = el("button", "LaTeX", "latex")
     const panel = latexPanel(entry.display)
-    panel.hidden = !card.querySelector(".latex-panel:not([hidden])")
+    panel.hidden = !expanded.latex
     button.setAttribute("aria-expanded", String(!panel.hidden))
     button.onclick = () => {
       panel.hidden = !panel.hidden
@@ -146,40 +174,47 @@ export function renderCard(card, entry, number, hint, showSteps) {
   return section
 }
 
-export function renderManuscript(section, entry, { blocks, reason }, showSteps) {
-  if (!blocks.length) {
-    section.firstChild.textContent =
-      reason || "The proof structure is unavailable. See Proof Steps or the Lean source."
-    return
-  }
-  section.replaceChildren(el("b", "Proof."))
+function renderBlocks(view, blocks, entry, showSteps) {
   let gap = false
   for (const block of blocks) {
-    if (block.paragraph) {
+    if (block.paragraph?.some((run) => typeof run !== "string" || run.trim())) {
       const line = el("p")
       for (const run of block.paragraph) line.append(typeof run === "string" ? run : math(run.math))
-      section.append(line)
-    } else if (block.display) section.append(math(block.display, true))
+      view.append(line)
+    } else if ("display" in block) view.append(math(block.display, true))
     else {
-      if (gap) continue
-      const index = entry.steps.findIndex(
-        (s) => s.start.line + 1 === block.missing && s.start.character === block.character,
-      )
-      const message = el(
-        "p",
-        `The preview cannot explain the argument starting at line ${block.missing}.`,
-        "gap",
-      )
-      if (index >= 0) {
-        const jump = el("button", "View step →")
-        jump.onclick = () => showSteps(index)
-        message.append(jump)
+      if (gap && showSteps) continue
+      const subject = showSteps ? "argument" : "declaration"
+      const line = block.missing ?? entry.position.line + 1
+      const message = el("p", `The preview cannot explain the ${subject} at line ${line}.`, "gap")
+      if (showSteps) {
+        const index = entry.steps.findIndex(
+          (s) => s.start.line + 1 === block.missing && s.start.character === block.character,
+        )
+        if (index >= 0) {
+          const jump = el("button", "View step →")
+          jump.onclick = () => showSteps(index)
+          message.append(jump)
+        }
       }
-      section.append(message)
+      view.append(message)
     }
     gap = !!block.missing
   }
-  if (!blocks.some((b) => b.missing) && !section.querySelector("code")) {
+}
+
+export function renderManuscript(section, entry, { blocks, reason }, showSteps) {
+  if (!blocks.length) {
+    const hint =
+      reason || "The preview could not trace this proof. See Proof Steps or the Lean source."
+    section.replaceChildren(el("p", hint, "hint"))
+    return
+  }
+  section.replaceChildren(el("b", "Proof."))
+  renderBlocks(section, blocks, entry, showSteps)
+  // Check the whole paper body, including the declaration, for gaps or fallback markup.
+  if (reason) section.append(el("p", reason, "hint"))
+  else if (!(section.parentElement ?? section).querySelector(".gap, code, pre")) {
     section.append(el("span", "□", "qed"))
   }
 }

@@ -28,6 +28,16 @@ Open the printed URL and keep it private. Press Ctrl+C to stop the example. Only
 
 For an editor integration without HTTP, import `createDocument` from `asmath/document`. Call `createDocument(cwd, onState)` and pass a trusted buffer to `show({ name, path, code }, true)`. `show` takes a snapshot of the buffer. Call it again after each edit. The callback receives a version and declaration labels. Query `entry(version, index)` for a statement. Once the status is `checked`, query `paper(version, index)` or `goals(version, index, step)`. Indices start at zero. Ignore results from superseded versions. Call `close()` when you finish.
 
+## Reading a mathematical article
+
+**Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure` and `class`. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.
+
+For example, [Minimizers.lean](packages/asmath/tests/fixtures/Minimizers.lean) defines the set of feasible points where a function attains its minimum. The theorem says that two such points attain the **same value**, not that they are the same point. The proof compares the values in each direction. The final example uses the nonnegativity of a real square to show that zero minimizes the square function on the real line. To try the file, open a copy in a trusted project with its Mathlib imports built.
+
+Statements do not wait for Lean. After a check, the preview uses the goals, types and selected name information for **that revision** to explain supported arguments. A gap marks an unsupported step, not a Lean error. A failed check, missing trace or incomplete argument does not earn a completion mark. The preview is a rule-based reading aid, not a check of the English translation. Custom syntax, implicit parameters, imported aliases, some record fields and nested tactics can fall back to formulas, source text or a gap. Use **Proof Steps** or **Lean source** where available to see the original context.
+
+The document API adds optional `entry.paragraphs`: ordered blocks of `{ paragraph: (string | { math: string })[] }`, `{ display: string }` or `{ missing: number, character: number }`. A missing block uses a one-based line and a zero-based UTF-16 column. Render paragraphs in place of the legacy statement, not in addition to it. The original `display`, `assumptions` and step positions remain available.
+
 ## Human workflow
 
 Install [prek](https://prek.j178.dev/installation/) and Lean 4 (`lean` on `PATH` for integration tests), then install dependencies and enable the Git hooks. prek manages the Biome and zizmor hook environments:
@@ -52,11 +62,16 @@ npm test --workspace pi-asmath
 npm test --workspace vscode-asmath
 ```
 
-The optional Optimlib test looks for compiled modules in the working directory. To run it from an Optimlib checkout after building `Optimlib.Cone.SecondOrder.Complementarity`:
+The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence` and `Optimlib.Analysis.Descent`. Replace the checkout path if needed:
 
 ```sh
-node --test /path/to/asmath/packages/asmath/tests/paper.test.ts
+asmath_root="$PWD"
+(cd ~/src/optimlib && node --test --test-concurrency=1 \
+  "$asmath_root/packages/asmath/tests/paper.test.ts" \
+  "$asmath_root/packages/asmath/tests/article.test.ts")
 ```
+
+Check the test output for skips. These tests cover the article above, selected order and optimization results, second-order cone self-duality and projection. Ordinary workspace tests do not require these checkouts.
 
 To add a package:
 
@@ -77,7 +92,9 @@ Edit [paper.json](packages/asmath/src/paper.json) to change a fixed sentence or 
 }
 ```
 
-Use nonempty plain text with at most one `{target}`. The renderer inserts the goal as a separate math fragment. `finish` matches a tactic only when the proof state calls for a conclusion. `exact` matches the theorem head, optionally qualified by `Nat.`, `Int.` or `Real.`. Keep the logic for local hypotheses, proof state changes and mathematical conditions in [paper.ts](packages/asmath/src/paper.ts), not in templates.
+Use nonempty plain text with at most one `{target}`. The renderer inserts the goal as a separate math fragment. `finish` matches a tactic only when the proof state calls for a conclusion. The `exact` commutativity rules require a matching operation, reversed operands and no local hypothesis of the same name. `order` supplies sentences for validated order arguments.
+
+[declarations.ts](packages/asmath/src/declarations.ts) binds names and represents mathematical statements independently of their English and TeX rendering in [statements.ts](packages/asmath/src/statements.ts). [trace.ts](packages/asmath/src/trace.ts) collects evidence from Lean. Keep premise checks in [inference.ts](packages/asmath/src/inference.ts) and [minima.ts](packages/asmath/src/minima.ts), and combine supported steps in [paper.ts](packages/asmath/src/paper.ts). Do not infer meaning from identical TeX or a theorem's short name alone.
 
 Update the expected prose in [paper.test.ts](packages/asmath/tests/paper.test.ts) and run `node --test packages/asmath/tests/paper.test.ts`. Restart the preview process or rebuild the VS Code extension to load changed rules.
 

@@ -1,5 +1,17 @@
-import { formula, relation } from "./math.ts"
+import {
+  antisymmetry,
+  type Comparison,
+  comparison,
+  constant,
+  type Inference,
+  reasoning,
+  same,
+  unvisited,
+} from "./inference.ts"
+import { formula, relation, render } from "./math.ts"
+import { competingPoints, squareMinimum, sublevelWitness } from "./minima.ts"
 import rules from "./paper.json" with { type: "json" }
+import type { Declaration } from "./source.ts"
 import type { Goal, Trace } from "./trace.ts"
 
 type Run = string | { math: string }
@@ -36,6 +48,14 @@ class Passage {
     this.current = undefined
   }
   missing(t: Trace) {
+    const last = this.blocks.at(-1)
+    if (
+      last &&
+      "missing" in last &&
+      last.missing === t.step.start.line + 1 &&
+      last.character === t.step.start.character
+    )
+      return
     this.blocks.push({ missing: t.step.start.line + 1, character: t.step.start.character })
     this.current = undefined
   }
@@ -55,45 +75,163 @@ function aligned(first: string, rows: string[]) {
   return raw`\begin{aligned}${first} &${rows.join(" \\\\ &")}\end{aligned}`
 }
 
-type Relation = NonNullable<ReturnType<typeof relation>>
+function show(r: Comparison) {
+  return render([...r.left, r.op, ...r.right])
+}
 
-function connected(end: Relation, links: Relation[]) {
-  if (!links.length || links[0].left !== end.left || links.at(-1)!.right !== end.right) return
-  if (links.some((b, i) => i > 0 && links[i - 1].right !== b.left)) return
-  const allowed = ["\\le", "<"].includes(end.op)
-    ? ["\\le", "<", "="]
-    : ["\\ge", ">"].includes(end.op)
-      ? ["\\ge", ">", "="]
-      : [end.op]
-  if (links.some((b) => !allowed.includes(b.op)) || !links.some((b) => b.op === end.op)) return
+function calculation(proof: Inference) {
   return aligned(
-    end.left,
-    links.map((b) => `${b.op} ${b.right}`),
+    render(proof.conclusion.left),
+    proof.premises.map((b) => render([b.op, ...b.right])),
   )
 }
 
-// Join the actual premises of transitivity only when their middle terms
-// agree and the endpoints match the enclosing judgment.
 function chain(t: Trace) {
-  if (!/\b(?:\w+_)?trans\b/.test(t.step.text)) return
-  const known = t.step.text
-    .split(/[\s()]+/)
-    .map((s) => s.replace(/\.trans$/, ""))
-    .flatMap((s) => t.before.facts.get(s.replace(/\.(le|ge)$/, "")) ?? [])
-  const links = [...t.terms, ...known].map(relation).filter((r): r is Relation => !!r)
-  const bound = /\bneg_le_of_abs_le\b/.test(t.step.text)
-  const end = relation(bound ? (t.terms[0] ?? "") : t.before.target)
-  if (!end) return
-  for (const a of links) {
-    if (a.left !== end.left || a.right === end.right) continue
-    for (const b of links) {
-      const display = connected(end, [a, b])
-      if (display) return { bound, display }
+  const proof = reasoning(t)
+  if (proof?.rule === "transitivity")
+    return {
+      bound: /\bneg_le_of_abs_le\b/.test(t.step.text),
+      display: calculation(proof),
     }
+}
+
+function swapped(t: Trace, head: string) {
+  const eq = comparison(t.before.target)
+  if (!eq || eq.op !== "=" || eq.left.length !== 3 || eq.right.length !== 3) return false
+  const op = head.endsWith("add_comm") ? "+" : "*"
+  const [x, sign, y] = eq.left
+  return sign === op && same(eq.right, [y, op, x])
+}
+
+function orderBound(p: Passage, t: Trace, head: string, target: string) {
+  if (!constant(t, head)) return false
+  const [a, b, ...rest] = t.before.target.split(" → ")
+  if (head === "sup_le_sup" && rest.length === 1) {
+    const x = comparison(a)
+    const y = comparison(b)
+    const end = comparison(rest[0])
+    if (
+      x?.op !== "≤" ||
+      y?.op !== "≤" ||
+      end?.op !== "≤" ||
+      !same(end.left, ["max", ...x.left, ...y.left]) ||
+      !same(end.right, ["max", ...x.right, ...y.right])
+    )
+      return false
+    p.say`If ${show(x)} and ${show(y)}, then ${render(x.left)} and ${render(y.left)} are both bounded above by ${render(end.right)}. Their maximum therefore satisfies ${show(end)}.`
+    return true
+  }
+  if ((head === "le_sup_of_le_left" || head === "le_sup_of_le_right") && b && !rest.length) {
+    const bound = comparison(a)
+    const goal = comparison(b)
+    const index = head.endsWith("_left") ? 1 : 2
+    if (
+      bound?.op !== "≤" ||
+      goal?.op !== "≤" ||
+      !same(bound.left, goal.left) ||
+      goal.right[0] !== "max" ||
+      goal.right.length !== 3 ||
+      !same(bound.right, [goal.right[index]])
+    )
+      return false
+    p.say`Suppose that ${show(bound)}. Since the maximum is at least ${render(bound.right)}, transitivity gives`
+    p.display(
+      aligned(render(bound.left), ["\\le " + render(bound.right), "\\le " + render(goal.right)]),
+    )
+    return true
+  }
+  const end = comparison(t.before.target)
+  if (!end) return false
+  if (head === "iInf₂_le" && end.op === "≤") {
+    const [, x, h] = t.step.text.trim().split(/\s+/).slice(1)
+    const premise = t.before.facts.get(h)
+    const [value, f, s] = end.left
+    if (
+      typeof value !== "string" ||
+      typeof f !== "string" ||
+      typeof s !== "string" ||
+      end.left.length !== 3 ||
+      !x ||
+      premise !== x + " ∈ " + s ||
+      !same(end.right, ["↑", { open: "(", args: [f, x] }])
+    )
+      return false
+    p.say`Since ${math(premise)}, the value at ${math(x)} is among the values over which the infimum is taken. Hence`
+    p.display(
+      math(value) + "(" + math(f) + ", " + math(s) + ") \\le " + math(f) + "(" + math(x) + ").",
+    )
+    return true
+  }
+  if (
+    (head === "sup_inf_left" || head === "sup_inf_right") &&
+    end.op === "=" &&
+    end.left[0] === "max" &&
+    end.right[0] === "min" &&
+    [...t.before.facts.values()].some((x) => x.startsWith("LinearOrder "))
+  ) {
+    const inner = end.left[head.endsWith("_left") ? 2 : 1]
+    if (
+      typeof inner !== "object" ||
+      inner.open !== "(" ||
+      inner.args[0] !== "min" ||
+      inner.args.length !== 3
+    )
+      return false
+    const [, x, y] = inner.args
+    const fixed = end.left[head.endsWith("_left") ? 1 : 2]
+    if (end.left.length !== 3) return false
+    const maxima = [x, y].map((arg) => ({
+      open: "(",
+      args: head.endsWith("_left") ? ["max", fixed, arg] : ["max", arg, fixed],
+    }))
+    if (!same(end.right, ["min", ...maxima])) return false
+    p.say`Either ${render([x, "≤", y])} or ${render([y, "≤", x])}.`
+    p.template(rules.order.distribute, target)
+    return true
+  }
+  if (
+    (head === "sup_le_sup_left" || head === "sup_le_sup_right") &&
+    end.op === "≤" &&
+    end.left[0] === "max" &&
+    end.right[0] === "max"
+  ) {
+    const index = head.endsWith("_left") ? 2 : 1
+    const premise = t.before.facts.get(t.step.text.split(/\s+/)[2])
+    const bound = premise && comparison(premise)
+    if (
+      !bound ||
+      bound.op !== "≤" ||
+      end.left.length !== 3 ||
+      end.right.length !== 3 ||
+      !same([end.left[index]], bound.left) ||
+      !same([end.right[index]], bound.right) ||
+      !same([end.left[3 - index]], [end.right[3 - index]])
+    )
+      return false
+    p.say`Taking the maximum with ${render([end.left[3 - index]])} preserves ${show(bound)}, so ${target}.`
+    return true
+  }
+  return false
+}
+
+function oppositeBounds(p: Passage, proof: Inference, d?: Declaration) {
+  const pair = d && competingPoints(d, proof)
+  const [a, b] = proof.premises
+  if (pair) {
+    const { f, x, y, s } = pair
+    const value = (x: string) => math(f) + "(" + math(x) + ")"
+    p.say`Since ${math(x)} minimizes ${math(f)} over ${math(s)} and ${math(y + " ∈ " + s)},`
+    p.display(value(x) + " \\le " + value(y) + ".")
+    p.say`Similarly, ${math(y)} is a minimizer and ${math(x + " ∈ " + s)}, so`
+    p.display(value(y) + " \\le " + value(x) + ".")
+    p.template(rules.order.antisymmetry, value(x) + " = " + value(y))
+  } else {
+    p.say`We have ${show(a)} and ${show(b)}.`
+    p.template(rules.order.antisymmetry, show(proof.conclusion))
   }
 }
 
-function exact(p: Passage, t: Trace) {
+function exact(p: Passage, t: Trace, d?: Declaration) {
   const body = t.step.text
     .slice(6)
     .trim()
@@ -103,9 +241,12 @@ function exact(p: Passage, t: Trace) {
   const argument = t.before.facts.get(arg)
   const factor = t.terms.find((s) => s.startsWith("0 < "))
   const target = math(t.before.target)
+  const anti = antisymmetry(t)
   const deduction = chain(t)
   const template = lookup(rules.exact, head.replace(/^(?:Nat|Int|Real)\./, ""))
-  if (deduction) {
+  if (anti) {
+    oppositeBounds(p, anti, d)
+  } else if (deduction) {
     if (/\babs_real_inner_le_norm\b/.test(body) && /\bmul_le_mul\b/.test(body)) {
       p.say`By the Cauchy–Schwarz inequality and the bounds on the two nonnegative norms, we have`
     } else p.say`Combining the two relations gives`
@@ -114,7 +255,11 @@ function exact(p: Passage, t: Trace) {
   } else if (/^(?:Iff\.)?rfl$/.test(body)) p.template(rules.finish.rfl, target)
   else if (t.before.facts.has(body)) p.say`The hypotheses give ${target}.`
   else if (premise && argument && body === `${head} ${arg}` && relation(premise)?.op === "\\to") {
-    p.say`From ${math(premise)} and ${math(argument)}, we obtain ${target}.`
+    const [domain, claim, ...rest] = premise.split(" → ")
+    if (domain !== argument || claim !== t.before.target || rest.length) return p.missing(t)
+    if (relation(argument) || t.before.facts.get(argument) === "Prop")
+      p.say`From ${math(premise)} and ${math(argument)}, we obtain ${target}.`
+    else p.say`Applying the hypothesis to ${math(arg + " ∈ " + argument)} gives ${target}.`
   } else if (
     body.endsWith(".symm") &&
     (t.before.facts.has(body.slice(0, -5)) || (body.startsWith("(") && t.terms.length))
@@ -123,8 +268,35 @@ function exact(p: Passage, t: Trace) {
     const eq = relation(original)
     if (!eq || !["=", "\\iff"].includes(eq.op)) return p.missing(t)
     p.say`We obtain the result by reversing the two sides of ${math(original)}.`
-  } else if (template !== undefined) {
+  } else if (premise) {
+    // Lean may print a function with a propositional codomain as a universal quantifier.
+    const forall = premise.match(/^∀ \(\S+ : (.+)\), (.+)$/)
+    if (
+      !arg ||
+      !argument ||
+      body !== `${head} ${arg}` ||
+      !forall ||
+      forall[1] !== argument ||
+      forall[2] !== t.before.target
+    )
+      return p.missing(t)
+    p.say`Applying the hypothesis to ${math(arg + " ∈ " + argument)} gives ${target}.`
+  } else if (template !== undefined && constant(t, head) && swapped(t, head)) {
     p.template(template, target)
+  } else if (orderBound(p, t, head, target)) {
+    return
+  } else if (/^\S+\.exists_isMinOn$/.test(head)) {
+    const set = t.before.facts.get(head.split(".")[0])?.match(/^IsCompact (\S+)$/)?.[1]
+    const fn = t.before.facts.get(body.split(/\s+/)[2])?.match(/^ContinuousOn (\S+) (\S+)$/)
+    if (
+      !set ||
+      !fn ||
+      fn[2] !== set ||
+      argument !== set + ".Nonempty" ||
+      !t.before.target.endsWith(` ${fn[1]} ${set}).Nonempty`)
+    )
+      return p.missing(t)
+    p.say`Since ${math(set)} is nonempty and compact and ${math(fn[1])} is continuous on it, the extreme value theorem gives a point in ${math(set)} where ${math(fn[1])} attains its minimum.`
   } else if (/^le_of_mul_le_mul_(left|right)$/.test(head) && factor && argument) {
     p.say`Since ${math(factor)}, we can cancel this positive factor on both sides to obtain ${target}.`
   } else if (
@@ -249,13 +421,14 @@ function rewrite(p: Passage, t: Trace) {
     start &&
     ["\\iff", "="].includes(start.op) &&
     steps.length &&
-    steps.every((s) => s && s.op === start.op && s.right === start.right)
+    steps.every((s) => s && s.op === start.op && same(s.rightTerms, start.rightTerms))
   ) {
-    const sides = [start.left, ...steps.map((s) => s!.left)].filter(
-      (x, i, all) => !i || all[i - 1] !== x,
+    const terms = [start.leftTerms, ...steps.flatMap((s) => (s ? [s.leftTerms] : []))].filter(
+      (x, i, all) => !i || !same(all[i - 1], x),
     )
-    if (sides.length === 1) return p.missing(t)
-    if (!to && sides.at(-1) !== start.right) sides.push(start.right)
+    if (terms.length === 1) return p.missing(t)
+    if (!to && !same(terms[terms.length - 1], start.rightTerms)) terms.push(start.rightTerms)
+    const sides = terms.map(render)
     if (
       t.step.text.includes("coneProjection_sub_eq_iff") &&
       t.step.text.includes("innerDual_secondOrderCone")
@@ -282,11 +455,13 @@ function rewrite(p: Passage, t: Trace) {
   ) {
     // Rewrites can affect both sides. Read the right-hand changes in reverse.
     const sides = [
-      start.left,
-      ...steps.map((s) => s!.left),
-      ...steps.map((s) => s!.right).reverse(),
-      start.right,
-    ].filter((x, i, all) => !i || all[i - 1] !== x)
+      start.leftTerms,
+      ...steps.flatMap((s) => (s ? [s.leftTerms] : [])),
+      ...steps.flatMap((s) => (s ? [s.rightTerms] : [])).reverse(),
+      start.rightTerms,
+    ]
+      .filter((x, i, all) => !i || !same(all[i - 1], x))
+      .map(render)
     if (sides.length < 2) return p.missing(t)
     p.say`Substituting on both sides gives`
     p.display(
@@ -298,9 +473,12 @@ function rewrite(p: Passage, t: Trace) {
   } else if (to) {
     p.say`After substitution, it suffices to prove`
     p.display(math(to.target))
-  } else if (steps.at(-1) && steps.at(-1)?.left === steps.at(-1)?.right) {
-    p.say`After substitution, both sides equal ${steps.at(-1)!.left}.`
-  } else p.missing(t)
+  } else {
+    const last = steps.at(-1)
+    if (last && same(last.leftTerms, last.rightTerms))
+      p.say`After substitution, both sides equal ${last.left}.`
+    else p.missing(t)
+  }
 }
 
 // Read the expanded right side at the comma after the inner product rewrite.
@@ -336,6 +514,25 @@ function have(p: Passage, t: Trace) {
   const facts = changes(t.before, t.after[0])
   if (facts.length !== 1) return p.missing(t)
   const fact = facts[0][1]
+  const slope = fact.match(/^(\S+) \((\S+) - (\S+)\) ≤ slope \((\S+) ∘ ⇑\(lineMap \3 \2\)\) 0 1$/)
+  if (
+    slope &&
+    t.terms.some(
+      (x) =>
+        x.startsWith("ConvexOn ℝ ") &&
+        x.endsWith(`(${slope[4]} ∘ ⇑(lineMap ${slope[3]} ${slope[2]}))`),
+    ) &&
+    t.terms.includes(
+      `HasDerivAt (${slope[4]} ∘ ⇑(lineMap ${slope[3]} ${slope[2]})) (${slope[1]} (${slope[2]} - ${slope[3]})) 0`,
+    )
+  ) {
+    const [, derivative, y, x, f] = slope
+    p.say`Restrict ${math(f)} to the segment from ${math(x)} to ${math(y)}. By convexity its derivative at the left endpoint cannot exceed the slope of the chord. By the chain rule this gives`
+    p.display(
+      raw`${math(derivative)}(${math(y)} - ${math(x)}) \le ${math(f)}(${math(y)}) - ${math(f)}(${math(x)}).`,
+    )
+    return
+  }
   const member = t.terms.find((s) => /^[^∀]+ ∈ /.test(s))
   if (!member || !fact.includes("⟪") || !fact.includes(member.split(" ∈ ")[0])) {
     const body = t.step.text.slice(t.step.text.indexOf(":=") + 2).trim()
@@ -382,11 +579,11 @@ function have(p: Passage, t: Trace) {
   p.display(math(fact) + (expanded ? ` = ${expanded}` : ""))
 }
 
-function finish(p: Passage, t: Trace) {
+function finish(p: Passage, t: Trace, d?: Declaration) {
   const target = math(t.before.target)
   const tactic = t.step.text.split(/\s+/)[0]
   const template = lookup(rules.finish, tactic)
-  if (tactic === "exact") exact(p, t)
+  if (tactic === "exact") exact(p, t, d)
   else if (template !== undefined) p.template(template, target)
   else if (/^(?:d?simp|simpa)$/.test(tactic)) {
     if (t.step.text.includes("real_inner_comm") && relation(t.before.target)?.op === "\\iff")
@@ -396,15 +593,47 @@ function finish(p: Passage, t: Trace) {
         (f) => f.endsWith(" = 0") && t.before.target.startsWith(`‖${f.slice(0, -4)}‖ ≤ `),
       )
       if (zero) p.say`Here ${math(`‖${zero.slice(0, -4)}‖ = 0`)}, so ${target}.`
+      else if (t.terms[0]?.includes(" ≤ slope ") && t.step.text.includes("slope_def_field"))
+        p.say`Rearranging gives ${target}.`
       else if (t.terms.length && t.terms[0] !== t.before.target)
         p.say`Simplifying ${math(t.terms[0])} gives ${target}.`
+      else if (/^simpa\b[\s\S]*\busing\b/.test(t.step.text) && !t.terms.length) p.missing(t)
       else p.say`Simplifying gives ${target}.`
     }
   } else p.missing(t)
 }
 
-export function compose(trace: Trace[]): Block[] {
+export function compose(trace: Trace[], d?: Declaration): Block[] {
   const p = new Passage()
+  try {
+    const square = d && squareMinimum(d, trace)
+    if (square) {
+      const y = math(square.y)
+      const f = math(square.f)
+      p.say`For every ${math(square.y + " ∈ ℝ")}, the square ${y + "^{2}"} is nonnegative. Thus`
+      p.display(raw`${f}(0) = 0 \le ${y}^{2} = ${f}(${y}).`)
+      p.say`Hence zero is a global minimizer of ${f}.`
+      return p.blocks
+    }
+    const witness = sublevelWitness(trace)
+    if (witness) {
+      const f = math(witness.f)
+      const s = math(witness.s)
+      const c = math(witness.c)
+      const x = math(witness.x)
+      const y = math(witness.y)
+      const fx = f + "(" + x + ")"
+      const fy = f + "(" + y + ")"
+      p.say`The sublevel set at height ${c} in ${s} is nonempty and compact. Since ${f} is lower semicontinuous there, it attains its minimum on this set at some ${x}. In particular, ${math(witness.x + " ∈ " + witness.s)} and ${fx + " \\le " + c}.`
+      p.current = undefined
+      p.say`Take any ${math(witness.y + " ∈ " + witness.s)}. If ${fy + " \\le " + c}, then ${y} lies in the same sublevel set, so minimality gives ${fx + " \\le " + fy}. If instead ${c + " \\le " + fy}, then`
+      p.display(fx + " \\le " + c + " \\le " + fy + ".")
+      p.say`In either case ${fx + " \\le " + fy}, so ${x} minimizes ${f} over ${s}.`
+      return p.blocks
+    }
+  } catch {
+    // A formula outside the supported fragment is handled step by step below.
+  }
   const branches = new Map<string, { condition: string; split: Trace }>()
   for (let i = 0; i < trace.length; i++) {
     const t = trace[i]
@@ -412,6 +641,7 @@ export function compose(trace: Trace[]): Block[] {
     const tactic = t.step.text.split(/\s+/)[0]
     const to = t.after[0]
     try {
+      const anti = tactic === "apply" && antisymmetry(t)
       const branch = branches.get(t.before.branch)
       if (branch) {
         branches.delete(t.before.branch)
@@ -420,13 +650,11 @@ export function compose(trace: Trace[]): Block[] {
       }
       if (t.step.text.includes("<;>")) p.missing(t)
       else if (tactic === "calc") {
-        const end = relation(t.before.target)
-        const rows = t.terms.map(relation)
-        const display = end && rows.every((r): r is Relation => !!r) && connected(end, rows)
-        if (!display) p.missing(t)
+        const proof = reasoning(t)
+        if (!proof) p.missing(t)
         else {
           p.say`We have`
-          p.display(display)
+          p.display(calculation(proof))
         }
       } else if (tactic === "by_cases" && t.after.length === 2) {
         for (const g of t.after) {
@@ -462,6 +690,13 @@ export function compose(trace: Trace[]): Block[] {
           p.say`By the variational characterization of the projection, ${math(facts[0][1])} and`
           p.display(math(facts[1][1]))
         }
+      } else if (tactic === "obtain" && to) {
+        const fact = t.step.text.split(/:=\s*/)[1]
+        const source = t.before.facts.get(fact)
+        const member = changes(t.before, to).find(([, type]) => type.includes(" ∈ "))
+        if (member && source === member[1].split(" ∈ ")[1] + ".Nonempty") {
+          p.say`By nonemptiness, choose ${math(member[1])}.`
+        } else p.missing(t)
       } else if (tactic === "specialize" && to && changes(t.before, to).length === 1) {
         p.say`Substitution gives ${math(changes(t.before, to)[0][1])}.`
       } else if (
@@ -478,6 +713,17 @@ export function compose(trace: Trace[]): Block[] {
         changes(t.before, to).length === 1
       ) {
         p.say`Both sides require ${math(changes(t.before, to)[0][1])}. Assume this condition and consider the remaining claims.`
+      } else if (tactic === "refine" && to && /\.trans_eq\s+\?_$/s.test(t.step.text)) {
+        const proof = reasoning(t)
+        if (proof?.rule !== "substitution") p.missing(t)
+        else {
+          const [bound] = proof.premises
+          if (t.terms[0].includes("gradient ") && t.terms[0].includes(" ^ 2"))
+            p.say`The quadratic descent bound at the proposed point gives`
+          else p.say`We start with the bound`
+          p.display(show(bound))
+          p.say`It remains to simplify the right-hand side.`
+        }
       } else if (tactic === "rw" || tactic === "rwa") {
         if (productEstimate(p, t, next) || dualBySymmetry(p, t, next)) i++
         else rewrite(p, t)
@@ -503,8 +749,12 @@ export function compose(trace: Trace[]): Block[] {
         t.after.length === 1
       ) {
         p.say`By ${math(t.before.facts.get(t.step.text.slice(6))!)}, it suffices to prove ${math(to.target)}.`
-      } else if (/^apply le_antisymm\b/.test(t.step.text) && t.after.length === 2) {
-        p.say`We prove the two inequalities separately.`
+      } else if (anti) {
+        const proof = anti
+        if (t.after.length === 2)
+          p.say`By antisymmetry it suffices to show ${show(proof.premises[0])} and ${show(proof.premises[1])}.`
+        else if (!to) oppositeBounds(p, proof, d)
+        else p.missing(t)
       } else if (/^apply (?:WithLp\.ofLp_injective|Prod\.ext)\b/.test(t.step.text)) {
         p.say`It suffices to compare the coordinates.`
       } else if (/^apply LipschitzWith\.of_dist_le_mul\b/.test(t.step.text)) {
@@ -517,7 +767,7 @@ export function compose(trace: Trace[]): Block[] {
           to.target !== t.before.target &&
           ["exact", "rfl", "assumption"].includes(tactic))
       ) {
-        finish(p, t)
+        finish(p, t, d)
       } else if (
         /^(?:simp|simp_rw|dsimp|change|unfold|norm_num|ring_nf)$/.test(tactic) &&
         to.target !== t.before.target
@@ -534,6 +784,8 @@ export function compose(trace: Trace[]): Block[] {
   for (const { split } of branches.values()) p.missing(split)
   const first = trace[0]
   const last = trace.at(-1)
+  const pending = unvisited(trace)
+  if (pending) p.missing(pending)
   if (last?.after.length) p.missing(last)
   if (
     first &&

@@ -3,6 +3,7 @@ import { type Diagnostic, LeanClient } from "./lean.ts"
 import { formula, typeset } from "./math.ts"
 import { type Block, compose } from "./paper.ts"
 import { type Declaration, parseSource } from "./source.ts"
+import { statementBlocks } from "./statements.ts"
 import { traceProof } from "./trace.ts"
 
 export { projectFile } from "./project.ts"
@@ -32,7 +33,8 @@ export type DocumentState = {
 
 /** One source at a time. A stale or unavailable query returns undefined. */
 export function createDocument(cwd: string, publish: (state: DocumentState) => void) {
-  const manuscripts = new WeakMap<Declaration, Promise<Block[]>>()
+  type Manuscript = { blocks: Block[]; reason?: string }
+  const manuscripts = new WeakMap<Declaration, Promise<Manuscript>>()
   let closed = false
   let lean: LeanClient | undefined
   let timer: NodeJS.Timeout | undefined
@@ -107,6 +109,7 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     return {
       ...d,
       ...typeset(d, hover),
+      paragraphs: statementBlocks(d, hover),
       hover: hover
         ?.split("```")[1]
         ?.replace(/^lean\s*/, "")
@@ -114,10 +117,7 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     }
   }
 
-  async function paper(
-    version: number,
-    index: number,
-  ): Promise<{ blocks: Block[]; reason?: string } | undefined> {
+  async function paper(version: number, index: number): Promise<Manuscript | undefined> {
     const d = entries[index]
     if (
       !d ||
@@ -145,12 +145,27 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
       }
     let pending = manuscripts.get(d)
     if (!pending) {
-      pending = traceProof(d, lean, version).then(compose)
+      let at = d.bodyStart ?? d.position
+      pending = traceProof(d, lean, version, (position) => {
+        at = position
+      }).then((trace) => {
+        const blocks = compose(trace, d)
+        if (blocks.length) return { blocks }
+        return {
+          blocks,
+          reason: `Lean could not supply a proof trace at line ${at.line + 1}. See Proof Steps or the Lean source.`,
+        }
+      })
       manuscripts.set(d, pending)
       pending.catch(() => manuscripts.delete(d))
     }
-    const blocks = await pending
-    if (version === state.version) return { blocks }
+    try {
+      const result = await pending
+      if (version === state.version) return result
+    } catch {
+      if (version === state.version)
+        return { blocks: [], reason: "The Lean proof query failed. Check the source again." }
+    }
   }
 
   async function goals(version: number, index: number, n: number) {

@@ -8,7 +8,14 @@ export type Trace = {
   after: Goal[]
   rewrites: string[]
   terms: string[]
+  provenance?: {
+    kind: "term" | "tactic"
+    target: "declaration" | "term" | "goal"
+    head?: { kind: "constant" | "local" | "unknown"; name: string }
+  }
 }
+
+type Failure = (at: Position) => void
 
 function goal(raw: string): Goal {
   const [context, target] = raw.split("⊢ ")
@@ -42,24 +49,33 @@ function rewrites(step: Step) {
   return positions
 }
 
-// Lean reports no tactic goals inside a calc row. Read the expected type of
-// each row's proof instead, so placeholders such as "_" have actual values.
-function groupCalculations(steps: Step[]) {
-  const grouped: Step[] = []
-  for (const s of steps) {
-    const previous = grouped.at(-1)
-    if (
-      previous &&
-      /^calc\b/.test(previous.text) &&
-      s.start.character > previous.start.character &&
-      s.start.line > previous.end.line
-    ) {
-      previous.text +=
-        "\n".repeat(s.start.line - previous.end.line) + " ".repeat(s.start.character) + s.text
-      previous.end = s.end
-    } else grouped.push({ ...s })
-  }
-  return grouped
+// A printed short name can denote a local hypothesis or a different namespace.
+// Only ask Lean about heads for which the answer changes the mathematical reason.
+async function evidence(
+  step: Step,
+  before: Goal,
+  client: LeanClient,
+  version: number,
+  direct = false,
+) {
+  const prefix = direct ? "" : step.text.match(/^(?:(?:exact|apply)\s+|simpa\b.*?\busing\s+)/s)?.[0]
+  if (prefix === undefined) return
+  const term = step.text.slice(prefix.length)
+  const match = term.match(/^[\s(]*([\p{L}_][\p{L}\p{N}_'.]*)/u)
+  if (!match) return
+  const name = match[1]
+  if (before.facts.has(name)) return { kind: "local" as const, name }
+  if (
+    !/^(?:(?:Nat|Int|Real)\.)?(?:add_comm|mul_comm|le_antisymm|sq_nonneg|sup_inf_(?:left|right)|le_sup_of_le_(?:left|right)|sup_le_sup(?:_left|_right)?|iInf₂_le)$/.test(
+      name,
+    )
+  )
+    return
+  const pos = at(step, prefix.length + match[0].length - name.length)
+  const hover = await client.hover(pos, version).catch(() => null)
+  const resolved = hover?.match(/^```lean\s+([^\s{]+?)(?:\.\{|\s)/)?.[1]
+  if (!resolved) return { kind: "unknown" as const, name }
+  return { kind: "constant" as const, name: resolved }
 }
 
 async function subterms(step: Step, client: LeanClient, version: number, termProof = false) {
@@ -73,10 +89,17 @@ async function subterms(step: Step, client: LeanClient, version: number, termPro
       : []
   }
   if (!termProof && !calc && !/^(exact|apply|have|refine|obtain)\b/.test(step.text)) return []
-  const matches = [...step.text.matchAll(calc ? /:=\s*/g : /\(/g)]
-  if (calc && matches.length > 32) return []
+  // A named argument such as (α := R) inside a row is not a new equality.
+  let depth = 0
+  const matches = [...step.text.matchAll(calc ? /[()[\]{}⟨⟩]|:=\s*/g : /\(/g)].filter((m) => {
+    if (!calc) return true
+    if (m[0].startsWith(":=")) return depth === 0
+    depth += "([{⟨".includes(m[0]) ? 1 : -1
+    return false
+  })
+  if (matches.length > 32) return []
   const terms = await Promise.all(
-    matches.slice(0, 32).map(async (m) => {
+    matches.map(async (m) => {
       const offset = m.index + (calc ? m[0].length : 0)
       const pos = at(step, offset)
       const raw =
@@ -90,36 +113,52 @@ async function subterms(step: Step, client: LeanClient, version: number, termPro
   return calc && usable.length !== terms.length ? [] : usable
 }
 
-export async function traceProof(d: Declaration, client: LeanClient, version: number) {
+export async function traceProof(
+  d: Declaration,
+  client: LeanClient,
+  version: number,
+  fail?: Failure,
+): Promise<Trace[]> {
   const trace: Trace[] = []
+  const unavailable = (pos: Position) => {
+    fail?.(pos)
+    return []
+  }
   if (!d.steps.length && d.bodyStart && d.body && !/^by\b/.test(d.body)) {
     const step = { start: d.bodyStart, end: d.bodyStart, text: d.body }
     step.end = at(step, d.body.length)
     const term = await client.termGoal(step.start, version)
-    if (!term) return []
+    if (!term) return unavailable(step.start)
     const before = goal(term.goal)
+    const provenance: NonNullable<Trace["provenance"]> = { kind: "term", target: "term" }
     // At the start of "(h).symm", Lean reports only the type of h.
     // Use the declared conclusion rather than mistaking h for the whole proof.
     if (term.range.end.line !== step.end.line || term.range.end.character !== step.end.character) {
-      if (!d.conclusion) return []
+      if (!d.conclusion) return unavailable(step.start)
       before.target = d.conclusion
+      provenance.target = "declaration"
     }
-    const terms = await subterms(step, client, version, true)
+    if (!before.target) return unavailable(step.start)
+    const [terms, head] = await Promise.all([
+      subterms(step, client, version, true),
+      evidence(step, before, client, version, true),
+    ])
+    provenance.head = head
     if (!/^calc\b/.test(d.body)) step.text = `exact ${d.body}`
-    return [{ step, before, after: [], rewrites: [], terms }]
+    return [{ step, before, after: [], rewrites: [], terms, provenance }]
   }
-  for (const step of groupCalculations(d.steps)) {
+  for (const step of d.steps) {
+    const positions = rewrites(step)
+    if (positions.length > 32) return unavailable(step.start)
     const [before, after, intermediate, terms] = await Promise.all([
       client.goals(step.start, version),
       client.goals(step.end, version),
-      Promise.all(
-        rewrites(step)
-          .slice(0, 32)
-          .map((p) => client.goals(p, version)),
-      ),
+      Promise.all(positions.map((p) => client.goals(p, version))),
       subterms(step, client, version),
     ])
-    if (!before?.length || !after) return []
+    if (!before?.length || !after) return unavailable(step.start)
+    const initial = goal(before[0])
+    if (!initial.target) return unavailable(step.start)
     const subject = step.text.match(/\]\s+at\s+(\S+)$/)?.[1]
     const results = intermediate.map((gs) => {
       if (!gs?.length) return undefined
@@ -128,11 +167,17 @@ export async function traceProof(d: Declaration, client: LeanClient, version: nu
     })
     trace.push({
       step,
-      before: goal(before[0]),
+      before: initial,
       after: after.map(goal),
+      provenance: {
+        kind: "tactic",
+        target: "goal",
+        head: await evidence(step, initial, client, version),
+      },
       terms,
       rewrites: results.every((s): s is string => !!s) ? results : [],
     })
   }
+  if (!trace.length) return unavailable(d.bodyStart ?? d.position)
   return trace
 }
