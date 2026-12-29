@@ -31,7 +31,12 @@ type Field = NonNullable<Declaration["fields"]>[number]
 type Content =
   | { kind: "definition"; value: Expr; result?: Expr }
   | { kind: "claim"; conclusion: Expr }
-  | { kind: "record"; property: boolean; fields: { source: Field; binding?: Binding }[] }
+  | {
+      kind: "record"
+      property: boolean
+      parents: Expr[]
+      fields: { source: Field; binding?: Binding }[]
+    }
 export type Statement = { source: Declaration; bindings: Binding[]; content: Content }
 
 type Scope = {
@@ -297,7 +302,7 @@ function context(d: Declaration, hover?: string | null) {
     }
     for (const p of local) add(p, true)
   }
-  function needed() {
+  function needed(content: Content) {
     // Close over indirect dependencies first; section instances follow their parameters.
     for (const b of scope.used) for (const dep of dependencies.get(b) ?? []) scope.used.add(dep)
     const bindings = [...dependencies]
@@ -310,10 +315,12 @@ function context(d: Declaration, hover?: string | null) {
             [...deps].every((dep) => scope.used.has(dep))),
       )
       .map(([b]) => b)
-    // We introduce objects before assumptions. Keep the innermost spelling
-    // unless a previous assumption already uses it for a free constant.
-    const names = new Set([...scope.reserved, ...bindings.map((b) => b.name)])
-    for (const b of bindings) {
+    // Fields share the same naming scope as parameters, but not the preamble.
+    const visible = [...bindings]
+    if (content.kind === "record")
+      for (const { binding } of content.fields) if (binding) visible.push(binding)
+    const names = new Set([...scope.reserved, ...visible.map((b) => b.name)])
+    for (const b of visible) {
       if (!b.name || (scope.names.get(b.name) === b && !scope.free.has(b.name))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
       b.name = fresh(b.name, names)
@@ -331,7 +338,7 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
   const parse = (text: string) => expression(parts(text), scope)
   let content: Content
   if (d.kind === "structure" || d.kind === "class") {
-    for (const parent of d.parents ?? []) parse(parent)
+    const parents = (d.parents ?? []).map(parse)
     const fields = (d.fields ?? []).map((source) => {
       if (source.unsupported) return { source }
       let type: Expr
@@ -344,7 +351,7 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
       scope.names.set(binding.name, binding)
       return { source, binding }
     })
-    content = { kind: "record", property: d.conclusion === "Prop", fields }
+    content = { kind: "record", property: d.conclusion === "Prop", parents, fields }
   } else if (d.kind === "def" || d.kind === "abbrev") {
     if (!d.body || /^by\b/.test(d.body)) return
     content = {
@@ -356,7 +363,7 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
     if (!d.conclusion) return
     content = { kind: "claim", conclusion: parse(d.conclusion) }
   }
-  return { source: d, bindings: needed(), content }
+  return { source: d, bindings: needed(content), content }
 }
 
 // The proof can use a generated function name only if the statement introduces it.

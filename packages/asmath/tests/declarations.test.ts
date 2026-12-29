@@ -303,6 +303,25 @@ abbrev Other (LeftInvOn : α → Prop) (a : α) : Prop := LeftInvOn a`)
   assert.doesNotMatch(text(shadow), /\\forall/)
 })
 
+test("records distinguish global names from later fields and introduce referenced proofs in order", () => {
+  const [, counter, , bounded] = parseSource(`def x : Nat := 0
+structure Counter where
+  a : Nat
+  initial : a = x
+  x : Nat
+  different : a ≠ x
+def limited (n : Nat) (h : n ≤ 5) : Nat := n
+structure Bounded where
+  n : Nat
+  h : n ≤ 5
+  value : Nat
+  agrees : value = limited n h`)
+  assert.match(text(counter), /a = x\.\n.*x' \\in .*\nWe require a \\ne x'\./)
+  assert.doesNotMatch(text(counter), /initial|different/)
+  assert.match(text(bounded), /n \\in .*proof h of n \\le 5.*value.*limited\}\(n, h\)/s)
+  assert.doesNotMatch(text(bounded), /agrees/)
+})
+
 test("record components, inherited data and required properties are separate", () => {
   const [state, property, record, mixed] = parseSource(`structure State (X Z Y : Type*) where
   x : X

@@ -15,7 +15,7 @@ import {
   resolvedDefinition,
   type Statement,
 } from "./declarations.ts"
-import { formula, type Part, render } from "./math.ts"
+import { type Part, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Declaration } from "./source.ts"
 
@@ -313,29 +313,36 @@ function definition(stmt: Statement, show: Format): Block[] {
 
 function record(stmt: Statement, show: Format): Block[] {
   if (stmt.content.kind !== "record") return []
-  const { property, fields } = stmt.content
+  const { property, parents, fields } = stmt.content
   const name = symbol(stmt.source.name)
   const blocks: Block[] = [
     property
       ? paragraph`The condition ${name} has the following requirements.`
       : paragraph`We define ${name} as follows.`,
   ]
+  for (const parent of parents)
+    blocks.push(paragraph`The structure inherits the data and conditions of ${show(parent)}.`)
   const data: string[] = []
-  const conditions: Expr[] = []
+  function flush() {
+    if (data.length) blocks.push(paragraph`The components include ${data.join(",\\quad ")}.`)
+    data.length = 0
+  }
+  // Group only adjacent components: a later type can refer to a proof field.
   for (const { source, binding } of fields) {
-    if (!binding?.type)
+    if (binding?.type && !property && !isCondition(binding.type)) {
+      data.push(typed(symbol(binding.name), binding.type, show))
+      continue
+    }
+    flush()
+    if (!binding?.type) {
       blocks.push({ missing: source.position.line + 1, character: source.position.character })
-    else if (property || isCondition(binding.type)) conditions.push(binding.type)
-    else data.push(typed(symbol(binding.name), binding.type, show))
-  }
-  for (const parent of stmt.source.parents ?? []) {
-    const display = formula(parent)
-    if (!display) throw Error("Unsupported parent")
-    blocks.push(paragraph`The structure inherits the data and conditions of ${display}.`)
-  }
-  if (data.length) blocks.push(paragraph`The components are ${data.join(",\\quad ")}.`)
-  if (blocks.length === 1 && !conditions.length) return []
-  for (const condition of conditions) {
+      continue
+    }
+    const condition = binding.type
+    if (binding.referenced) {
+      blocks.push(paragraph`We require a proof ${symbol(binding.name)} of ${show(condition)}.`)
+      continue
+    }
     if (condition.kind === "binder" && condition.op === "∀") {
       const { variable, body } = condition
       const x = quantified(variable, show)
@@ -367,7 +374,8 @@ function record(stmt: Statement, show: Format): Block[] {
     }
     blocks.push(paragraph`We require ${show(condition)}.`)
   }
-  return blocks
+  flush()
+  return blocks.length > 1 ? blocks : []
 }
 
 function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
