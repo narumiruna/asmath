@@ -148,6 +148,19 @@ example (b : Box) : b.«forall» = b.«forall» := rfl`)
   assert.match(out, /\\text\{b\.\} \\text\{forall\} = \\text\{b\.\} \\text\{forall\}/)
 })
 
+test("a quoted field projection is not split into two function arguments", () => {
+  const [, d] = parseSource(`structure Box where
+  «forall» : Nat
+example (b : Box) (f : Nat → Nat) : f b.«forall» = (f b.«forall») := rfl`)
+  assert.match(text(d), /(f \\text\{b\.\} \\text\{forall\}) = \\left\( \1 \\right\)/)
+})
+
+test("a universe annotation does not prevent structured application", () => {
+  const [d] = parseSource(`universe u v
+example (α : Type v) (x : ULift.{u,v} α) : x = x := rfl`)
+  assert.equal(declaration(d)?.bindings[1].type?.kind, "apply")
+})
+
 test("ordinary mathematical symbols keep their established display", () => {
   const [angle, neighborhoods] = parseSource(`example : Real.sin π = Real.sin π := rfl
 example (x : ℝ) : 𝓝 x = 𝓝 x := rfl`)

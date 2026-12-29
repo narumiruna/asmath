@@ -327,6 +327,30 @@ test("interval domains use the set namespace and preserve both endpoints", () =>
   assert.match(text(`open Set\n${source.replace("a b : ℝ", "a : ℝ) (b : ℕ")}`), /IsLocalMinOn.*Icc/)
 })
 
+const localCompact = `namespace ReviewOuter.ReviewInner
+def IsCompact (s : Set Nat) : Prop := True
+end ReviewOuter.ReviewInner`
+
+test("a relative open exposes a local IsCompact under its unqualified name", () => {
+  const out = text(`import Mathlib.Data.Set.Basic
+${localCompact}
+open ReviewOuter
+open ReviewInner
+example (s : Set Nat) : IsCompact s := trivial`)
+  assert.match(out, /\\text\{IsCompact\}\(s\)/)
+  assert.doesNotMatch(out, /is compact/)
+})
+
+test("opening an unrelated namespace with the same suffix preserves builtin IsCompact", () => {
+  const out = text(`import Mathlib.Topology.Compactness.Compact
+${localCompact}
+def Other.ReviewInner.marker : Nat := 0
+open Other
+open ReviewInner
+example {α : Type} [TopologicalSpace α] (s : Set α) (h : IsCompact s) : IsCompact s := h`)
+  assert.match(out, /\ns .*is compact/)
+})
+
 test("compact sublevels and semicontinuity keep the exact sets", () => {
   const out =
     text(`example (f : ℝ → ℝ) (S T : Set ℝ) (h : IsClosed S) (k : LowerSemicontinuousOn f T) :

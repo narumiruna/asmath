@@ -225,11 +225,14 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   }
   if (
     typeof first !== "string" ||
-    (xs.length > 1 && (!identifier.test(nameKey(first)) || first.endsWith("."))) ||
-    !xs.every(
-      (x) =>
-        typeof x !== "string" || identifier.test(nameKey(x)) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x),
-    )
+    (xs.length > 1 && !identifier.test(nameKey(first))) ||
+    !xs.every((x, i) => {
+      if (typeof x !== "string") return true
+      // In b.«field» the quoted component is a separate token, not another argument.
+      const next = xs[i + 1]
+      if (x.endsWith(".") && typeof next === "string" && next.startsWith("«")) return false
+      return identifier.test(nameKey(x)) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x)
+    })
   )
     return raw(xs, scope)
   const head = reference(scope, first)

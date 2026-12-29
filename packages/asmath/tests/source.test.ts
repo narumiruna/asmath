@@ -575,6 +575,62 @@ end Outer`)
   assert.equal(resolveName(scoped, "x"), undefined)
 })
 
+test("chained opens resolve at the open site, not in the namespace of a later use", () => {
+  const [item, , outside, inside] = parseSource(`namespace A.B
+def item := 1
+end A.B
+namespace C.B
+def item := 2
+end C.B
+open A
+open B
+#check item
+namespace C
+#check item
+end C`)
+  assert.equal(resolveName(outside, "item"), item)
+  assert.equal(resolveName(inside, "item"), item)
+  assert.equal(ambiguousName(inside, "item"), false)
+})
+
+test("chained opens respect selection, renaming, hiding and scoped visibility", () => {
+  const [x, y, scoped, selected, renamed, hidden, after] = parseSource(`namespace A.B
+def x := 1
+def y := 2
+end A.B
+open A
+open scoped B in #check True
+open B (x) in #check x
+open B renaming x → z, y → t in #check z
+open B hiding x in #check y
+#check True`)
+  assert.equal(resolveName(scoped, "x"), undefined)
+  assert.equal(resolveName(selected, "x"), x)
+  assert.equal(resolveName(selected, "y"), undefined)
+  assert.equal(resolveName(renamed, "z"), x)
+  assert.equal(resolveName(renamed, "t"), y)
+  assert.equal(resolveName(renamed, "x"), undefined)
+  assert.equal(resolveName(hidden, "x"), undefined)
+  assert.equal(resolveName(hidden, "y"), y)
+  assert.equal(resolveName(after, "y"), undefined)
+  assert.equal(resolveName(after, "z"), undefined)
+})
+
+test("chained opens of namespaces from qualified definitions cause ambiguity only while active", () => {
+  const [nested, other, once, both, after] = parseSource(`def A.B.item := 1
+def C.item := 2
+open A B in #check item
+open C
+open A
+open B in #check True
+#check item`)
+  assert.equal(ambiguousName(both, "item"), true)
+  assert.equal(resolveName(both, "item"), undefined)
+  assert.equal(resolveName(once, "item"), nested)
+  assert.equal(ambiguousName(after, "item"), false)
+  assert.equal(resolveName(after, "item"), other)
+})
+
 test("multiline applications and simpa using keep nested tactic positions and stop at the next tactic", () => {
   const source = `example : True := by
   have h := (f x).g

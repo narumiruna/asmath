@@ -263,14 +263,13 @@ export function parseSource(source: string): Declaration[] {
   let context: string[] = []
   let namespace = ""
   const namespaces = new Set<string>()
-  let opens: OpenScopes = new Map()
+  let opens: OpenScopes = []
   const scopes: { context: string[]; namespace: string; opens: OpenScopes }[] = []
   let local: string[] = []
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
   const names = new Map<string, Declaration[]>()
   const introduced = new Map<string, number>()
-  const file = { names, introduced }
   // A short name in a retained notation may refer to a declaration or a
   // local notation that is no longer visible when the namespace is opened.
   function remember(name: string, line: number) {
@@ -327,7 +326,7 @@ export function parseSource(source: string): Declaration[] {
           const previous = scopes.pop()
           context = previous?.context ?? []
           namespace = previous?.namespace ?? ""
-          opens = previous?.opens ?? new Map()
+          opens = previous?.opens ?? []
         }
       }
     }
@@ -379,12 +378,17 @@ export function parseSource(source: string): Declaration[] {
     }
     if (name) {
       const key = nameKey(qualify(namespace, name))
+      // A qualified declaration also introduces its namespace prefixes.
+      for (let i = 1; i < components.length; i++) {
+        const prefix = components.slice(0, i).join(".")
+        if (prefix !== "_root_") namespaces.add(nameKey(qualify(namespace, prefix)))
+      }
       remember(nameKey(components[components.length - 1]), d.position.line)
       const previous = names.get(key)
       if (previous) previous.push(d)
       else names.set(key, [d])
     }
-    files.set(d, file)
+    files.set(d, { names, introduced, opens: active })
     out.push(d)
   }
   if (!commands.length && clean.trim()) {
@@ -521,33 +525,57 @@ export function usedAliases(d: Declaration, hover?: string | null) {
   return { rules: new Map([...rules].reverse()), collision }
 }
 
-type OpenScopes = Map<string, "scoped" | "full">
+type OpenScopes = {
+  path: string
+  scoped: boolean
+  only?: Map<string, string>
+  hidden?: Set<string>
+}[]
 
-// Resolve at the open command, not in the namespace of a later declaration.
-// Only full opens participate in resolving subsequent namespace names.
+// Resolve each namespace once, where the open command occurs. Both notation
+// activation and declaration lookup use the same paths, with different filters.
 function openScopes(entry: string, namespace: string, prior: OpenScopes, known: Set<string>) {
-  const words = entry.match(/(?:«[^»]*»|[^\s«()])+|[()]/gu) ?? []
+  const words = entry.match(/(?:«[^»]*»|[^\s«(),→-])+|[(),→]|->/gu) ?? []
   const scoped = words[1] === "scoped"
   const targets = words.slice(scoped ? 2 : 1)
-  if (targets[1] === "(" || targets[1] === "renaming") return prior
-  const active = new Map(prior)
-  for (const target of targets) {
-    if (target === "hiding") break
+  const filter = targets[1]
+  let only: Map<string, string> | undefined
+  let hidden: Set<string> | undefined
+  if (filter === "(") {
+    only = new Map()
+    for (const item of targets.slice(2, -1)) only.set(nameKey(item), nameKey(item))
+  } else if (filter === "renaming") {
+    only = new Map()
+    for (let i = 2; i + 2 < targets.length; i += 4) {
+      if (targets[i + 1] === "→" || targets[i + 1] === "->")
+        only.set(nameKey(targets[i + 2]), nameKey(targets[i]))
+    }
+  } else if (filter === "hiding") hidden = new Set(targets.slice(2).map(nameKey))
+
+  const active = [...prior]
+  const current = nameParts(nameKey(namespace))
+  const prefixes = only || hidden ? targets.slice(0, 1) : targets
+  for (const target of prefixes) {
     const key = nameKey(target)
-    const activate = (path: string) => {
-      if (!known.has(path)) return false
-      if (!scoped || !active.has(path)) active.set(path, scoped ? "scoped" : "full")
-      return true
+    const paths = new Set<string>()
+    if (key.startsWith("_root_.")) paths.add(key.slice(7))
+    else {
+      for (let i = current.length; i >= 0; i--) {
+        const candidate = qualify(current.slice(0, i).join("."), key)
+        if (known.has(candidate)) {
+          paths.add(candidate)
+          break
+        }
+      }
+      // Only full opens participate in resolving subsequent namespaces.
+      for (const previous of active) {
+        if (previous.scoped || previous.only) continue
+        const candidate = qualify(previous.path, key)
+        if (known.has(candidate)) paths.add(candidate)
+      }
+      if (!paths.size) paths.add(key)
     }
-    if (key.startsWith("_root_.")) {
-      activate(key.slice(7))
-      continue
-    }
-    const path = nameParts(nameKey(namespace))
-    const previous = [...active]
-    for (let i = path.length; i >= 0; i--)
-      if (activate(qualify(path.slice(0, i).join("."), key))) break
-    for (const [prefix, mode] of previous) if (mode === "full") activate(qualify(prefix, key))
+    for (const path of paths) active.push({ path, scoped, only, hidden })
   }
   return active
 }
@@ -563,7 +591,10 @@ function withNotation(
   const extra = retained.filter(
     ({ scope, code }) =>
       !context.includes(code) &&
-      (!scope || active.has(scope) || current === scope || current.startsWith(scope + ".")),
+      (!scope ||
+        current === scope ||
+        current.startsWith(scope + ".") ||
+        active.some((open) => !open.only && open.path === scope)),
   )
   return extra.length ? [...context, ...extra.map((s) => s.code)] : context
 }
@@ -571,7 +602,7 @@ function withNotation(
 // Keep a single name index per buffer, outside the serializable declarations.
 const files = new WeakMap<
   Declaration,
-  { names: Map<string, Declaration[]>; introduced: Map<string, number> }
+  { names: Map<string, Declaration[]>; introduced: Map<string, number>; opens: OpenScopes }
 >()
 
 // Treat a checked proof-bearing definition as a claim without losing its scope.
@@ -594,30 +625,13 @@ export function nameKey(name: string) {
   return name.replace(/(^|\.)«([\p{L}_][\p{L}\p{M}\d_'₀-₉]*)»(?=\.|$)/gu, "$1$2")
 }
 
-function opened(context: string, name: string) {
-  const [command, ns, ...rest] = context.split(/\s+/)
-  if (command !== "open" || !ns || ns === "scoped") return []
-  if (rest[0]?.startsWith("(")) {
-    const selected = rest.join(" ").slice(1, -1).trim().split(/\s+/)
-    return selected.map(nameKey).includes(name) ? [qualify(ns, name)] : []
-  }
-  if (rest[0] === "hiding")
-    return rest.slice(1).map(nameKey).includes(name) ? [] : [qualify(ns, name)]
-  if (rest[0] === "renaming") {
-    const pairs = rest.slice(1).join(" ").split(/,\s*/)
-    return pairs.flatMap((pair) => {
-      const [from, to] = pair.split(/\s*→\s*/)
-      return to && nameKey(to) === name ? [qualify(ns, from)] : []
-    })
-  }
-  return [ns, ...rest].map((prefix) => qualify(prefix, name))
-}
-
 function matches(d: Declaration, spelling: string) {
   const name = nameKey(spelling)
-  const names = files.get(d)?.names
+  const file = files.get(d)
+  if (!file) return []
+  const { names, opens } = file
   function prior(key: string) {
-    return (names?.get(nameKey(key)) ?? []).filter(
+    return (names.get(nameKey(key)) ?? []).filter(
       ({ position }) =>
         position.line < d.position.line ||
         (position.line === d.position.line && position.character < d.position.character),
@@ -634,11 +648,11 @@ function matches(d: Declaration, spelling: string) {
   const nearest = local(name)
   if (nearest) return nearest
   const found = new Set(prior(name))
-  for (const context of d.context) {
-    if (!context.startsWith("open")) continue
-    for (const key of opened(context, name)) {
-      for (const other of local(key) ?? prior(key)) found.add(other)
-    }
+  for (const open of opens) {
+    if (open.scoped || open.hidden?.has(name)) continue
+    const original = open.only ? open.only.get(name) : name
+    if (!original) continue
+    for (const other of prior(qualify(open.path, original))) found.add(other)
   }
   return [...found]
 }
