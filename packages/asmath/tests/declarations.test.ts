@@ -197,6 +197,48 @@ example : ∃ K' : Nat, ∃ «K» : Nat, «K» ≠ K ∧ «K» > K' := ⟨0, 1, 
   assert.match(text(d), /K'' := 0.*\n\\exists K' .*\\exists K .*K \\ne K'' \\land K > K'\./)
 })
 
+const opaqueZero = `notation "K" => (0 : Nat)`
+
+test("opaque notation keeps its spelling beside a quoted existential, lambda or set binder", () => {
+  const [claim, predicate, set] = parseSource(`${opaqueZero}
+example : ∃ «K» : Nat, «K» ≠ K := ⟨1, by decide⟩
+def K' : Nat → Prop := fun «K» => «K» ≠ K
+def nonzero : Set Nat := {«K» | «K» ≠ K}`)
+  assert.match(text(claim), /\\exists K' \\in .*K' \\ne K\./)
+  assert.match(text(predicate), /K' := K'' \\mapsto K'' \\ne K\./)
+  assert.match(text(set), /\\\{K'\\mid K' \\ne K\\right/)
+})
+
+test("renaming for opaque notation reserves outer, nested and free names", () => {
+  const [outer, , claim] = parseSource(`${opaqueZero}
+example («K» : Nat) (h : «K» ≠ K) : «K» ≠ K := h
+def K' : Nat := 0
+example (K'' : Nat) : ∃ K''' : Nat, ∃ «K» : Nat, «K» ≠ K ∧ «K» > K' :=
+  ⟨0, 1, by decide⟩`)
+  assert.match(text(outer), /Let K' .*Suppose that K' \\ne K\.\nK' \\ne K\./s)
+  assert.match(text(claim), /\\exists K''' .*\\exists K'''' .*K'''' \\ne K \\land K'''' > K'\./)
+})
+
+test("opaque notation cannot be disambiguated by renaming a global or a raw reference", () => {
+  const [, global, reversed, raw] = parseSource(`def K : Nat := 1
+${opaqueZero}
+example : «K» ≠ K := by decide
+example : K ≠ «K» := by decide
+example : ∃ «K» : Nat, «K» + K ≠ K := ⟨1, by decide⟩`)
+  for (const d of [global, reversed, raw]) {
+    assert.equal(statementBlocks(d), undefined)
+    assert.equal(typeset(d).display, null)
+  }
+})
+
+test("opaque notation does not rename an identifier when only one spelling occurs", () => {
+  const [quoted, ordinary] = parseSource(`${opaqueZero}
+example : ∃ «K» : Nat, «K» = «K» := ⟨1, rfl⟩
+example : K = 0 := rfl`)
+  assert.match(text(quoted), /\\exists K \\in .*K = K\./)
+  assert.equal(text(ordinary), "K = 0.")
+})
+
 test("a parameter moved out of ∀ by hover has just one binder", () => {
   for (const source of ["∀ n, n = n", "∀ n, (n - 1) ≤ n", "∀ (n : ℕ), (n - 1) ≤ n"]) {
     const [d] = parseSource(`lemma claim : ${source} := by sorry`)

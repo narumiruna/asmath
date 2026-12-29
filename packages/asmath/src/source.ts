@@ -246,6 +246,13 @@ function nameParts(text: string) {
   return Array.from(text.matchAll(/(?:^|\.)(«[^»]*»|[^\s.:«({⦃[]+)/gy), (m) => m[1])
 }
 
+// An export or alias introduces a name without a declaration body of its own.
+type NameEntry = { position: Position; declaration?: Declaration }
+
+function scopeWords(entry: string) {
+  return entry.match(/(?:«[^»]*»|[^\s«(),→-])+|[(),→]|->/gu) ?? []
+}
+
 export function parseSource(source: string): Declaration[] {
   const { clean, docs } = maskComments(source)
   const lines = [0]
@@ -268,12 +275,25 @@ export function parseSource(source: string): Declaration[] {
   let local: string[] = []
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
-  const names = new Map<string, Declaration[]>()
+  const names = new Map<string, NameEntry[]>()
   const introduced = new Map<string, number>()
   // A short name in a retained notation may refer to a declaration or a
   // local notation that is no longer visible when the namespace is opened.
   function remember(name: string, line: number) {
     if (!introduced.has(name)) introduced.set(name, line)
+  }
+  function register(components: string[], at: Position, declaration?: Declaration) {
+    if (!components.length) return
+    const key = nameKey(qualify(namespace, components.join(".")))
+    for (let i = 1; i < components.length; i++) {
+      const prefix = components.slice(0, i).join(".")
+      if (prefix !== "_root_") namespaces.add(nameKey(qualify(namespace, prefix)))
+    }
+    remember(nameKey(components[components.length - 1]), at.line)
+    const entry = { position: at, declaration }
+    const previous = names.get(key)
+    if (previous) previous.push(entry)
+    else names.set(key, [entry])
   }
   const retained: { scope: string; code: string }[] = []
   for (const [i, match] of commands.entries()) {
@@ -300,7 +320,7 @@ export function parseSource(source: string): Declaration[] {
     for (const command of local) {
       visible = [...visible, command]
       if (/^open\s/.test(command)) {
-        active = openScopes(command, namespace, active, namespaces)
+        active = openScopes(command, namespace, active, namespaces, position(start))
         visible = withNotation(visible, namespace, active, retained)
       }
     }
@@ -330,7 +350,21 @@ export function parseSource(source: string): Declaration[] {
         }
       }
     }
-    if (kind === "open") opens = openScopes(entry, namespace, opens, namespaces)
+    if (kind === "export") {
+      const words = scopeWords(rest)
+      if (words[1] === "(") {
+        for (const id of words.slice(2)) {
+          if (id === ")") break
+          register(nameParts(id), position(start))
+        }
+      }
+    } else if (kind === "alias") {
+      const lhs = rest.split(":=", 1)[0].trim().replace(/^⟨|⟩$/g, "")
+      for (const id of scopeWords(lhs)) {
+        if (id !== "," && id !== "_") register(nameParts(id), position(start))
+      }
+    } else if (kind === "open")
+      opens = openScopes(entry, namespace, opens, namespaces, position(start))
     if (contextual.test(kind) || operator) context = [...context, entry]
     // Record activation before the next variable, never after its type has been parsed.
     if (kind === "open" || kind === "namespace" || kind === "end")
@@ -376,18 +410,7 @@ export function parseSource(source: string): Declaration[] {
       d.parents = parts.parents
       d.fields = recordFields(parts.body, bodyStart, position)
     }
-    if (name) {
-      const key = nameKey(qualify(namespace, name))
-      // A qualified declaration also introduces its namespace prefixes.
-      for (let i = 1; i < components.length; i++) {
-        const prefix = components.slice(0, i).join(".")
-        if (prefix !== "_root_") namespaces.add(nameKey(qualify(namespace, prefix)))
-      }
-      remember(nameKey(components[components.length - 1]), d.position.line)
-      const previous = names.get(key)
-      if (previous) previous.push(d)
-      else names.set(key, [d])
-    }
+    if (name) register(components, d.position, d)
     files.set(d, { names, introduced, opens: active })
     out.push(d)
   }
@@ -526,6 +549,7 @@ export function usedAliases(d: Declaration, hover?: string | null) {
 }
 
 type OpenScopes = {
+  position: Position
   path: string
   scoped: boolean
   only?: Map<string, string>
@@ -534,8 +558,14 @@ type OpenScopes = {
 
 // Resolve each namespace once, where the open command occurs. Both notation
 // activation and declaration lookup use the same paths, with different filters.
-function openScopes(entry: string, namespace: string, prior: OpenScopes, known: Set<string>) {
-  const words = entry.match(/(?:«[^»]*»|[^\s«(),→-])+|[(),→]|->/gu) ?? []
+function openScopes(
+  entry: string,
+  namespace: string,
+  prior: OpenScopes,
+  known: Set<string>,
+  position: Position,
+) {
+  const words = scopeWords(entry)
   const scoped = words[1] === "scoped"
   const targets = words.slice(scoped ? 2 : 1)
   const filter = targets[1]
@@ -575,7 +605,7 @@ function openScopes(entry: string, namespace: string, prior: OpenScopes, known: 
       }
       if (!paths.size) paths.add(key)
     }
-    for (const path of paths) active.push({ path, scoped, only, hidden })
+    for (const path of paths) active.push({ path, scoped, only, hidden, position })
   }
   return active
 }
@@ -602,7 +632,7 @@ function withNotation(
 // Keep a single name index per buffer, outside the serializable declarations.
 const files = new WeakMap<
   Declaration,
-  { names: Map<string, Declaration[]>; introduced: Map<string, number>; opens: OpenScopes }
+  { names: Map<string, NameEntry[]>; introduced: Map<string, number>; opens: OpenScopes }
 >()
 
 // Treat a checked proof-bearing definition as a claim without losing its scope.
@@ -630,12 +660,14 @@ function matches(d: Declaration, spelling: string) {
   const file = files.get(d)
   if (!file) return []
   const { names, opens } = file
-  function prior(key: string) {
-    return (names.get(nameKey(key)) ?? []).filter(
-      ({ position }) =>
-        position.line < d.position.line ||
-        (position.line === d.position.line && position.character < d.position.character),
-    )
+  function prior(key: string, at = d.position) {
+    return (names.get(nameKey(key)) ?? [])
+      .filter(
+        ({ position }) =>
+          position.line < at.line ||
+          (position.line === at.line && position.character < at.character),
+      )
+      .map((entry) => entry.declaration)
   }
   if (name.startsWith("_root_.")) return prior(name.slice(7))
   // A declaration in the current namespace shadows those in its parents.
@@ -652,7 +684,11 @@ function matches(d: Declaration, spelling: string) {
     if (open.scoped || open.hidden?.has(name)) continue
     const original = open.only ? open.only.get(name) : name
     if (!original) continue
-    for (const other of prior(qualify(open.path, original))) found.add(other)
+    // An explicit selection binds its target at the open command. Even an
+    // imported target shadows a builtin with the same local spelling.
+    const entries = prior(qualify(open.path, original), open.only ? open.position : d.position)
+    if (open.only && !entries.length) found.add(undefined)
+    for (const other of entries) found.add(other)
   }
   return [...found]
 }
@@ -664,5 +700,6 @@ export function resolveName(d: Declaration, name: string): Declaration | undefin
 }
 
 export function ambiguousName(d: Declaration, name: string): boolean {
-  return matches(d, name).length > 1
+  const choices = matches(d, name)
+  return choices.length > 1 || choices.includes(undefined)
 }

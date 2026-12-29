@@ -54,8 +54,9 @@ export type Scope = {
   source: Declaration
   names: Map<string, Binding>
   reserved: Set<string>
-  bound: Set<string>
+  bound: Map<string, Binding[]>
   free: Set<string>
+  opaqueAliases: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
   aliases: Map<string, Binding | null>
@@ -74,7 +75,8 @@ function mention(scope: Scope, spelling: string) {
   if (binding) {
     binding.referenced = true
     scope.used.add(binding)
-  } else scope.free.add(base)
+  } else if (binding === null) scope.opaqueAliases.add(base)
+  else scope.free.add(base)
   return binding
 }
 
@@ -168,7 +170,9 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
         restricted: binder[separator] === "∈",
       }
       inner.reserved.add(key)
-      inner.bound.add(key)
+      const bound = inner.bound.get(key)
+      if (bound) bound.push(variable)
+      else inner.bound.set(key, [variable])
       inner.names.set(key, variable)
       return variable
     })
@@ -290,8 +294,9 @@ export function context(d: Declaration, hover?: string | null) {
     names: new Map(),
     aliases: new Map(),
     reserved: new Set(),
-    bound: new Set(),
+    bound: new Map(),
     free: new Set(),
+    opaqueAliases: new Set(),
     used: new Set(),
     opaque: new Set(),
   }
@@ -399,13 +404,20 @@ export function context(d: Declaration, hover?: string | null) {
     const visible = [...bindings]
     if (content.kind === "record")
       for (const { binding } of content.fields) if (binding) visible.push(binding)
-    const names = new Set([...scope.reserved, ...visible.map((b) => nameKey(b.name))])
+    // An opaque notation has no definition we can print under a fresh name.
+    // Rename even nested binders instead, but never rename a global reference.
+    const name = nameKey(d.name)
+    for (const key of scope.opaqueAliases) {
+      if (key === name || scope.free.has(key)) throw Error("Ambiguous opaque notation")
+      for (const b of scope.bound.get(key) ?? []) visible.push(b)
+    }
+    const names = new Set([...scope.reserved, name, ...visible.map((b) => nameKey(b.name))])
     for (const b of visible) {
       const key = nameKey(b.name)
       const current = b.notation
         ? !scope.names.has(key) && !scope.bound.has(key)
         : scope.names.get(key) === b
-      if (!key || (current && !scope.free.has(key))) continue
+      if (!key || (current && !scope.free.has(key) && !scope.opaqueAliases.has(key))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
       b.name = fresh(key, names)
       names.add(b.name)

@@ -351,6 +351,42 @@ example {α : Type} [TopologicalSpace α] (s : Set α) (h : IsCompact s) : IsCom
   assert.match(out, /\ns .*is compact/)
 })
 
+const reviewCompact = `namespace Review
+def IsCompact (_s : Set Nat) : Prop := True
+end Review`
+
+for (const [scope, commands] of [
+  ["root", "export Review (IsCompact)"],
+  ["later opened", "namespace Public\nexport Review (IsCompact)\nend Public\nopen Public"],
+]) {
+  test(`a ${scope} namespace export exposes a local IsCompact`, () => {
+    const out = text(`import Mathlib.Data.Set.Basic
+${reviewCompact}
+${commands}
+example (s : Set Nat) : IsCompact s := trivial`)
+    assert.match(out, /\\text\{IsCompact\}\(s\)/)
+    assert.doesNotMatch(out, /is compact/)
+  })
+}
+
+test("renaming an imported predicate to IsCompact keeps it opaque", () => {
+  const out = text(`import Mathlib.Data.Set.Basic
+open Set renaming Nonempty → IsCompact
+example (s : Set Nat) (h : s.Nonempty) : IsCompact s := h`)
+  assert.match(out, /\\text\{IsCompact\}\(s\)/)
+  assert.doesNotMatch(out, /is compact/)
+})
+
+test("an export in an unrelated namespace preserves builtin IsCompact", () => {
+  const out = text(`import Mathlib.Topology.Compactness.Compact
+${reviewCompact}
+namespace Unrelated
+export Review (IsCompact)
+end Unrelated
+example {α : Type} [TopologicalSpace α] (s : Set α) (h : IsCompact s) : IsCompact s := h`)
+  assert.match(out, /\ns .*is compact/)
+})
+
 test("compact sublevels and semicontinuity keep the exact sets", () => {
   const out =
     text(`example (f : ℝ → ℝ) (S T : Set ℝ) (h : IsClosed S) (k : LowerSemicontinuousOn f T) :

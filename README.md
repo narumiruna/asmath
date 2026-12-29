@@ -44,9 +44,11 @@ Lean can execute code. Only check files and projects you trust. The [CLI guide](
 
 **Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure`, `class`, `inductive`, `class inductive`, `instance` and `opaque`, including individual members of `mutual` blocks. Recognition does not guarantee a translation. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.
 
-Paper resolves namespaces at each `open` command. For example, after `open Outer`, `open Inner` can refer to `Outer.Inner`. An earlier section variable keeps its original meaning. Paper can show a simple alias such as `local notation:max "IsLUB" => IsGLB`. If a bound variable and an alias would look identical, Paper can add a prime to the alias.
+Paper resolves namespaces at each `open` command. For example, after `open Outer`, `open Inner` can refer to `Outer.Inner`. An earlier section variable keeps its original meaning. If `export`, `alias` or an explicit `open` introduces a name that Paper cannot resolve, it keeps the name rather than assigning it a mathematical meaning. For example, a predicate exported as `IsCompact` need not describe compactness.
 
-A quoted identifier such as `«IsLUB»` bypasses the alias. A variable or field named `«forall»` appears as an identifier, not a quantifier. For a projection such as `f b.«forall»`, Paper keeps the formula rather than treating the field as a second argument.
+Paper can show a simple alias such as `local notation:max "IsLUB" => IsGLB`. A quoted identifier such as `«IsLUB»` bypasses the alias. When notation and a variable would look identical, Paper can add a prime to distinguish them. If it cannot safely distinguish the two, it leaves a gap.
+
+A variable or field named `«forall»` appears as an identifier, not a quantifier. For a projection such as `f b.«forall»`, Paper keeps the formula rather than treating the field as a second argument.
 
 Paper leaves a name unexpanded if several visible rules use it or it belongs to an unsupported prefix or pattern. It also skips a scoped alias if a later variable or notation could change the meaning of its expansion. If the file gives `''` or `↓∩` a different meaning, Paper can leave a gap instead of treating it as an image or a subtype preimage. This check covers visible notation in the buffer, not arbitrary syntax imported from other files.
 

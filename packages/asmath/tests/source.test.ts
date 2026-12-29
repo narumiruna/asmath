@@ -631,6 +631,59 @@ open B in #check True
   assert.equal(resolveName(after, "item"), other)
 })
 
+test("exports and aliases block source lookup only where their names are visible", () => {
+  const ds = parseSource(`def Review.IsCompact := True
+def Review.Other := True
+def Review.Flag := True
+namespace Facade
+#check IsCompact
+export Review («IsCompact» Other)
+#check IsCompact
+alias Flag := Review.Flag
+end Facade
+#check Facade.IsCompact
+open Facade in #check IsCompact
+open Facade hiding IsCompact in #check Other
+#check IsCompact`)
+  assert.equal(ds.length, 9)
+  const [compact, , , before, inside, qualified, opened, hidden, after] = ds
+  assert.equal(ambiguousName(before, "IsCompact"), false)
+  assert.equal(ambiguousName(inside, "Flag"), false)
+  for (const [d, name] of [
+    [inside, "IsCompact"],
+    [qualified, "Facade.IsCompact"],
+    [opened, "IsCompact"],
+    [opened, "Flag"],
+    [hidden, "Other"],
+  ] as const) {
+    assert.equal(resolveName(d, name), undefined)
+    assert.equal(ambiguousName(d, name), true)
+  }
+  assert.equal(ambiguousName(hidden, "IsCompact"), false)
+  assert.equal(ambiguousName(after, "IsCompact"), false)
+  assert.equal(ambiguousName(after, "Flag"), false)
+  assert.equal(resolveName(after, "Review.IsCompact"), compact)
+})
+
+test("explicit opens of imported names block source lookup only while active", () => {
+  const checks = parseSource(`#check IsCompact
+open Imported renaming P → IsCompact in #check IsCompact
+#check IsCompact
+section
+open Imported (IsCompact)
+#check IsCompact
+end
+#check IsCompact`)
+  assert.deepEqual(
+    checks.map((d) => ambiguousName(d, "IsCompact")),
+    [false, true, false, true, false],
+  )
+  for (const d of checks) {
+    assert.equal(resolveName(d, "IsCompact"), undefined)
+    assert.equal(ambiguousName(d, "P"), false)
+  }
+})
+
 test("multiline applications and simpa using keep nested tactic positions and stop at the next tactic", () => {
   const source = `example : True := by
   have h := (f x).g
