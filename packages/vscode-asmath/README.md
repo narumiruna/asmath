@@ -31,6 +31,16 @@ Use desktop VS Code 1.146 or later. Install Lean 4 and make sure `lean` is on th
 
 AsMath does not guess missing arguments. A Lean error, incomplete proof, unsupported step or unavailable server can leave a gap. Read the diagnostic, inspect the step or go to the source. Untitled documents, files outside the workspace and virtual workspaces are not supported.
 
+## Install from source
+
+With Node.js 26, npm, [just](https://just.systems/) and the VS Code `code` command on your `PATH`, run this from the repository root:
+
+```sh
+just vscode
+```
+
+This runs `npm ci` if the local packaging tool is missing, builds `packages/vscode-asmath/asmath.vsix`, then installs it in VS Code. Run it again to replace an existing installation, even at the same version.
+
 ## Build and test
 
 From the repository root, use Node.js 26, npm and Lean 4:
@@ -44,4 +54,4 @@ npm run package --workspace vscode-asmath
 
 Press F5 with **Run AsMath** in the repository to open an Extension Development Host. Open a trusted Lean project in that window and try the example above.
 
-The package command builds `packages/vscode-asmath/asmath.vsix`. To use it in your own VS Code profile, run **Extensions: Install from VSIX…** and select the file. Building the extension does not install it.
+The npm package command creates the VSIX without installing it. To install it manually, run **Extensions: Install from VSIX…** in VS Code and select `packages/vscode-asmath/asmath.vsix`.

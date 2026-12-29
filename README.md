@@ -6,7 +6,9 @@
 - [`vscode-asmath`](packages/vscode-asmath) shows a live preview beside the Lean editor. Open a `.lean` file in a trusted workspace and run **AsMath: Open Preview to the Side**. See the [VS Code guide](packages/vscode-asmath/README.md) for setup.
 - [`pi-asmath`](packages/pi-asmath) connects the preview to Pi commands, messages, and edits. See the [Pi guide](packages/pi-asmath/README.md) for setup and commands.
 
-Run `npm ci` at the repository root. In a trusted Pi session here, run `/reload` and then `/asmath`.
+To build and install the VS Code extension from source, run `just vscode` at the repository root. You need Node.js 26, npm, [just](https://just.systems/) and the VS Code `code` command on your `PATH`.
+
+Before using Pi or the standalone browser preview, run `npm ci` at the repository root. In a trusted Pi session here, run `/reload` and then `/asmath`.
 
 To use the preview without Pi, run this example from the repository root with Node.js 22.19 or later:
 
