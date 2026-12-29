@@ -200,7 +200,9 @@ node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.l
 
 The JSON report pairs explicit `theorem` and `lemma` declarations with extractor
 results by source blob, command, full name and UTF-16 selection. It lists generated
-projections separately. Tool and alignment errors give a nonzero exit status.
+projections separately. If the inventory loses the syntax of a declaration
+that produced a theorem, the pilot reports the missing evidence even when
+there is no extractor row. Tool and alignment errors give a nonzero exit status.
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the command took 6.9 seconds including the
 independent inventory. It explained one of ten theorems. These results apply

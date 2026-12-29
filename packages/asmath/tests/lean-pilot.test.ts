@@ -86,3 +86,18 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
   )
   assert.deepEqual(generated, { issues: [], theorems: [], other: rows })
 })
+
+test("a missing theorem item is reported with or without a matching IR row", () => {
+  const nested = {
+    kind: "Lean.Parser.Term.letDecl",
+    start: { line: 0, character: 16 },
+    end: { line: 0, character: 24 },
+  }
+  for (const items of [[], [nested]]) {
+    for (const rows of [decode().rows, []]) {
+      const report = alignTheorems([{ ...command, items }], rows)
+      assert.ok(report.issues.some((issue) => issue.includes(name)))
+      assert.ok(report.theorems.every((t) => "reason" in t))
+    }
+  }
+})

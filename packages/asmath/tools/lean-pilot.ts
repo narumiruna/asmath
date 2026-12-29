@@ -26,15 +26,22 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const claimed = new Set<Rows[number]>()
   const issues: string[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
+    const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
+    // Nested terms can survive even when the declaration's own range is missing.
+    if (
+      cmd.kind === "Lean.Parser.Command.declaration" &&
+      !cmd.items.some((item) => item.kind.startsWith("Lean.Parser.Command."))
+    ) {
+      for (const c of constants)
+        issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
+    }
     // Mathlib's `lemma` is a command macro, not a Lean declaration item.
     const items =
       cmd.kind === "lemma"
         ? [cmd]
         : cmd.items.filter((item) => item.kind === "Lean.Parser.Command.theorem")
     return items.map((item) => {
-      const candidates = cmd.declarations.filter(
-        (c) => c.kind === "theorem" && !c.auxiliary && c.selection && encloses(item, c.selection),
-      )
+      const candidates = constants.filter((c) => c.selection && encloses(item, c.selection))
       const c = candidates.length === 1 ? candidates[0] : undefined
       const id = {
         commandIndex,
