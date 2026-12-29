@@ -274,6 +274,17 @@ example (s : V) : s = s := rfl`)
   assert.match(result, /\\max.*\\min.* = \\min.*\\max.*\\max/)
 })
 
+test("referenced instances keep their names even when the class also describes the space", () => {
+  const [named, order, unused] = parseSource(`example (α : Type) [i : Inhabited α] (x : α)
+    (h : x = i.default) : x = i.default := h
+example (α : Type) [i : LT α] (x y : α) (h : i.lt x y) : i.lt x y := h
+example (α : Type) [i : LT α] (x : α) : x = x := rfl`)
+  assert.match(text(named), /i : .*Inhabited.*Suppose that x = .*i\.default/s)
+  assert.match(text(order), /with a relation <.*i : .*LT.*i\.lt/s)
+  assert.match(text(unused), /with a relation </)
+  assert.doesNotMatch(text(unused), /i :|LT/)
+})
+
 test("local shadowing does not move an assumption or erase a set restriction", () => {
   const [shadow, member, hilbert] = parseSource(`example (x : ℕ) (h : x < 5) (x : ℝ) : x = x := rfl
 example (S : Set ℝ) (x : ℝ) : x ∈ {x ∈ S | x < 5} := by sorry

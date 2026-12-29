@@ -200,8 +200,13 @@ function background(stmt: Statement, show: Format) {
   const instances = stmt.bindings.filter((b) => b.instance)
   const described = new Set<Binding>()
   for (const b of stmt.bindings) {
-    if (!b.type || described.has(b)) continue
+    if (!b.type) continue
     const type = b.type
+    if (b.instance && b.name && b.referenced) {
+      objects.push([math(`${symbol(b.name)} : ${show(type)}`)])
+      continue
+    }
+    if (described.has(b)) continue
     if (b.notation) {
       objects.push([math(`${symbol(b.name)} := ${show(type)}`)])
       continue
