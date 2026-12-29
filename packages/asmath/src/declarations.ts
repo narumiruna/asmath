@@ -38,6 +38,7 @@ type Scope = {
   source: Declaration
   names: Map<string, Binding>
   reserved: Set<string>
+  free: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
 }
@@ -52,7 +53,7 @@ function mention(scope: Scope, name: string) {
   if (binding) {
     binding.referenced = true
     scope.used.add(binding)
-  }
+  } else scope.free.add(base)
   return binding
 }
 
@@ -101,7 +102,9 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
         (first.args.includes(",") && !(typeof start === "string" && quantifiers.has(start)))
       )
         return raw(xs, scope)
-      return parse(first.args)
+      const inner = parse(first.args)
+      // Only structured expressions can recover grouping from precedence.
+      return inner.kind === "raw" ? { ...inner, tokens: xs } : inner
     }
     if (first.open === "{" && first.args.includes("|")) return parse(["setOf", ...first.args])
   }
@@ -198,6 +201,7 @@ function context(d: Declaration, hover?: string | null) {
     source: d,
     names: new Map(),
     reserved: new Set(),
+    free: new Set(),
     used: new Set(),
     opaque: new Set(),
   }
@@ -283,12 +287,11 @@ function context(d: Declaration, hover?: string | null) {
             [...deps].every((dep) => scope.used.has(dep))),
       )
       .map(([b]) => b)
-    // Keep the innermost spelling. References to a hidden outer parameter
-    // still point at that parameter and follow its fresh name.
-    // Renaming must also avoid free constants and binders inside assumptions.
+    // We introduce objects before assumptions. Keep the innermost spelling
+    // unless a previous assumption already uses it for a free constant.
     const names = new Set([...scope.reserved, ...bindings.map((b) => b.name)])
     for (const b of bindings) {
-      if (!b.name || scope.names.get(b.name) === b) continue
+      if (!b.name || (scope.names.get(b.name) === b && !scope.free.has(b.name))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
       b.name = fresh(b.name, names)
       names.add(b.name)
@@ -354,8 +357,10 @@ export function exampleFunction(stmt: Statement) {
   if (
     type?.kind !== "binary" ||
     !builtin(type.right, "ℝ") ||
+    (!builtin(type.left, "ℝ") && !(type.left.kind === "ref" && type.left.binding)) ||
     fn?.kind !== "binder" ||
     fn.op !== "fun" ||
+    (fn.variable.type && !builtin(fn.variable.type, "ℝ")) ||
     args.length !== 2 ||
     !builtin(domain, "Set.univ")
   )

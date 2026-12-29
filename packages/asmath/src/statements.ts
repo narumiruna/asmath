@@ -362,8 +362,10 @@ function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
     const f = symbol(name)
     const real = symbol("ℝ")
     const type = `${f} : ${real} \\to ${real}`
-    const value = `${f}(${x}) = ${show(fn.body)}`
-    const point = `${x} = ${show(example.point)}`
+    // A name in the point can mean a different object from the lambda binder.
+    const literal = example.point.kind === "ref" && /^\d+$/.test(example.point.name)
+    const value = literal ? `${f}(${x}) = ${show(fn.body)}` : show(fn)
+    const point = literal ? `${x} = ${show(example.point)}` : show(example.point)
     return [
       paragraph`The function ${type} defined by ${value} attains its global minimum at ${point}.`,
     ]

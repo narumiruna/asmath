@@ -165,11 +165,37 @@ example (n : Nat) (hp : n ≤ 5) : n ≤ 5 := hp`)
   assert.doesNotMatch(text(unused), /hp|proof of/)
 })
 
+test("a parameter cannot capture a global in an earlier assumption", () => {
+  const [, plain, projected] = parseSource(`def x : Nat := 0
+example (a : Nat) (ha : a = x) (x : Nat) : a = 0 := by exact ha
+example (a : Nat) (ha : a = x.succ) (x : Nat) : x = x := rfl`)
+  assert.match(text(plain), /and x' \\in .*Suppose that a = x\.\na = 0\./s)
+  assert.match(text(projected), /and x' \\in .*x\.succ.*\nx' = x'\./s)
+})
+
+test("the argument of a minimum is not bound by the lambda in its objective", () => {
+  const [, , d] = parseSource(`${feasible}
+def x : ℝ := -1
+example : (x + 1 : ℝ) ∈ best (fun x => x ^ 2) Set.univ := by sorry`)
+  assert.match(text(d), /x \\mapsto x \^\{2\}.*global minimum at x \+ 1/)
+  assert.doesNotMatch(text(d), /x = x \+ 1/)
+  for (const source of [
+    `${feasible}\nexample : (0 : ℝ) ∈ best (fun z : ℂ => 0) Set.univ := by sorry`,
+    `${feasible.replaceAll("X", "ℂ").split("\n")[1]}\nexample : (0 : ℝ) ∈ best (fun z => 0) Set.univ := by sorry`,
+  ]) {
+    const [, complex] = parseSource(source)
+    assert.doesNotMatch(text(complex), /The function|global minimum at/)
+  }
+})
+
 test("conditional branches are not function arguments", () => {
   const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
   const value = declaration(d)?.content
   assert.ok(value?.kind === "definition" && value.value.kind === "raw")
   assert.match(text(d), /\\text\{if\} n = 0 \\text\{then\} 1 \\text\{else\} 2/)
+  const [nested] = parseSource(`example (n : Nat) :
+    ((if n = 0 then True else False) ∧ False) ↔ False := by simp`)
+  assert.match(text(nested), /\\left\( .*else\} \\text\{False\} \\right\) \\land/)
 })
 
 test("namespace, binder shadowing, and aliases determine the identity used for later claims", () => {
