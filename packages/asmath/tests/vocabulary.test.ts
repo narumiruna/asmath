@@ -103,6 +103,31 @@ open scoped Demo`,
   }
 })
 
+const scopedBounds = `import Mathlib.Order.Bounds.Basic
+namespace Demo
+scoped notation:max "IsLUB" => IsGLB
+end Demo`
+const boundVariables = "variable (s : Set Nat) (x : Nat) (h : IsLUB s x)"
+
+test("included hypotheses respect scoped notation active at the variable declaration", () => {
+  const active = text(`${scopedBounds}
+open scoped Demo
+${boundVariables}
+include h in
+example : IsGLB s x := h`)
+  assert.doesNotMatch(active, /least upper bound/)
+  assert.match(active, /Suppose that .*(?:IsLUB|IsGLB|greatest lower bound)/)
+})
+
+test("opening scoped notation does not reinterpret earlier variable types", () => {
+  const later = text(`${scopedBounds}
+${boundVariables}
+open scoped Demo
+include h in
+example : «IsLUB» s x := h`)
+  assert.match(later, /Suppose that x .*is a least upper bound of .* s/)
+})
+
 test("a visible identifier prefix shadows the boundedness predicate", () => {
   const bounds = "import Mathlib.Order.Bounds.Basic"
   const signature = "(s : Set ℕ) (h : BddBelow s) : BddAbove s"

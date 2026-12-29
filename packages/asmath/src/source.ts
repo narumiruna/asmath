@@ -288,10 +288,15 @@ export function parseSource(source: string): Declaration[] {
       continue
     }
     if ((kind === "set_option" || kind === "attribute") && /\s+in$/.test(code)) continue
-    const visible = local.length ? [...context, ...local] : context
+    let visible = context
     let active = opens
-    for (const command of local)
-      if (/^open\s/.test(command)) active = openScopes(command, namespace, active, namespaces)
+    for (const command of local) {
+      visible = [...visible, command]
+      if (/^open\s/.test(command)) {
+        active = openScopes(command, namespace, active, namespaces)
+        visible = withNotation(visible, namespace, active, retained)
+      }
+    }
     local = []
     // Local notation lives in the lexical context. Global and scoped
     // declarations can also affect later uses outside that context.
@@ -320,6 +325,9 @@ export function parseSource(source: string): Declaration[] {
     }
     if (kind === "open") opens = openScopes(entry, namespace, opens, namespaces)
     if (contextual.test(kind) || operator) context = [...context, entry]
+    // Record activation before the next variable, never after its type has been parsed.
+    if (kind === "open" || kind === "namespace" || kind === "end")
+      context = withNotation(context, namespace, opens, retained)
     if (!declaration.test(kind) && kind !== "#check") continue
     const check = kind === "#check"
     if (kind === "instance") rest = rest.replace(/^\(\s*priority\s*:=\s*[^()]+\)\s*/, "")
@@ -336,7 +344,7 @@ export function parseSource(source: string): Declaration[] {
       name,
       namespace,
       doc: check ? "" : (docs.get(docEnd) ?? ""),
-      context: withNotation(visible, namespace, active, retained),
+      context: visible,
       position: position(check ? start : finish - rest.length),
       end: position(finish),
       signature: check ? rest : parts.signature,
@@ -433,12 +441,12 @@ export function notations(context: string[]) {
   return entries
 }
 
-// Only unquoted tokens expand. Follow aliases used by other expansions too.
+// Walk back to each alias's activation point. A use before that point (or
+// inside guillemets) denotes an identifier, not the later notation token.
 export function usedAliases(d: Declaration, hover?: string | null) {
+  const entries = notations(d.context)
   const rules = new Map<string, string>()
-  for (const group of notations(d.context).values())
-    for (const { name, value } of group) if (value) rules.set(name, value)
-  if (!rules.size) return { rules, collision: false }
+  if (!entries.size) return { rules, collision: false }
   const used = new Set<string>()
   const quoted = new Set<string>()
   function collect(text: string) {
@@ -446,16 +454,21 @@ export function usedAliases(d: Declaration, hover?: string | null) {
       if (token.startsWith("«")) quoted.add(nameKey(token))
       return " "
     })
-    for (const token of plain.match(/[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*/gu) ?? [])
-      if (rules.has(token)) used.add(token)
+    for (const token of plain.match(/[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*/gu) ?? []) used.add(token)
   }
   collect(d.signature)
   collect(d.body)
   if (hover) collect(leanBlock(hover) ?? "")
-  for (const entry of d.context) if (/^variables?\s/.test(entry)) collect(entry)
-  for (const name of used) collect(rules.get(name) ?? "")
-  for (const name of rules.keys()) if (!used.has(name)) rules.delete(name)
-  return { rules, collision: [...quoted].some((name) => used.has(name)) }
+  for (const entry of d.context.toReversed()) {
+    if (/^variables?\s/.test(entry)) collect(entry)
+    for (const { name, value } of entries.get(entry) ?? []) {
+      if (!value || !used.delete(name)) continue
+      rules.set(name, value)
+      collect(value)
+    }
+  }
+  const collision = [...rules.keys()].some((name) => quoted.has(name) || used.has(name))
+  return { rules: new Map([...rules].reverse()), collision }
 }
 
 type OpenScopes = Map<string, "scoped" | "full">

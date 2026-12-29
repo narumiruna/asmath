@@ -66,6 +66,27 @@ example (s : Set Nat) (x : Nat) : IsLUB s x := by sorry`)
   assert.doesNotMatch(JSON.stringify(statementBlocks(active)), /least upper bound/)
 })
 
+test("fallback assumptions retain the notation active at each section variable", () => {
+  const [early, late] = parseSource(`namespace Demo
+scoped notation "IsLUB" => IsGLB
+end Demo
+section
+variable (s : Set Nat) (x : Nat) (h : IsLUB s x)
+open scoped Demo
+include h in
+example : «IsLUB» s x := h
+end
+namespace Demo
+variable (s : Set Nat) (x : Nat) (h : IsLUB s x)
+include h in
+example : IsGLB s x := h
+end Demo`)
+  assert.ok(typeset(early).display)
+  assert.doesNotMatch(typeset(early).assumptions.join(" "), /IsGLB/)
+  assert.match(typeset(late).assumptions.join(" "), /IsLUB.*:=.*IsGLB/)
+  assert.doesNotMatch(JSON.stringify(statementBlocks(late)), /least upper bound/)
+})
+
 test("competing notation priorities do not select the last expansion", () => {
   const [d] = parseSource(`local notation (priority := high) "IsLUB" => IsGLB
 local notation (priority := low) "IsLUB" => IsLeast

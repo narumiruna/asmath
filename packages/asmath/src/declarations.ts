@@ -54,6 +54,7 @@ export type Scope = {
   source: Declaration
   names: Map<string, Binding>
   reserved: Set<string>
+  bound: Set<string>
   free: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
@@ -162,6 +163,7 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     const variables = names.map((name) => {
       const variable = { name: nameKey(String(name)), type, restricted: binder[separator] === "∈" }
       inner.reserved.add(variable.name)
+      inner.bound.add(variable.name)
       inner.names.set(variable.name, variable)
       return variable
     })
@@ -243,6 +245,8 @@ export function isCondition(e?: Expr): boolean {
   const head = e.kind === "apply" ? e.head : e
   if (head.binding) {
     let type = head.binding.type
+    if (head.binding.notation && type?.kind === "ref" && e.kind === "apply")
+      return isCondition({ ...e, head: type })
     if (e.kind === "apply")
       for (const _ of e.args) {
         if (type?.kind !== "binary" || !["→", "->"].includes(type.op)) return false
@@ -278,6 +282,7 @@ export function context(d: Declaration, hover?: string | null) {
     names: new Map(),
     aliases: new Map(),
     reserved: new Set(),
+    bound: new Set(),
     free: new Set(),
     used: new Set(),
     opaque: new Set(),
@@ -388,7 +393,9 @@ export function context(d: Declaration, hover?: string | null) {
       for (const { binding } of content.fields) if (binding) visible.push(binding)
     const names = new Set([...scope.reserved, ...visible.map((b) => b.name)])
     for (const b of visible) {
-      const current = b.notation ? !scope.names.has(b.name) : scope.names.get(b.name) === b
+      const current = b.notation
+        ? !scope.names.has(b.name) && !scope.bound.has(b.name)
+        : scope.names.get(b.name) === b
       if (!b.name || (current && !scope.free.has(b.name))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
       b.name = fresh(b.name, names)

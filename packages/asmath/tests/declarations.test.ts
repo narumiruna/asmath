@@ -99,6 +99,32 @@ theorem sample : A = A := by rfl`)
   assert.doesNotMatch(rendered, /\\to L\(/)
 })
 
+const zeroNotation = `local notation:max "K" => (0 : Nat)`
+
+test("a quoted existential binder does not capture local notation", () => {
+  const [d] = parseSource(`${zeroNotation}
+example : ∃ «K» : Nat, «K» ≠ K := ⟨1, by decide⟩`)
+  assert.match(text(d), /K' := 0.*\n\\exists K \\in .*K \\ne K'\./)
+})
+
+test("a quoted lambda binder stays distinct from local notation", () => {
+  const [d] = parseSource(`${zeroNotation}
+def positive : Nat → Prop := fun «K» => «K» ≠ K`)
+  assert.match(text(d), /K' := 0.*K \\mapsto K \\ne K'\./s)
+})
+
+test("a quoted set-builder binder stays distinct from local notation", () => {
+  const [d] = parseSource(`${zeroNotation}
+def nonzero : Set Nat := {«K» | «K» ≠ K}`)
+  assert.match(text(d), /K' := 0.*\\\{K\\mid K \\ne K'\\right/s)
+})
+
+test("renamed notation skips a prime already used by a nested binder", () => {
+  const [d] = parseSource(`${zeroNotation}
+example : ∃ K' : Nat, ∃ «K» : Nat, «K» ≠ K ∧ «K» > K' := ⟨0, 1, by decide⟩`)
+  assert.match(text(d), /K'' := 0.*\n\\exists K' .*\\exists K .*K \\ne K'' \\land K > K'\./)
+})
+
 test("a parameter moved out of ∀ by hover has just one binder", () => {
   for (const source of ["∀ n, n = n", "∀ n, (n - 1) ≤ n", "∀ (n : ℕ), (n - 1) ≤ n"]) {
     const [d] = parseSource(`lemma claim : ${source} := by sorry`)
