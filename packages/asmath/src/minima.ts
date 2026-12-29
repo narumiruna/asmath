@@ -1,4 +1,4 @@
-import { exampleFunction, isMinimizerSet } from "./declarations.ts"
+import { declaration, exampleFunction, isMinimizerSet } from "./declarations.ts"
 import { type Inference, sameGoal } from "./inference.ts"
 import { parts } from "./math.ts"
 import type { Declaration } from "./source.ts"
@@ -86,8 +86,10 @@ export function squareMinimum(d: Declaration, trace: Trace[]) {
     ![...finish.before.facts.values()].includes(`${y} ∈ Set.univ`)
   )
     return
-  const f = exampleFunction(d)
-  return { y: y === f ? "y" : y, f }
+  const statement = declaration(d)
+  const example = statement && exampleFunction(statement)
+  if (!example) return
+  return { y: y === example.name ? "y" : y, f: example.name }
 }
 
 function freshFacts(a: Goal, b: Goal) {

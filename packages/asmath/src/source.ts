@@ -31,7 +31,8 @@ function maskComments(source: string) {
     if (quoted) {
       if (source[i] === "\\") i++
       else if (source[i] === '"') quoted = false
-    } else if (!depth && source[i] === '"') quoted = true
+    } else if (!depth && source.startsWith(`'"'`, i)) i += 2
+    else if (!depth && source[i] === '"') quoted = true
     else if (!depth && source.startsWith("--", i)) {
       while (i < source.length && source[i] !== "\n") chars[i++] = " "
     } else if (source.startsWith("/-", i)) {
@@ -76,7 +77,7 @@ type Locate = (offset: number) => Position
 function* topLevel(text: string) {
   let depth = 0
   for (const token of text.matchAll(
-    /"(?:\\.|[^"\\])*"|«[^»]*»|<;>|[()[\]{}⟨⟩⦃⦄;\n,]|:=?|\b(?:extends|where|let)\b|\|(?=\s[^|\n]*=>)/g,
+    /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|<;>|[()[\]{}⟨⟩⦃⦄;\n,]|:=?|\b(?:extends|where|let)\b|\|(?=\s[^|\n]*=>)/g,
   )) {
     const t = token[0]
     if ("([{⟨⦃".includes(t)) depth++
@@ -217,7 +218,9 @@ export function parseSource(source: string): Declaration[] {
   const scopes: { context: string[]; namespace: string }[] = []
   let local: string[] = []
   const commands = [
-    ...clean.replace(/"(?:\\.|[^"\\])*"/g, (str) => "x".repeat(str.length)).matchAll(command),
+    ...clean
+      .replace(/'"'|"(?:\\[\s\S]|[^"\\])*"/g, (str) => "x".repeat(str.length))
+      .matchAll(command),
   ]
   const out: Declaration[] = []
   const names = new Map<string, Declaration[]>()

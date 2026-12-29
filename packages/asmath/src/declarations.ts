@@ -15,6 +15,7 @@ type Reference = {
   kind: "ref"
   name: string
   binding?: Binding
+  receiver?: Binding
   definition?: Declaration
   ambiguous?: boolean
 }
@@ -53,6 +54,7 @@ function reference(scope: Scope, name: string): Reference {
   return {
     kind: "ref",
     name,
+    receiver: base,
     definition: base ? undefined : resolveName(scope.source, name),
     ambiguous: !!base || ambiguousName(scope.source, name),
   }
@@ -309,8 +311,38 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
   return { source: d, bindings: needed(), content }
 }
 
-export function exampleFunction(d: Declaration) {
-  return fresh("f", new Set(d.signature.match(/[\p{L}_][\p{L}\p{M}\d_'₀-₉]*/gu) ?? []))
+// The proof can use a generated function name only if the statement introduces it.
+export function exampleFunction(stmt: Statement) {
+  if (stmt.content.kind !== "claim" || stmt.bindings.length || stmt.source.kind !== "example")
+    return
+  const { conclusion } = stmt.content
+  if (
+    conclusion.kind !== "binary" ||
+    conclusion.op !== "∈" ||
+    conclusion.left.kind !== "binary" ||
+    conclusion.left.op !== ":" ||
+    !builtin(conclusion.left.right, "ℝ") ||
+    conclusion.right.kind !== "apply"
+  )
+    return
+  const { args } = conclusion.right
+  const [fn, domain] = args
+  const target = resolvedDefinition(conclusion.right)
+  const type = target && minimizer(target)?.f.type
+  if (
+    type?.kind !== "binary" ||
+    !builtin(type.right, "ℝ") ||
+    fn?.kind !== "binder" ||
+    fn.op !== "fun" ||
+    args.length !== 2 ||
+    !builtin(domain, "Set.univ")
+  )
+    return
+  const name = fresh(
+    "f",
+    new Set(stmt.source.signature.match(/[\p{L}_][\p{L}\p{M}\d_'₀-₉]*/gu) ?? []),
+  )
+  return { name, fn, point: conclusion.left.left }
 }
 
 export function fresh(name: string, used: Set<string>) {
@@ -326,6 +358,11 @@ function substitute(expr: Expr, env: Map<Binding, Reference>, used: Set<string>)
     case "raw":
       throw Error("Opaque alias")
     case "ref": {
+      if (expr.receiver) {
+        const receiver = env.get(expr.receiver)?.binding
+        if (!receiver) throw Error("Unresolved projection")
+        return { ...expr, receiver }
+      }
       if (!expr.binding) {
         if (used.has(expr.name)) throw Error("Shadowed constant")
         return expr
@@ -366,6 +403,8 @@ export function expandAlias(stmt: Statement, value: Expr) {
       const env = new Map<Binding, Reference>()
       for (const [i, arg] of value.args.entries()) {
         if (arg.kind !== "ref") return value
+        // A caller's free constant can be captured just like a local argument.
+        used.add(arg.binding?.name ?? arg.receiver?.name ?? arg.name.split(".")[0])
         env.set(params[i], arg)
       }
       value = substitute(target.content.value, env, used)

@@ -122,6 +122,15 @@ test("bundled functions keep their names while continuity is a condition", () =>
   )
 })
 
+test("aliases avoid capturing free constants and projections keep their original receiver", () => {
+  const [, , alias, withProjection] = parseSource(`def x : Nat := 1
+def BelowAll (n : Nat) : Prop := ∀ x : Nat, n ≤ x
+abbrev AllSmall : Prop := BelowAll x
+example (S : Set Nat) (h : S.Nonempty) (S : Set Nat) : S = S := rfl`)
+  assert.match(text(alias), /\\forall x' \\in \\mathbb\{N\},.*x \\le x'/)
+  assert.match(text(withProjection), /Suppose that S' \\ne \\emptyset\.\nS = S\./)
+})
+
 test("conditional branches are not function arguments", () => {
   const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
   const value = declaration(d)?.content

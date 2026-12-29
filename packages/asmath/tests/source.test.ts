@@ -8,6 +8,29 @@ function offset(source: string, { line, character }: Position) {
   return before.join("\n").length + (line ? 1 : 0) + character
 }
 
+test("escaped newlines and quote characters do not hide following commands", () => {
+  for (const newline of ["\n", "\r\n"]) {
+    const input = [
+      'def msg := "hi\\',
+      '  there"',
+      "theorem keep : True := by trivial",
+      'def other := "ok"',
+      `def quote := '"'`,
+      "lemma next : True := by trivial",
+      'def final := "end"',
+    ].join(newline)
+    const ds = parseSource(input)
+    assert.deepEqual(
+      ds.map((d) => d.name),
+      ["msg", "keep", "other", "quote", "next", "final"],
+    )
+    assert.equal(ds[0].body, `"hi\\${newline}  there"`)
+    assert.equal(ds[1].steps[0].text, "trivial")
+    assert.deepEqual(ds[1].position, { line: 2, character: 8 })
+    assert.deepEqual(ds[2].position, { line: 3, character: 4 })
+  }
+})
+
 test("seven declaration forms, equations and partial statements retain their source boundaries", () => {
   const source = `/- outer /- nested -/ theorem ghost : False -/
 def first := "-- /- 🐈 -/"

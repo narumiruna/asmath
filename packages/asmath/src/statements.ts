@@ -59,7 +59,8 @@ function formatter(stmt: Statement) {
       if (builtin(e, "Set.univ")) return "\\text{the whole space}"
       const nonempty = e.name.match(/^([\p{L}_][\p{L}\d_']*)\.Nonempty$/u)
       if (nonempty && !e.definition && !e.binding)
-        return group(`${symbol(nonempty[1])} \\ne \\emptyset`)
+        return group(`${symbol(e.receiver?.name ?? nonempty[1])} \\ne \\emptyset`)
+      if (e.receiver) return symbol(e.receiver.name + e.name.slice(e.name.indexOf(".")))
       return symbol(e.binding?.name ?? e.name)
     }
     if (e.kind === "binary") {
@@ -328,37 +329,18 @@ function record(stmt: Statement, show: Format): Block[] {
 }
 
 function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
-  if (
-    conclusion.kind === "binary" &&
-    conclusion.op === "∈" &&
-    conclusion.left.kind === "binary" &&
-    conclusion.left.op === ":" &&
-    builtin(conclusion.left.right, "ℝ") &&
-    conclusion.right.kind === "apply"
-  ) {
-    const { args } = conclusion.right
-    const fn = args[0]
-    const target = resolvedDefinition(conclusion.right)
-    const typeOfFunction = target && minimizer(target)?.f.type
-    if (
-      typeOfFunction?.kind === "binary" &&
-      builtin(typeOfFunction.right, "ℝ") &&
-      fn?.kind === "binder" &&
-      fn.op === "fun" &&
-      args.length === 2 &&
-      builtin(args[1], "Set.univ") &&
-      !stmt.bindings.length
-    ) {
-      const x = symbol(fn.variable.name)
-      const f = symbol(exampleFunction(stmt.source))
-      const real = show(conclusion.left.right)
-      const type = `${f} : ${real} \\to ${real}`
-      const value = `${f}(${x}) = ${show(fn.body)}`
-      const point = `${x} = ${show(conclusion.left.left)}`
-      return [
-        paragraph`The function ${type} defined by ${value} attains its global minimum at ${point}.`,
-      ]
-    }
+  const example = exampleFunction(stmt)
+  if (example) {
+    const { fn, name } = example
+    const x = symbol(fn.variable.name)
+    const f = symbol(name)
+    const real = symbol("ℝ")
+    const type = `${f} : ${real} \\to ${real}`
+    const value = `${f}(${x}) = ${show(fn.body)}`
+    const point = `${x} = ${show(example.point)}`
+    return [
+      paragraph`The function ${type} defined by ${value} attains its global minimum at ${point}.`,
+    ]
   }
   if (equalValues(stmt))
     return [paragraph`Then the two global minimizers attain the same value: ${show(conclusion)}.`]

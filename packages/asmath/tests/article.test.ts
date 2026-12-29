@@ -179,6 +179,25 @@ test("Optimlib: a definition, theorem and example read as one article after chec
   const generic = article((await doc.paper(local.version, 3))?.blocks)
   assert.match(generic, /Combining the two inequalities/)
   assert.doesNotMatch(generic, /minimizes|is a minimizer|[xy] \\in S/)
+
+  checked = Promise.withResolvers<DocumentState>()
+  doc.show(
+    {
+      name: "Minimizers.lean",
+      code: fixture.replace(
+        "example :",
+        "variable (f : ℝ → ℝ) (h : f 0 = 1)\ninclude h in\nexample :",
+      ),
+    },
+    true,
+  )
+  const included = await checked.promise
+  assert.equal(included.status, "checked")
+  assert.ok(!included.diagnostics.some((d) => d.severity === 1))
+  assert.match(article((await doc.entry(included.version, 2))?.paragraphs), /f\(0\) = 1/)
+  const proof = await doc.paper(included.version, 2)
+  assert.ok(proof?.blocks.some((b) => "missing" in b))
+  assert.doesNotMatch(JSON.stringify(proof), /f\(0\) = 0|global minimizer/)
 })
 
 test("Optimlib and Mathlib: retain the original eleven proofs and check the new reasons", {
