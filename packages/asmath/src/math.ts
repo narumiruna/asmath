@@ -1,4 +1,4 @@
-import { type Declaration, usedAliases } from "./source.ts"
+import { type Declaration, nameKey, usedAliases } from "./source.ts"
 
 const tex = String.raw
 const symbols = new Map(
@@ -138,6 +138,13 @@ export function parts(source: string) {
   }
   if (stack.length !== 1) throw Error("Incomplete expression")
   return stack[0].args
+}
+
+// Quoting an ordinary variable need not change its appearance. A spelling
+// such as «forall», however, must not be rendered as a mathematical symbol.
+export function displayName(spelling: string) {
+  const key = nameKey(spelling)
+  return symbols.has(key) ? spelling : key
 }
 
 function identifier(s: string): string {
@@ -450,7 +457,7 @@ export function customOperator(d: Declaration, hover?: string | null) {
 
 export function typeset(d: Declaration, hover?: string | null) {
   const assumptions: string[] = []
-  // The legacy renderer cannot rename an alias to distinguish it from «the same name».
+  // The legacy renderer cannot disambiguate names or recover a hidden alias target.
   const aliases = usedAliases(d, hover)
   if (aliases.collision || customOperator(d, hover)) return { assumptions, display: null }
   const definition = ["def", "def_wanted", "abbrev"].includes(d.kind)

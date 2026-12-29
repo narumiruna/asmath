@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import katex from "katex"
 import { context } from "../src/declarations.ts"
+import { typeset } from "../src/math.ts"
 import { parseSource } from "../src/source.ts"
 import { statementBlocks } from "../src/statements.ts"
 
@@ -21,6 +22,12 @@ function text(source: string, hover?: string) {
       return block.paragraph.map((r) => (typeof r === "string" ? r : check(r.math))).join("")
     })
     .join("\n")
+}
+
+function rawAssumptions(source: string) {
+  const d = parseSource(source).at(-1)
+  assert.ok(d)
+  return typeset(d).assumptions.join(" ")
 }
 
 const order = "variable {A : Type} [Preorder A] (S T : Set A) (x : A)"
@@ -166,6 +173,50 @@ theorem demo (x : X) : x = x := rfl`
       text(source, hover),
       /n \\in \\mathbb\{N\}.*X := \\mathbb\{R\}\^\{\\text\{Fin\}\(n\)\}/,
     )
+})
+
+for (const render of [text, rawAssumptions]) {
+  test(`${render.name}: opening scoped notation cannot capture a later variable`, () => {
+    const out = render(`namespace Demo
+def seed : Nat := 0
+scoped notation:max "K" => seed
+end Demo
+variable (seed : Nat)
+open scoped Demo
+example : K = 0 := rfl`)
+    assert.doesNotMatch(out, /seed\}?\s*\\in\b|K :=/)
+  })
+
+  test(`${render.name}: opening scoped notation cannot pick up a replacement alias`, () => {
+    const out = render(`namespace Demo
+local notation:max "seed" => 0
+scoped notation:max "K" => seed
+end Demo
+variable (other : Nat)
+local notation:max "seed" => other
+open scoped Demo
+example : K = 0 := rfl`)
+    assert.doesNotMatch(out, /\bother\b|K :=/)
+  })
+
+  test(`${render.name}: a local alias visible at definition retains its dependency`, () => {
+    const out = render(`variable (n : Nat)
+local notation:max "seed" => n
+local notation:max "K" => seed
+example : K = K := rfl`)
+    assert.match(out, /\bn\s*\\in\b/)
+  })
+}
+
+test("a later theorem parameter does not capture a local notation target in hover", () => {
+  const signature = "(seed : Nat) : K = 0"
+  const source = `def seed : Nat := 0
+local notation "K" => seed
+theorem demo ${signature} := rfl`
+  const hover = `\`\`\`lean\ndemo ${signature}\n\`\`\``
+  assert.doesNotMatch(text(source, hover), /K :=/)
+  const d = parseSource(source)[1]
+  assert.equal(typeset(d, hover).display, null)
 })
 
 test("ordinary quoted names share local, quantified, section and field bindings", () => {

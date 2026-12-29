@@ -1,5 +1,5 @@
 import type { Structural } from "./equations.ts"
-import { type Part, parts } from "./math.ts"
+import { displayName, type Part, parts } from "./math.ts"
 import {
   ambiguousName,
   type Declaration,
@@ -82,10 +82,10 @@ function reference(scope: Scope, spelling: string): Reference {
   const name = nameKey(spelling)
   const base = mention(scope, spelling)
   if (base === null) return { kind: "ref", name, ambiguous: true }
-  if (base?.name === name) return { kind: "ref", name, binding: base }
+  if (base && nameKey(base.name) === name) return { kind: "ref", name, binding: base }
   return {
     kind: "ref",
-    name,
+    name: displayName(spelling),
     receiver: base,
     definition: base ? undefined : resolveName(scope.source, name),
     ambiguous: !!base || ambiguousName(scope.source, name),
@@ -161,10 +161,15 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     const type = separator < 0 ? undefined : parse(binder.slice(separator + 1))
     const inner = { ...scope, names: new Map(scope.names) }
     const variables = names.map((name) => {
-      const variable = { name: nameKey(String(name)), type, restricted: binder[separator] === "∈" }
-      inner.reserved.add(variable.name)
-      inner.bound.add(variable.name)
-      inner.names.set(variable.name, variable)
+      const key = nameKey(String(name))
+      const variable = {
+        name: displayName(String(name)),
+        type,
+        restricted: binder[separator] === "∈",
+      }
+      inner.reserved.add(key)
+      inner.bound.add(key)
+      inner.names.set(key, variable)
       return variable
     })
     let body = parse(xs.slice(end + 1), inner)
@@ -220,7 +225,7 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   }
   if (
     typeof first !== "string" ||
-    (xs.length > 1 && !identifier.test(nameKey(first))) ||
+    (xs.length > 1 && (!identifier.test(nameKey(first)) || first.endsWith("."))) ||
     !xs.every(
       (x) =>
         typeof x !== "string" || identifier.test(nameKey(x)) || /^(?:\d+|⊤|⊥|∅|ℝ≥0∞?)$/.test(x),
@@ -306,7 +311,7 @@ export function context(d: Declaration, hover?: string | null) {
       if (typeof spelling !== "string") throw Error("Unsupported binder name")
       const name = nameKey(spelling)
       const binding = {
-        name,
+        name: displayName(spelling),
         type: type ?? scope.names.get(name)?.type,
         explicit: p.open === "(",
         instance,
@@ -330,7 +335,7 @@ export function context(d: Declaration, hover?: string | null) {
       ? parts(checked[2])
       : []
   const colon = inferred.indexOf(":")
-  const aliases = notations(d.context)
+  const aliases = notations(d, hover)
   function addNotation({ name, value }: Notation) {
     if (value) add({ open: "notation", args: [name, ":", ...parts(value)] }, false)
     else scope.aliases.set(name, null)
@@ -382,7 +387,7 @@ export function context(d: Declaration, hover?: string | null) {
         ([b, deps]) =>
           scope.used.has(b) ||
           (b.instance &&
-            !omitted.has(b.name) &&
+            !omitted.has(nameKey(b.name)) &&
             !omitted.has(instances.get(b) ?? "") &&
             [...deps].every((dep) => scope.used.has(dep))),
       )
@@ -391,14 +396,15 @@ export function context(d: Declaration, hover?: string | null) {
     const visible = [...bindings]
     if (content.kind === "record")
       for (const { binding } of content.fields) if (binding) visible.push(binding)
-    const names = new Set([...scope.reserved, ...visible.map((b) => b.name)])
+    const names = new Set([...scope.reserved, ...visible.map((b) => nameKey(b.name))])
     for (const b of visible) {
+      const key = nameKey(b.name)
       const current = b.notation
-        ? !scope.names.has(b.name) && !scope.bound.has(b.name)
-        : scope.names.get(b.name) === b
-      if (!b.name || (current && !scope.free.has(b.name))) continue
+        ? !scope.names.has(key) && !scope.bound.has(key)
+        : scope.names.get(key) === b
+      if (!key || (current && !scope.free.has(key))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
-      b.name = fresh(b.name, names)
+      b.name = fresh(key, names)
       names.add(b.name)
     }
     return bindings
@@ -422,8 +428,8 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
       } catch {
         return { source }
       }
-      const binding = { name: nameKey(source.name), type }
-      scope.names.set(binding.name, binding)
+      const binding = { name: displayName(source.name), type }
+      scope.names.set(nameKey(source.name), binding)
       return { source, binding }
     })
     content = { kind: "record", property: d.conclusion === "Prop", parents, fields }

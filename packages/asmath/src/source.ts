@@ -269,6 +269,13 @@ export function parseSource(source: string): Declaration[] {
   const commands = [...maskGroups(maskGroups(maskLiterals(clean), "`("), "@[").matchAll(command)]
   const out: Declaration[] = []
   const names = new Map<string, Declaration[]>()
+  const introduced = new Map<string, number>()
+  const file = { names, introduced }
+  // A short name in a retained notation may refer to a declaration or a
+  // local notation that is no longer visible when the namespace is opened.
+  function remember(name: string, line: number) {
+    if (!introduced.has(name)) introduced.set(name, line)
+  }
   const retained: { scope: string; code: string }[] = []
   for (const [i, match] of commands.entries()) {
     const kind = (match[1] ?? match[2]).replace(/\s+/, " ")
@@ -283,6 +290,7 @@ export function parseSource(source: string): Declaration[] {
       (/"[^"]*(?:''|↓∩|≃o|→L)/.test(headerSyntax) || notationNames(headerSyntax).length > 0)
     const syntax = syntaxCommand.test(kind) || operator
     const entry = operator ? headerSyntax : code.trim()
+    if (syntax) for (const rule of notationNames(entry)) remember(rule.name, position(start).line)
     if ((contextual.test(kind) || operator) && /\s+in$/.test(code)) {
       local.push(code.replace(/\s+in$/, "").trim())
       continue
@@ -331,7 +339,8 @@ export function parseSource(source: string): Declaration[] {
     if (!declaration.test(kind) && kind !== "#check") continue
     const check = kind === "#check"
     if (kind === "instance") rest = rest.replace(/^\(\s*priority\s*:=\s*[^()]+\)\s*/, "")
-    const name = kind === "example" || check ? "" : nameParts(rest).join(".")
+    const components = kind === "example" || check ? [] : nameParts(rest)
+    const name = components.join(".")
     const header = rest.slice(name.length).replace(/^\.\{[^{}]*\}/, "")
     const record = kind === "structure" || kind === "class"
     const parts = headerParts(header, record, kind.endsWith("inductive"))
@@ -370,11 +379,12 @@ export function parseSource(source: string): Declaration[] {
     }
     if (name) {
       const key = nameKey(qualify(namespace, name))
+      remember(nameKey(components[components.length - 1]), d.position.line)
       const previous = names.get(key)
       if (previous) previous.push(d)
       else names.set(key, [d])
     }
-    files.set(d, names)
+    files.set(d, file)
     out.push(d)
   }
   if (!commands.length && clean.trim()) {
@@ -422,10 +432,10 @@ function notationNames(entry: string): Notation[] {
 
 // Declaration order alone does not resolve notation priorities. Keep the
 // name opaque when more than one active rule can introduce it.
-export function notations(context: string[]) {
+export function notations(d: Declaration, hover?: string | null) {
   const entries = new Map<string, Notation[]>()
   const seen = new Map<string, Notation>()
-  for (const entry of context) {
+  for (const entry of d.context) {
     const names = notationNames(entry)
     if (!names.length) continue
     entries.set(entry, names)
@@ -438,13 +448,48 @@ export function notations(context: string[]) {
       seen.set(rule.name, rule)
     }
   }
+  if (!entries.size) return entries
+  const bound = new Set<string>()
+  function reserve(text: string) {
+    for (const [, group] of text.matchAll(/[({⦃[]([^(){}⦃⦄[\]:]+):/g))
+      for (const word of group.trim().split(/\s+/)) bound.add(nameKey(word))
+  }
+  // Local aliases can depend on earlier section parameters, not on later
+  // binders with the same spelling (even if hover prints those first).
+  reserve(d.signature)
+  const shared: Notation[] = []
+  for (const entry of d.context.toReversed()) {
+    if (/^variables?\s/.test(entry)) reserve(entry)
+    for (const rule of entries.get(entry) ?? []) {
+      if (!/^\s*(?:@\[[^\]]*\]\s*)*local\s+notation\b/.test(entry)) shared.push(rule)
+      else if (rule.value?.match(/[\p{L}_][\p{L}\p{M}\d_'₀-₉]*/gu)?.some((s) => bound.has(s)))
+        rule.value = undefined
+      bound.add(rule.name)
+    }
+  }
+  // An open command changes visibility, not the environment in which the
+  // notation was defined. Only replay closed literals and unshadowed names.
+  if (shared.length) {
+    if (hover) reserve(leanBlock(hover) ?? "")
+    for (const rule of shared) {
+      const target = rule.value?.trim()
+      if (!target || /^\d+$/.test(target)) continue
+      const line = files.get(d)?.introduced.get(target)
+      if (
+        !/^[\p{L}_][\p{L}\p{M}\d_'₀-₉]*$/u.test(target) ||
+        bound.has(target) ||
+        (line !== undefined && line <= d.position.line)
+      )
+        rule.value = undefined
+    }
+  }
   return entries
 }
 
 // Walk back to each alias's activation point. A use before that point (or
 // inside guillemets) denotes an identifier, not the later notation token.
 export function usedAliases(d: Declaration, hover?: string | null) {
-  const entries = notations(d.context)
+  const entries = notations(d, hover)
   const rules = new Map<string, string>()
   if (!entries.size) return { rules, collision: false }
   const used = new Set<string>()
@@ -456,18 +501,23 @@ export function usedAliases(d: Declaration, hover?: string | null) {
     })
     for (const token of plain.match(/[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*/gu) ?? []) used.add(token)
   }
+  let opaque = false
   collect(d.signature)
   collect(d.body)
   if (hover) collect(leanBlock(hover) ?? "")
   for (const entry of d.context.toReversed()) {
     if (/^variables?\s/.test(entry)) collect(entry)
     for (const { name, value } of entries.get(entry) ?? []) {
-      if (!value || !used.delete(name)) continue
+      if (!used.delete(name)) continue
+      if (!value) {
+        opaque = true
+        continue
+      }
       rules.set(name, value)
       collect(value)
     }
   }
-  const collision = [...rules.keys()].some((name) => quoted.has(name) || used.has(name))
+  const collision = opaque || [...rules.keys()].some((name) => quoted.has(name) || used.has(name))
   return { rules: new Map([...rules].reverse()), collision }
 }
 
@@ -519,13 +569,16 @@ function withNotation(
 }
 
 // Keep a single name index per buffer, outside the serializable declarations.
-const files = new WeakMap<Declaration, Map<string, Declaration[]>>()
+const files = new WeakMap<
+  Declaration,
+  { names: Map<string, Declaration[]>; introduced: Map<string, number> }
+>()
 
 // Treat a checked proof-bearing definition as a claim without losing its scope.
 export function asClaim(d: Declaration) {
   const claim = { ...d, kind: "theorem" }
-  const names = files.get(d)
-  if (names) files.set(claim, names)
+  const file = files.get(d)
+  if (file) files.set(claim, file)
   return claim
 }
 
@@ -562,7 +615,7 @@ function opened(context: string, name: string) {
 
 function matches(d: Declaration, spelling: string) {
   const name = nameKey(spelling)
-  const names = files.get(d)
+  const names = files.get(d)?.names
   function prior(key: string) {
     return (names?.get(nameKey(key)) ?? []).filter(
       ({ position }) =>

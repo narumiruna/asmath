@@ -99,6 +99,65 @@ theorem sample : A = A := by rfl`)
   assert.doesNotMatch(rendered, /\\to L\(/)
 })
 
+test("a quoted forall parameter is an identifier at its declaration and both uses", () => {
+  const [d] = parseSource("example («forall» : Nat) : «forall» = «forall» := rfl")
+  const rendered = text(d)
+  assert.doesNotMatch(rendered, /\\forall/)
+  assert.match(rendered, /Let (\\text\{forall\}) \\in \\mathbb\{N\}\.\n\1 = \1\./)
+})
+
+test("only the real quantifier renders as forall beside a nested quoted binder", () => {
+  const [d] = parseSource(
+    "example : forall n : Nat, ∃ «forall» : Nat, «forall» = n := fun n => ⟨n, rfl⟩",
+  )
+  const rendered = text(d)
+  assert.equal(rendered.match(/\\forall/g)?.length, 1)
+  assert.match(
+    rendered,
+    /^\\forall n .*\\exists (\\text\{forall\}) \\in \\mathbb\{N\},\\, \1 = n\./,
+  )
+})
+
+test("quoted fields keep their lookup identities without becoming operators or types", () => {
+  const [d] = parseSource(`structure Box where
+  «forall» : Real
+  «Real» : Real
+  same : «forall» = Real`)
+  const record = declaration(d)?.content
+  assert.ok(record?.kind === "record")
+  const [first, second, proof] = record.fields.map((field) => field.binding)
+  assert.ok(first && second && proof?.type?.kind === "binary")
+  const { left, right } = proof.type
+  assert.ok(left.kind === "ref" && right.kind === "ref")
+  assert.equal(left.binding, first)
+  assert.equal(right.binding, second)
+  const rendered = text(d)
+  assert.doesNotMatch(rendered, /\\forall/)
+  assert.match(
+    rendered,
+    /(\\text\{forall\}) \\in \\mathbb\{R\}.*(\\text\{Real'?\}) \\in \\mathbb\{R\}.*\1 = \2/s,
+  )
+})
+
+test("a quoted field projection is not an application of a quantifier", () => {
+  const [, d] = parseSource(`structure Box where
+  «forall» : Nat
+example (b : Box) : b.«forall» = b.«forall» := rfl`)
+  const out = text(d)
+  assert.doesNotMatch(out, /\\forall/)
+  assert.match(out, /\\text\{b\.\} \\text\{forall\} = \\text\{b\.\} \\text\{forall\}/)
+})
+
+test("ordinary mathematical symbols keep their established display", () => {
+  const [angle, neighborhoods] = parseSource(`example : Real.sin π = Real.sin π := rfl
+example (x : ℝ) : 𝓝 x = 𝓝 x := rfl`)
+  assert.match(text(angle), /\\sin\(\\pi\) = \\sin\(\\pi\)/)
+  assert.match(
+    text(neighborhoods),
+    /x \\in \\mathbb\{R\}.*\\mathcal\{N\}\(x\) = \\mathcal\{N\}\(x\)/s,
+  )
+})
+
 const zeroNotation = `local notation:max "K" => (0 : Nat)`
 
 test("a quoted existential binder does not capture local notation", () => {
