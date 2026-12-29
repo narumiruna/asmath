@@ -18,6 +18,7 @@ type Constant = {
   sorry: boolean
 }
 type Command = Item & {
+  identifier?: Range
   items: Item[]
   declarations: Constant[]
   sorry: boolean

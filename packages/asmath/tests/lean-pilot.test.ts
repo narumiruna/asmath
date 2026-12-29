@@ -84,14 +84,15 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
     [{ ...command, items: [{ ...range, kind: "Lean.Parser.Command.structure" }] }],
     rows,
   )
-  assert.deepEqual(generated, { issues: [], theorems: [], other: rows })
+  assert.deepEqual(generated, { issues: [], theorems: [], other: rows, unlocated: [] })
 })
 
+const nested = {
+  start: { line: 0, character: 16 },
+  end: { line: 0, character: 24 },
+}
+
 test("a missing theorem item is reported with or without a matching IR row", () => {
-  const nested = {
-    start: { line: 0, character: 16 },
-    end: { line: 0, character: 24 },
-  }
   for (const items of [
     [],
     [{ ...nested, kind: "Lean.Parser.Term.letDecl" }],
@@ -109,6 +110,38 @@ test("a missing theorem item is reported with or without a matching IR row", () 
       assert.ok(report.theorems.every((theorem) => "reason" in theorem))
     }
   }
+})
+
+const unselected = { ...command.declarations[0], selection: null }
+for (const item of [{ ...nested, kind: "Lean.Parser.Command.definition" }, command.items[0]]) {
+  test(`a theorem without a selection is reported by name with ${item.kind} syntax`, () => {
+    const report = alignTheorems([{ ...command, items: [item], declarations: [unselected] }], [])
+    assert.ok(report.issues.some((issue) => issue.includes(name)))
+  })
+}
+
+test("an aligned theorem does not hide a theorem without a selection", () => {
+  const other = { ...command.declarations[0], name: "N.u", userName: "N.u" }
+  const { rows } = decode({
+    rows: [{ ...row, conclusion: { ...row.conclusion, name: other.name } }],
+  })
+  const mixed = { ...command, declarations: [unselected, other] }
+  const report = alignTheorems([mixed], rows)
+  assert.ok(report.theorems.some((t) => t.id.fullName === other.name && "ir" in t))
+  assert.ok(report.issues.some((issue) => issue.includes(name)))
+
+  const known = alignTheorems([{ ...mixed, identifier: selection }], rows)
+  assert.deepEqual(known.issues, [])
+  assert.deepEqual(known.unlocated, [{ commandIndex: 0, fullName: name }])
+  const wrongKind = {
+    ...command,
+    identifier: selection,
+    items: [{ ...range, kind: "Lean.Parser.Command.definition" }],
+  }
+  assert.ok(alignTheorems([wrongKind], []).issues.some((issue) => issue.includes(name)))
+  const stale = alignTheorems([{ ...mixed, identifier: nested }], rows)
+  assert.ok(stale.issues.some((issue) => issue.includes(name)))
+  assert.ok(stale.theorems.every((theorem) => "reason" in theorem))
 })
 
 test("one aligned theorem does not account for another selection outside its syntax", () => {

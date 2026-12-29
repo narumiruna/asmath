@@ -25,14 +25,38 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const byName = Map.groupBy(rows, (row) => row.conclusion.name)
   const claimed = new Set<Rows[number]>()
   const issues: string[] = []
+  const unlocated: { commandIndex: number; fullName: string }[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
     const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
-    if (cmd.kind === "Lean.Parser.Command.declaration") {
-      // Nested examples can survive when the outer declaration loses its range.
-      const syntax = cmd.items.filter((item) => isDeclarationItem(item) && encloses(cmd, item))
-      for (const c of constants) {
-        if (!syntax.some((item) => !c.selection || encloses(item, c.selection)))
-          issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
+    const ordinary = cmd.kind === "Lean.Parser.Command.declaration"
+    const syntax = cmd.items.filter((item) => isDeclarationItem(item) && encloses(cmd, item))
+    // A single declaration can emit extra theorems (e.g. equation lemmas).
+    // Account for the actual parsed name before setting any unlocated results aside.
+    const { identifier } = cmd
+    const owners = cmd.declarations.filter(
+      (c) => !c.auxiliary && c.selection && isDeepStrictEqual(c.selection, identifier),
+    )
+    const identified =
+      ordinary &&
+      identifier &&
+      owners.length === 1 &&
+      syntax.some(
+        (item) =>
+          item.kind === `Lean.Parser.Command.${owners[0].kind}` &&
+          isDeepStrictEqual(item.end, cmd.end) &&
+          encloses(item, identifier),
+      )
+    for (const c of constants) {
+      const range = c.selection
+      if (!range) {
+        unlocated.push({ commandIndex, fullName: c.name })
+        if (!identified) issues.push(`${commandIndex}/${c.name}: missing theorem selection`)
+      } else if (
+        ordinary &&
+        (!syntax.some((item) => encloses(item, range)) ||
+          (isDeepStrictEqual(range, identifier) && !identified))
+      ) {
+        issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
       }
     }
     // Mathlib's `lemma` is a command macro, not a Lean declaration item.
@@ -54,6 +78,8 @@ export function alignTheorems(commands: Command[], rows: Rows) {
       }
       if (!c?.selection || !encloses(cmd, item) || names.get(c.name)?.length !== 1)
         return fail("missing or ambiguous declaration")
+      if (ordinary && identifier && !isDeepStrictEqual(c.selection, identifier))
+        return fail("wrong declaration identifier")
       if (items.filter((it) => c.selection && encloses(it, c.selection)).length !== 1)
         return fail("ambiguous source")
       if (c.sorry || cmd.sorry || cmd.failed || cmd.guarded || c.proof !== true)
@@ -83,7 +109,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
         issues.push(`unexpected output: ${name}`)
       return row
     })
-  return { theorems, other, issues }
+  return { theorems, other, unlocated, issues }
 }
 
 function pilot(root: string, paths: string[]) {

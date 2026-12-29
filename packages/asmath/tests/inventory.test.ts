@@ -29,7 +29,9 @@ end X`
   assert.equal(decl.userName, "X.p")
   assert.equal(decl.proof, true)
   assert.deepEqual(decl.selection?.start, { line: 2, character: 25 })
+  assert.deepEqual(p.identifier, decl.selection)
   for (const example of [good, admitted]) {
+    assert.equal(example.identifier, undefined)
     assert.equal(example.items[0].kind, "Lean.Parser.Command.example")
     assert.equal(example.items[0].proof, true)
     assert.deepEqual(example.declarations, [])
@@ -63,6 +65,10 @@ example : Nat := by
   have _h := True.intro
   exact 0`)
   assert.deepEqual(errors, [])
+  assert.deepEqual(commands[0].identifier, {
+    start: { line: 0, character: 4 },
+    end: { line: 0, character: 5 },
+  })
   const declarations = commands.flatMap((c) => c.declarations)
   assert.ok(declarations.every((d) => typeof d.proof === "boolean"))
   const proof = new Map(declarations.map((d) => [d.userName, d.proof]))
@@ -92,6 +98,10 @@ example : True := by sorry
 example : True := by exact false`)
   assert.deepEqual(errors, [])
   const [two, template, expanded, guarded, failure] = commands
+  assert.deepEqual(two.identifier, {
+    start: { line: 0, character: 10 },
+    end: { line: 0, character: 13 },
+  })
   assert.ok(two.declarations.some((d) => d.name === "Two" && d.kind === "inductive"))
   assert.ok(two.declarations.some((d) => d.name === "Two.a" && d.kind === "constructor"))
   assert.ok(two.declarations.some((d) => d.kind === "recursor" && d.auxiliary))

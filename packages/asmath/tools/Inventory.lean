@@ -46,6 +46,7 @@ private structure Item where
   deriving ToJson
 
 private structure Entry extends Item where
+  identifier? : Option Lsp.Range := none
   declarations : Array Json := #[]
   items : Array Item := #[]
   «sorry» : Bool := false
@@ -72,6 +73,13 @@ private partial def collectItems (map : FileMap) (stx : Syntax) (items : Array I
       ``Parser.Term.letRecDecl, ``Parser.Term.sufficesDecl, `Lean.Parser.Tactic.obtain] then
     if let some item := item? map stx then items := items.push item
   return stx.getArgs.foldl (fun acc child => collectItems map child acc) items
+
+-- The parsed name survives even when the elaborator omits a declaration range.
+private def identifier? (map : FileMap) (stx : Syntax) : Option Lsp.Range := do
+  guard (stx.isOfKind ``Parser.Command.declaration)
+  let ref := Elab.getDeclarationSelectionRef stx[1]
+  guard ref.isIdent
+  map.lspRangeOfStx? ref
 
 private def commandItems (map : FileMap) (cmd : Language.Lean.CommandParsedSnapshot) : Array Item := Id.run do
   let items := collectItems map cmd.stx #[]
@@ -148,6 +156,7 @@ private def inventory (file input : String) : IO Json := do
         log.toArray.any fun m => m.data.hasTag (· == `hasSorry)
       commands := commands.push {
         toItem := item
+        identifier? := identifier? ctx.fileMap cmd.stx
         declarations := added.map (declaration env)
         items
         «sorry» := incomplete
