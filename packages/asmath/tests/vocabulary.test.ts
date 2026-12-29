@@ -53,6 +53,8 @@ test("order vocabulary requires the right arity, bindings and unambiguous head",
   for (const source of [
     `${order}\nexample (IsLUB : Set A → A → Prop) : IsLUB S x := by sorry`,
     `def IsLUB (s : Set Nat) (a : Nat) : Prop := True\nexample (s : Set Nat) (a : Nat) : IsLUB s a := by sorry`,
+    `namespace Demo\ndef «IsLUB» (s : Set Nat) (x : Nat) : Prop := True
+example (s : Set Nat) (x : Nat) : IsLUB s x := by trivial`,
     `${order}\nlocal notation "IsLUB" => IsGLB\nexample : IsLUB S x := by sorry`,
     `${order}\nexample : Other.IsLUB S x := by sorry`,
     `${order}\nexample : IsLUB S = IsLUB T := by sorry`,

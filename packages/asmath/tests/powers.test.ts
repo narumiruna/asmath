@@ -223,6 +223,17 @@ test("even powers use a fresh witness, central doubling and both natural subtrac
   await powerCases(trace, even, client, 2)
   const blocks = powerArgument(trace, even)
   assert.ok(blocks)
+  assert.match(
+    JSON.stringify(blocks),
+    /x \\\\le y.*y \\\\le x.*rearrangement.*without any sign assumptions/,
+  )
+  assert.ok(
+    blocks.some(
+      (block) =>
+        "display" in block &&
+        block.display === String.raw`x \cdot y + y \cdot x \le x \cdot x + y \cdot y`,
+    ),
+  )
   assert.match(JSON.stringify(blocks), /commutes with/)
   assert.match(JSON.stringify(blocks), /natural subtraction/)
   const badSource = source.replaceAll("estimate", "anotherBound").replace("0 ≤ x", "0 ≤ y")

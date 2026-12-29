@@ -111,7 +111,8 @@ function pointwise(t: Trace, d: Declaration, goal: string) {
   )
     return
   return [
-    paragraph`By definition, the support of ${render([S])} in direction ${render([x])} is the extended-real supremum ${math(`⨆ ${u} ∈ ${S}, ⟪${x}, ${u}⟫`)}. It is at most ${render([b])} exactly when every term is.`,
+    paragraph`By definition, the support of ${render([S])} in direction ${render([x])} is the extended-real supremum ${math(`⨆ ${u} ∈ ${S}, ⟪${x}, ${u}⟫`)}. If the supremum is at most ${render([b])}, then every term is too, since the supremum is an upper bound. Conversely, if ${render([b])} bounds every term above, the least upper bound is at most ${render([b])}.`,
+    paragraph`If ${render([S])} is empty, the supremum is minus infinity and the pointwise condition is vacuous. An unbounded set can still have finite support in direction ${render([x])}. No finite upper bound exists exactly when the inner products in that direction are unbounded above.`,
     paragraph`The embedding of the reals preserves and reflects order, and ${math(`⟪${x}, ${u}⟫ = ⟪${u}, ${x}⟫`)} by symmetry of the real inner product. This gives the stated pointwise bounds.`,
   ]
 }

@@ -91,6 +91,83 @@ test("exact recognizes commutativity by theorem head but prefers a local hypothe
   ])
 })
 
+// A local predicate and its lemma can have the same checked names and term
+// types as Mathlib's. Replay each example with and without those declarations.
+function symmetricTerm(source: string, before: Goal, term: string, names: string[]) {
+  const d = parseSource(source).at(-1)
+  assert.ok(d?.bodyStart)
+  const start = d.bodyStart
+  const at = (offset: number) => ({ line: start.line, character: start.character + offset })
+  const t = step(`exact ${d.body}`, before)
+  t.step = { ...t.step, start, end: at(d.body.length) }
+  t.terms = [term]
+  t.provenance = {
+    kind: "term",
+    target: "declaration",
+    references: names.map((name) => {
+      const text = name.slice(name.lastIndexOf(".") + 1)
+      const pos = d.body.indexOf(`.${text}`) + 1
+      return { text, name, start: at(pos), end: at(pos + text.length) }
+    }),
+  }
+  return compose([t], d)
+}
+
+test("antichain symmetry rejects a same-buffer predicate that holds for every set", () => {
+  const explain = (prefix: string) =>
+    symmetricTerm(
+      `${prefix}
+example (r : Nat → Nat → Prop) (s : Set Nat) (a : Nat) (h : IsAntichain r s)
+    (ha : a ∈ s) (hr : r a a) : a = a := (h.eq ha ha hr).symm`,
+      goal("a = a", {
+        r: "ℕ → ℕ → Prop",
+        s: "Set ℕ",
+        a: "ℕ",
+        h: "IsAntichain r s",
+        ha: "a ∈ s",
+        hr: "r a a",
+      }),
+      "a = a",
+      ["IsAntichain.eq", "Eq.symm"],
+    )
+  assert.match(
+    JSON.stringify(explain("import Mathlib.Order.Antichain")),
+    /both belong to the antichain/,
+  )
+  const fake = explain(`import Mathlib.Data.Set.Basic
+def IsAntichain (r : Nat → Nat → Prop) (s : Set Nat) : Prop := True
+theorem IsAntichain.eq {r : Nat → Nat → Prop} {s : Set Nat} {a : Nat}
+    (_h : IsAntichain r s) (_ha _hb : a ∈ s) (_hr : r a a) : a = a := rfl`)
+  assert.ok("missing" in fake[0])
+})
+
+test("atom symmetry rejects a same-buffer predicate that only excludes bottom", () => {
+  const explain = (prefix: string) =>
+    symmetricTerm(
+      `${prefix}
+example (a : α) (ha : IsAtom a) (h : a ≤ a) : a ≠ ⊥ ↔ a = a :=
+  (ha.ne_iff_eq_bot h).not_right.symm`,
+      goal("a ≠ ⊥ ↔ a = a", {
+        α: "Type",
+        "inst✝¹": "PartialOrder α",
+        "inst✝": "OrderBot α",
+        a: "α",
+        ha: "IsAtom a",
+        h: "a ≤ a",
+      }),
+      "a ≠ a ↔ a = ⊥",
+      ["IsAtom.ne_iff_eq_bot", "Iff.not_right", "Iff.symm"],
+    )
+  const order = "variable {α : Type} [PartialOrder α] [OrderBot α]"
+  assert.match(JSON.stringify(explain(`import Mathlib.Order.Atoms\n${order}`)), /is an atom/)
+  const fake = explain(`import Mathlib.Order.BoundedOrder.Basic
+${order}
+def IsAtom (a : α) : Prop := a ≠ ⊥
+theorem IsAtom.ne_iff_eq_bot {a : α} (ha : IsAtom a) (_h : a ≤ a) : a ≠ a ↔ a = ⊥ :=
+  iff_of_false (not_not_intro rfl) ha`)
+  assert.ok("missing" in fake[0])
+})
+
 test("norm_num and ring_nf simplify rather than conclude when a new goal remains", () => {
   const next = goal("x = 4", { h: "x = 4" })
   for (const text of ["norm_num", "ring_nf"]) {

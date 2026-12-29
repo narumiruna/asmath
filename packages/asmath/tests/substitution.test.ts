@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import katex from "katex"
+import { typeset } from "../src/math.ts"
 import { compose } from "../src/paper.ts"
 import { parseSource } from "../src/source.ts"
+import { statementBlocks } from "../src/statements.ts"
 import { type Trace, traceProof } from "../src/trace.ts"
 
 const formula = "f (U a) = f (V a)"
@@ -90,11 +92,8 @@ test("a reflexive result cannot replace missing, truncated, swapped or stale evi
   }
 })
 
-async function localRewrite(binders: string[], eq: string, op: string, shadow = "", typed = false) {
-  const parameters = typed ? "(f : ℕ → ℝ) (s : Set ℕ)" : "(f s : Nat)"
-  const prefix = shadow
-    ? `namespace Optimlib\ndef ${shadow} ${parameters} : Nat := ${typed ? "0" : "f + s"}\nend Optimlib\n`
-    : ""
+async function localRewrite(binders: string[], eq: string, op: string, prefix = "", shadow = "") {
+  const parameters = binders[0] === "f : ℕ → ℝ" ? "(f : ℕ → ℝ) (s : Set ℕ)" : "(f s : Nat)"
   const [a, b] = eq.split(" = ")
   const target = `${op} ${a} = ${op} ${b}`
   const context = [...binders, `h : ${eq}`]
@@ -140,6 +139,26 @@ test("taking images applies directly to an equality of sets", async () => {
   assert.match(JSON.stringify(blocks), /Taking the image under .*"f"/)
 })
 
+test("two apostrophes alone do not establish a set image", async () => {
+  const notation = `def stage (x y : Nat) := x + y
+local infixl:80 " '' " => stage
+`
+  const [, d] = parseSource(
+    `${notation}example (f a b : Nat) (h : a = b) : f '' a = f '' b := by rw [h]`,
+  )
+  for (const prefix of ["", notation]) {
+    const blocks = await localRewrite(["f a b : ℕ"], "a = b", "f ''", prefix)
+    assert.ok(blocks.some((b) => "missing" in b))
+  }
+  assert.equal(statementBlocks(d), undefined)
+  assert.equal(typeset(d).display, null)
+  const other = `def stage (f : ℕ → ℕ) (s : Set ℕ) := s
+local infixl:80 " '' " => stage
+`
+  const blocks = await localRewrite(["S T : Set ℕ", "f : ℕ → ℕ"], "S = T", "f ''", other)
+  assert.ok(blocks.some((b) => "missing" in b))
+})
+
 test("rewriting an index inside an image must preserve the set family or leave a gap", async () => {
   const blocks = await localRewrite(["a b : ℕ", "S : ℕ → Set ℕ", "f : ℕ → ℕ"], "a = b", "f '' S")
   if (!blocks.some((b) => "missing" in b)) {
@@ -151,9 +170,14 @@ test("rewriting an index inside an image must preserve the set family or leave a
 
 test("qualified hovers for same-buffer definitions do not justify optimization claims", async () => {
   for (const name of ["optimalValue", "minimizers"]) {
-    for (const typed of [false, true]) {
-      const binders = typed ? ["f : ℕ → ℝ", "a b : Set ℕ"] : ["f a b : Nat"]
-      const blocks = await localRewrite(binders, "a = b", `Optimlib.${name} f`, name, typed)
+    for (const definition of [
+      `${name} (f s : Nat) : Nat := f + s`,
+      `${name} (f : ℕ → ℝ) (s : Set ℕ) : Nat := 0`,
+      `«${name}» (f : ℕ → ℝ) (s : Set ℕ) : Nat := 0`,
+    ]) {
+      const binders = definition.includes("Set") ? ["f : ℕ → ℝ", "a b : Set ℕ"] : ["f a b : Nat"]
+      const prefix = `namespace Optimlib\ndef ${definition}\nend Optimlib\n`
+      const blocks = await localRewrite(binders, "a = b", `Optimlib.${name} f`, prefix, name)
       const output = JSON.stringify(blocks)
       assert.doesNotMatch(output, /infim|feasib|attained|points minimize/i)
       assert.match(output, /Applying .*equal arguments/)

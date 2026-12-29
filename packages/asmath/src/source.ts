@@ -338,7 +338,7 @@ export function parseSource(source: string): Declaration[] {
       d.fields = recordFields(parts.body, bodyStart, position)
     }
     if (name) {
-      const key = qualify(namespace, name)
+      const key = nameKey(qualify(namespace, name))
       const previous = names.get(key)
       if (previous) previous.push(d)
       else names.set(key, [d])
@@ -379,28 +379,37 @@ function qualify(namespace: string, name: string) {
   return namespace ? `${namespace}.${name}` : name
 }
 
+// Only unquote ordinary identifiers in lookup keys. Keep source spelling for
+// offsets and preserve components like «a.b» and «1» as distinct names.
+function nameKey(name: string) {
+  if (!name.includes("«")) return name
+  return name.replace(/(^|\.)«([\p{L}_][\p{L}\p{M}\d_'₀-₉]*)»(?=\.|$)/gu, "$1$2")
+}
+
 function opened(context: string, name: string) {
   const [command, ns, ...rest] = context.split(/\s+/)
   if (command !== "open" || !ns || ns === "scoped") return []
   if (rest[0]?.startsWith("(")) {
     const selected = rest.join(" ").slice(1, -1).trim().split(/\s+/)
-    return selected.includes(name) ? [qualify(ns, name)] : []
+    return selected.map(nameKey).includes(name) ? [qualify(ns, name)] : []
   }
-  if (rest[0] === "hiding") return rest.slice(1).includes(name) ? [] : [qualify(ns, name)]
+  if (rest[0] === "hiding")
+    return rest.slice(1).map(nameKey).includes(name) ? [] : [qualify(ns, name)]
   if (rest[0] === "renaming") {
     const pairs = rest.slice(1).join(" ").split(/,\s*/)
     return pairs.flatMap((pair) => {
       const [from, to] = pair.split(/\s*→\s*/)
-      return to === name ? [qualify(ns, from)] : []
+      return to && nameKey(to) === name ? [qualify(ns, from)] : []
     })
   }
   return [ns, ...rest].map((prefix) => qualify(prefix, name))
 }
 
-function matches(d: Declaration, name: string) {
+function matches(d: Declaration, spelling: string) {
+  const name = nameKey(spelling)
   const names = files.get(d)
   function prior(key: string) {
-    return (names?.get(key) ?? []).filter(
+    return (names?.get(nameKey(key)) ?? []).filter(
       ({ position }) =>
         position.line < d.position.line ||
         (position.line === d.position.line && position.character < d.position.character),

@@ -83,6 +83,18 @@ test("the extended-real supremum is bounded iff each real inner product is bound
   }
 })
 
+test("the support proof explains both implications and the empty and unbounded cases", () => {
+  const { d, t } = criterion()
+  const proof = JSON.stringify(supportArgument([t], d))
+  assert.match(proof, /every term.*supremum is an upper bound.*Conversely.*least upper bound/)
+  assert.match(proof, /K.*is empty.*minus infinity.*pointwise condition is vacuous/)
+  assert.match(proof, /unbounded set can still have finite support in direction.*v/)
+  assert.match(
+    proof,
+    /No finite upper bound exists exactly when the inner products.*unbounded above/,
+  )
+})
+
 test("reject a wrong direction, a captured variable, stale source, or incomplete evidence", () => {
   const { d, t } = criterion()
   for (const change of [

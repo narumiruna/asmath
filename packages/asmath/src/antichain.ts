@@ -51,8 +51,10 @@ function typed(d: Declaration, facts: Map<string, string>, r: string, s: string,
 
 // The current buffer may define the predicate itself. In that case even its
 // canonical name does not establish which pairwise condition it expresses.
-function standardPredicate(d: Declaration) {
+export function standardAntichain(d: Declaration, facts: Map<string, string>) {
   if (
+    facts.has("IsAntichain") ||
+    !d.context.every(standard) ||
     ambiguousName(d, "IsAntichain") ||
     resolveName(d, "Set.Pairwise") ||
     ambiguousName(d, "Set.Pairwise")
@@ -91,9 +93,8 @@ export function antichainArgument(t: Trace, d: Declaration): Block[] | undefined
     s === u ||
     flat(d.conclusion) !==
       `@IsAntichain ↑${s} (${r} · ·) (${s} ↓∩ ${u}) ↔ IsAntichain ${r} (${s} ∩ ${u})` ||
-    !d.context.every(standard) ||
     !d.context.some((c) => /^open .*\bSet\.Notation\b/.test(flat(c))) ||
-    !standardPredicate(d) ||
+    !standardAntichain(d, facts) ||
     !matchesProof(d, [t]) ||
     t.before.branch ||
     t.terms.length ||

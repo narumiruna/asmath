@@ -415,6 +415,52 @@ open A A.B
   assert.equal(resolveName(parseSource("#check A.item")[0], "A.item"), undefined)
 })
 
+test("quoted identifiers share lookup keys without changing source names or offsets", () => {
+  const source = `def Optimlib.«optimalValue» : Nat := 1
+namespace «Optimlib»
+def α₁' := 2
+end Optimlib
+def «IsLUB» := 3
+#check IsLUB`
+  const [value, alpha, lub, check] = parseSource(source)
+  assert.equal(value.name, "Optimlib.«optimalValue»")
+  assert.equal(value.signature, ": Nat")
+  assert.ok(value.bodyStart)
+  assert.equal(offset(source, value.bodyStart), source.indexOf("1"))
+  assert.equal(alpha.namespace, "«Optimlib»")
+  assert.equal(resolveName(check, "Optimlib.optimalValue"), value)
+  assert.equal(resolveName(check, "_root_.Optimlib.optimalValue"), value)
+  assert.equal(resolveName(check, "Optimlib.«α₁'»"), alpha)
+  assert.equal(resolveName(check, "IsLUB"), lub)
+})
+
+test("quoted names participate in shadowing, open filters, aliases and ambiguity", () => {
+  const [outer, inner, local, selected, hidden, renamed, both] = parseSource(`def A.x := 1
+namespace «A».B
+def «x» := 2
+#check x
+end A.B
+open «A» («x») in #check x
+open A hiding «x» in #check x
+open A renaming «x» → «y» in #check y
+open A A.«B» in #check x`)
+  assert.equal(resolveName(local, "x"), inner)
+  assert.equal(resolveName(local, "_root_.«A».«x»"), outer)
+  assert.equal(resolveName(selected, "x"), outer)
+  assert.equal(resolveName(hidden, "x"), undefined)
+  assert.equal(resolveName(renamed, "y"), outer)
+  assert.equal(resolveName(both, "x"), undefined)
+  assert.equal(ambiguousName(both, "«x»"), true)
+})
+
+test("quoted dotted, numeric and spaced components are not ordinary identifiers", () => {
+  for (const part of ["a.b", "123", "a b"]) {
+    const [item, check] = parseSource(`def A.«${part}» := 1\n#check A.«${part}»`)
+    assert.equal(resolveName(check, `A.«${part}»`), item)
+    assert.equal(resolveName(check, `A.${part}`), undefined)
+  }
+})
+
 test("relative opens respect selection, hiding, renaming and scoped notation", () => {
   const [x, y, selected, hidden, renamed, scoped] = parseSource(`namespace Outer
 namespace Inner

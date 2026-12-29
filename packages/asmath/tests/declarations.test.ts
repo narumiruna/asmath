@@ -100,9 +100,15 @@ theorem sample : A = A := by rfl`)
 })
 
 test("a parameter moved out of ∀ by hover has just one binder", () => {
-  const [d] = parseSource("lemma identity : ∀ n, n = n := fun n : Nat => rfl")
-  const rendered = text(d, "```lean\nidentity (n : ℕ) : n = n\n```")
-  assert.match(rendered, /^\\forall n \\in \\mathbb\{N\},/)
+  for (const source of ["∀ n, n = n", "∀ n, (n - 1) ≤ n", "∀ (n : ℕ), (n - 1) ≤ n"]) {
+    const [d] = parseSource(`lemma claim : ${source} := by sorry`)
+    const target = source.split(", ")[1]
+    const rendered = text(d, `\`\`\`lean\nclaim (n : ℕ) : ${target}\n\`\`\``)
+    assert.match(rendered, /^\\forall n \\in \\mathbb\{N\},/, source)
+  }
+  const [shadow] = parseSource("lemma both (n : ℕ) : ∀ n : ℕ, n = n := by sorry")
+  const declaration = text(shadow, "```lean\nboth (n : ℕ) : ∀ n : ℕ, n = n\n```")
+  assert.match(declaration, /^Let n .*\\forall n/s)
 })
 
 test("hover adds inferred binders without erasing the notation in the definition", () => {

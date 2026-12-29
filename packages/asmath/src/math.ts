@@ -424,8 +424,15 @@ function contextOf(binders: Part[]) {
   return { assumptions, params }
 }
 
+// A local infix can give the image token an unrelated meaning, even for
+// a function and a set. Do not render it as an image or reason from it.
+export function customImage(d: Declaration) {
+  return d.code.includes("''") && d.context.some((s) => /\b(?:infix[lr]?|notation)\b.*''/s.test(s))
+}
+
 export function typeset(d: Declaration, hover?: string | null) {
   const assumptions: string[] = []
+  if (customImage(d)) return { assumptions, display: null }
   const definition = ["def", "def_wanted", "abbrev"].includes(d.kind)
   try {
     const lets: string[] = []

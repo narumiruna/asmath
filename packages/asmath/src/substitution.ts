@@ -36,17 +36,11 @@ function input(xs: Part[], value: Part[]) {
   if (same(xs.slice(-1), value)) return xs.slice(0, -1)
 }
 
-// An unsaved file can define its own Optimlib.optimalValue or minimizers.
-// Keep plain congruence unless both uses resolve to the imported operator and
-// one side of the checked equality establishes the objective's set domain.
-function optimization(t: Trace, d: Declaration, fn: Part[], sets: Part[][]) {
-  if (fn.length !== 2) return
-  const [op, f] = fn.map(String)
-  const domain = t.before.facts.get(f)?.match(/^(\S+) → ℝ$/)?.[1]
-  if (!domain || t.provenance?.symbols?.filter((r) => r.text === op).length !== 2) return
-  const name = ["Optimlib.optimalValue", "Optimlib.minimizers"].find((n) => symbol(t, op, n))
-  if (!name || [op, `_root_.${name}`].some((n) => resolveName(d, n) || ambiguousName(d, n))) return
-  const typed = sets.some(([head, ...args]) => {
+// The two sides of a checked equality have the same type. At least one
+// must be identifiable as a set in the domain of the function.
+function setsInDomain(t: Trace, d: Declaration, domain: string, sets: Part[][]) {
+  if (t.before.facts.has("Set") || resolveName(d, "Set") || ambiguousName(d, "Set")) return false
+  return sets.some(([head, ...args]) => {
     if (typeof head !== "string") return false
     const type = `Set ${domain}`
     if (t.before.facts.has(head)) return !args.length && t.before.facts.get(head) === type
@@ -57,7 +51,17 @@ function optimization(t: Trace, d: Declaration, fn: Part[], sets: Part[][]) {
       symbol(t, head, [set.namespace, set.name].filter(Boolean).join("."))
     )
   })
-  return typed ? name : undefined
+}
+
+// An unsaved file can define its own Optimlib.optimalValue or minimizers.
+function optimization(t: Trace, d: Declaration, fn: Part[], sets: Part[][]) {
+  if (fn.length !== 2) return
+  const [op, f] = fn.map(String)
+  const domain = t.before.facts.get(f)?.match(/^(\S+) → ℝ$/)?.[1]
+  if (!domain || t.provenance?.symbols?.filter((r) => r.text === op).length !== 2) return
+  const name = ["Optimlib.optimalValue", "Optimlib.minimizers"].find((n) => symbol(t, op, n))
+  if (!name || [op, `_root_.${name}`].some((n) => resolveName(d, n) || ambiguousName(d, n))) return
+  return setsInDomain(t, d, domain, sets) ? name : undefined
 }
 
 export function substitution(t: Trace, d: Declaration): Block[] | undefined {
@@ -116,6 +120,8 @@ export function substitution(t: Trace, d: Declaration): Block[] | undefined {
   const [operator, f] = fn.map(String)
   const operation = optimization(t, d, fn, [a, b])
   if (image) {
+    const domain = facts.get(operator)?.match(/^(\S+) → /)?.[1]
+    if (!domain || !setsInDomain(t, d, domain, [a, b])) return
     blocks.push({
       paragraph: [
         "Taking the image under ",

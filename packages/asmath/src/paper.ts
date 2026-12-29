@@ -1,6 +1,6 @@
 import { algebraArgument } from "./algebra.ts"
-import { antichainArgument } from "./antichain.ts"
-import { atomArgument } from "./atoms.ts"
+import { antichainArgument, standardAntichain } from "./antichain.ts"
+import { atomArgument, standardAtom } from "./atoms.ts"
 import { boundArgument } from "./bounds.ts"
 import { convexMinimum } from "./convexity.ts"
 import { matchesProof } from "./evidence.ts"
@@ -17,7 +17,7 @@ import {
   unvisited,
 } from "./inference.ts"
 import { infimumProof } from "./infimum.ts"
-import { formula, relation, render } from "./math.ts"
+import { customImage, formula, relation, render } from "./math.ts"
 import { competingPoints, minimumArgument, squareMinimum, sublevelWitness } from "./minima.ts"
 import { newtonArgument } from "./newton.ts"
 import { orderCases } from "./order.ts"
@@ -262,6 +262,7 @@ function reverseOrderFact(p: Passage, t: Trace, d: Declaration) {
   if (atom && endpoints && names === "IsAtom.ne_iff_eq_bot Iff.not_right Iff.symm") {
     const [, b, a] = endpoints
     if (
+      !standardAtom(d, facts) ||
       facts.get(atom[1]) !== `IsAtom ${a}` ||
       facts.get(atom[2]) !== `${b} ≤ ${a}` ||
       t.terms[0] !== `${b} ≠ ${a} ↔ ${b} = ⊥`
@@ -275,7 +276,7 @@ function reverseOrderFact(p: Passage, t: Trace, d: Declaration) {
   if (pair && eq && names === "IsAntichain.eq Eq.symm") {
     const [, a, b] = eq
     const property = facts.get(pair[1])?.match(/^IsAntichain (\S+) (\S+)$/)
-    if (!property) return false
+    if (!property || !standardAntichain(d, facts)) return false
     const [, r, s] = property
     if (
       facts.get(pair[2]) !== `${b} ∈ ${s}` ||
@@ -679,6 +680,10 @@ export function compose(trace: Trace[], d?: Declaration): Block[] {
   const p = new Passage()
   try {
     if (d) {
+      if (customImage(d) && trace.length) {
+        p.missing(trace[0])
+        return p.blocks
+      }
       const powers = powerArgument(trace, d)
       if (powers) return powers
       if (matchesProof(d, trace)) {

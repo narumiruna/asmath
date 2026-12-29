@@ -334,6 +334,33 @@ function product(
   return blocks
 }
 
+const shadowing = (s: string) => /\b(?:notation|infix[lr]?|prefix|postfix|renaming)\b/.test(s)
+
+export function standardAtom(d: Declaration, facts: Facts) {
+  if (facts.has("IsAtom") || ambiguousName(d, "IsAtom") || d.context.some(shadowing)) return false
+  const atom = resolveName(d, "IsAtom")
+  if (!atom) return true
+  if (
+    atom.namespace ||
+    atom.kind !== "def" ||
+    atom.conclusion !== "Prop" ||
+    atom.context.some(shadowing)
+  )
+    return false
+  try {
+    const arg = declaration(atom)?.bindings.find((b) => b.explicit)?.name
+    const lower = parts(atom.body)[5]
+    return (
+      !!arg &&
+      name(lower) &&
+      arg !== lower &&
+      same(parts(atom.body), parts(`${arg} ≠ ⊥ ∧ ∀ ${lower}, ${lower} < ${arg} → ${lower} = ⊥`))
+    )
+  } catch {
+    return false
+  }
+}
+
 export function atomArgument(t: Trace, d: Declaration): Block[] | undefined {
   if (
     !d.conclusion ||
@@ -344,29 +371,12 @@ export function atomArgument(t: Trace, d: Declaration): Block[] | undefined {
     t.provenance?.kind !== "tactic" ||
     t.provenance.target !== "goal" ||
     t.provenance.branches?.length ||
-    d.context.some((s) => /\b(?:notation|infix[lr]?|prefix|postfix|renaming)\b/.test(s)) ||
-    t.before.facts.has("IsAtom") ||
-    ambiguousName(d, "IsAtom") ||
+    !standardAtom(d, t.before.facts) ||
     resolveName(d, "IsCoatom") ||
     ambiguousName(d, "IsCoatom")
   )
     return
   try {
-    const atom = resolveName(d, "IsAtom")
-    if (atom) {
-      const arg = declaration(atom)?.bindings.find((b) => b.explicit)?.name
-      const lower = parts(atom.body)[5]
-      if (
-        atom.namespace ||
-        atom.kind !== "def" ||
-        atom.conclusion !== "Prop" ||
-        !arg ||
-        !name(lower) ||
-        arg === lower ||
-        !same(parts(atom.body), parts(`${arg} ≠ ⊥ ∧ ∀ ${lower}, ${lower} < ${arg} → ${lower} = ⊥`))
-      )
-        return
-    }
     const orders = context(d, t.before.facts)
     if (orders) return argument(t, d.conclusion, orders)
   } catch {

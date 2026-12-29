@@ -396,7 +396,11 @@ function even(d: Declaration): Plan | undefined {
     links,
     probes,
     blocks: [
-      paragraph`Write ${`${n} = 2 * ${m}`} with ${`${m} ∈ ℕ`}. The square bound gives`,
+      paragraph`Write ${`${n} = 2 * ${m}`} with ${`${m} ∈ ℕ`}. Expand the square without commuting the factors:`,
+      display(`${sum} = ${squares} + (${a} * ${b} + ${b} * ${a})`),
+      paragraph`Whether ${`${a} ≤ ${b}`} or ${`${b} ≤ ${a}`}, the rearrangement inequality bounds the mixed products without any sign assumptions:`,
+      display(`${a} * ${b} + ${b} * ${a} ≤ ${a} * ${a} + ${b} * ${b}`),
+      paragraph`Adding ${squares} to both sides and using nonnegativity of squares gives the square bound`,
       display(`0 ≤ ${sum} ≤ 2 * ${squares}`),
       paragraph`Raising nonnegative elements to the power ${m} preserves order. Multiplication by ${"2"} on either side doubles an element, so ${"2"} commutes with ${squares}. Thus`,
       display(

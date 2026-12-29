@@ -17,7 +17,7 @@ import {
   type Statement,
 } from "./declarations.ts"
 import { finiteResult, structuralStatement } from "./equations.ts"
-import { type Part, parts, render } from "./math.ts"
+import { customImage, type Part, parts, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Declaration } from "./source.ts"
 
@@ -774,7 +774,7 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
     // Preserve the specialized metric projection, cone and product-space notation
     // and the existing renderer for local assignments and unsupported clauses.
     const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
-    if (/\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
+    if (customImage(d) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
     // The equations after a universally quantified claim are proof branches,
     // not defining equations. Read only the stated conclusion here.
     const proof =
@@ -796,19 +796,22 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
     if (proof && hover && stmt.content.kind === "claim") {
       const q = stmt.content.conclusion
       const last = stmt.bindings.at(-1)
+      const signature = parts(d.signature)
+      const parameters = signature.slice(0, signature.indexOf(":"))
       if (
         q.kind === "binder" &&
         q.op === "∀" &&
-        !q.variable.type &&
         last?.explicit &&
         last.name === q.variable.name &&
-        !parts(d.signature).some(
-          (p) => typeof p !== "string" && p.args.slice(0, p.args.indexOf(":")).includes(last.name),
-        ) &&
         !last.referenced &&
-        last.type
+        last.type &&
+        !parameters.some((p) => {
+          if (typeof p === "string") return false
+          const colon = p.args.indexOf(":")
+          return (colon < 0 ? p.args : p.args.slice(0, colon)).includes(last.name)
+        })
       ) {
-        q.variable.type = last.type
+        q.variable.type ??= last.type
         stmt.bindings.pop()
       }
     }
