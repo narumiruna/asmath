@@ -77,7 +77,7 @@ type Locate = (offset: number) => Position
 function* topLevel(text: string) {
   let depth = 0
   for (const token of text.matchAll(
-    /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|<;>|[()[\]{}⟨⟩⦃⦄;\n,]|:=?|\b(?:extends|where|let)\b|\|(?=\s[^|\n]*=>)/g,
+    /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|<;>|[()[\]{}⟨⟩⦃⦄;\n,]|:=?|\b(?:extends|where|let)\b|(?<!\S)\|(?=\s[^\n]*=>)/g,
   )) {
     const t = token[0]
     if ("([{⟨⦃".includes(t)) depth++

@@ -31,6 +31,23 @@ test("escaped newlines and quote characters do not hide following commands", () 
   }
 })
 
+test("absolute values before a lambda are not equation clauses", () => {
+  const source = `example (x : ℤ) : |x| = (fun y : ℤ => |y|) x := by rfl
+def f : Nat → Nat | 0 | 1 => 0 | n => n
+theorem surj : Function.Surjective <| id (α := Nat) := fun y => ⟨y, rfl⟩
+def tactic : Tactic
+  | \`(tactic| proof) => pure ()`
+  const [example, equation, surj, tactic] = parseSource(source)
+  assert.equal(example.conclusion, "|x| = (fun y : ℤ => |y|) x")
+  assert.equal(example.body, "by rfl")
+  assert.equal(example.steps[0].text, "rfl")
+  assert.equal(offset(source, example.steps[0].start), source.indexOf("rfl"))
+  assert.equal(equation.conclusion, "Nat → Nat")
+  assert.equal(equation.body, "| 0 | 1 => 0 | n => n")
+  assert.equal(surj.body, "fun y => ⟨y, rfl⟩")
+  assert.equal(tactic.body, "| `(tactic| proof) => pure ()")
+})
+
 test("seven declaration forms, equations and partial statements retain their source boundaries", () => {
   const source = `/- outer /- nested -/ theorem ghost : False -/
 def first := "-- /- 🐈 -/"
