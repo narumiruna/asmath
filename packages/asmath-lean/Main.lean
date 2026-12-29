@@ -15,7 +15,8 @@ private def moduleFor (file : System.FilePath) : IO Name := do
 
 private def checkedSysroot : IO System.FilePath := do
   let root ← findSysroot
-  let result ← IO.Process.output { cmd := (root / "bin" / "lean").toString, args := #["--githash"] }
+  let compiler := (root / "bin" / "lean").addExtension System.FilePath.exeExtension
+  let result ← IO.Process.output { cmd := compiler.toString, args := #["--githash"] }
   unless result.exitCode == 0 && !Lean.githash.isEmpty && result.stdout.trimAscii.toString == Lean.githash do
     throw (IO.userError s!"Use the extractor's Lean toolchain ({Lean.versionString}, {Lean.githash}).")
   return root

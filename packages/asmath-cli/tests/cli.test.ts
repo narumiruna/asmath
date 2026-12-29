@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { after } from "node:test"
 import { fileURLToPath } from "node:url"
+import { extractorPath } from "../../asmath/src/extractor.ts"
 import pkg from "../package.json" with { type: "json" }
 
 const entry = fileURLToPath(new URL(`../${pkg.bin.asmath}`, import.meta.url))
@@ -95,7 +96,7 @@ test("--lean checks the input file before looking for the extractor", async () =
 })
 
 const leanDir = fileURLToPath(new URL("../../asmath-lean/", import.meta.url))
-const hasExtractor = existsSync(join(leanDir, ".lake/build/bin/asmath-order"))
+const hasExtractor = existsSync(extractorPath(leanDir))
 
 test("--lean explains how to build a missing extractor", { skip: hasExtractor }, async () => {
   await writeFile(join(cwd, "Valid.lean"), "theorem valid : True := trivial")

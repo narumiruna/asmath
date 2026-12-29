@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
+import { extractorPath } from "./extractor.ts"
 import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
 import {
   boundProof,
@@ -155,7 +156,7 @@ export function decodeConclusions(json: string): Conclusion[] {
 
 // Both the Lake project and the source must be trusted.
 function run(input: string, project: string, ...args: string[]) {
-  const exe = resolve(import.meta.dirname, "../../asmath-lean/.lake/build/bin/asmath-order")
+  const exe = extractorPath(resolve(import.meta.dirname, "../../asmath-lean"))
   if (!existsSync(exe)) {
     throw Error("Build the Lean extractor first: (cd packages/asmath-lean && lake build)")
   }

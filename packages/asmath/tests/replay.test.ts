@@ -15,6 +15,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test from "node:test"
 import { createDocument, type DocumentState } from "asmath/document"
+import { extractorPath } from "../src/extractor.ts"
 import { LeanClient } from "../src/lean.ts"
 import { type Declaration, parseSource } from "../src/source.ts"
 import {
@@ -166,12 +167,18 @@ test("the extractor pin tracks implementation, Lake inputs and local Lean artifa
   assert.deepEqual(pin(), before)
 })
 
+test("the extractor path matches the executable produced by Lake", () => {
+  const bin = join("project", ".lake", "build", "bin")
+  assert.equal(extractorPath("project", "win32"), join(bin, "asmath-order.exe"))
+  assert.equal(extractorPath("project", "linux"), join(bin, "asmath-order"))
+})
+
 test("the extractor pin detects installation, replacement, edits and removal of the binary", (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "asmath-executable-")))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const digest = () => extractorRuntime(dir).executable
   assert.equal(digest(), null)
-  const exe = join(dir, ".lake/build/bin/asmath-order")
+  const exe = extractorPath(dir)
   mkdirSync(dirname(exe), { recursive: true })
   const bytes = Buffer.alloc((1 << 20) + 1)
   writeFileSync(exe, bytes)
