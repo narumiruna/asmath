@@ -306,7 +306,7 @@ export function parseSource(source: string): Declaration[] {
     const headerSyntax = /^(syntax|macro|elab)$/.test(kind) ? code.split("=>", 1)[0].trim() : ""
     const operator =
       headerSyntax &&
-      (/"[^"]*(?:''|↓∩|≃o|→L)/.test(headerSyntax) || notationNames(headerSyntax).length > 0)
+      (notationOperators(headerSyntax).length > 0 || notationNames(headerSyntax).length > 0)
     const syntax = syntaxCommand.test(kind) || operator
     const entry = operator ? headerSyntax : code.trim()
     if (syntax) for (const rule of notationNames(entry)) remember(rule.name, position(start).line)
@@ -429,6 +429,26 @@ export function parseSource(source: string): Declaration[] {
     })
   }
   return out
+}
+
+// Match whole comparison tokens: a declaration's := is not a use of =.
+export function mathOperators(text: string) {
+  const code = /--|\/-/.test(text) ? maskComments(text).clean : text
+  return (
+    maskLiterals(code).match(
+      /(?<![\p{L}\p{M}\d_'₀-₉])''|↓∩|≃o|→L|<->|->|<=|>=|!=|=>|:=|[<>=≤≥≠∧∨¬→↔∀∃∈∉⊆⊂⊥⊤⊓⊔⨅⨆]/gu,
+    ) ?? []
+  )
+}
+
+export function notationOperators(entry: string) {
+  const ops: string[] = []
+  if (!/\b(?:notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/.test(entry)) return ops
+  for (const token of entry.matchAll(/"([^"]*)"|=>/g)) {
+    if (token[0] === "=>") break
+    ops.push(...mathOperators(token[1]))
+  }
+  return ops
 }
 
 export type Notation = { name: string; value?: string }

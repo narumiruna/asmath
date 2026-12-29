@@ -1,4 +1,10 @@
-import { type Declaration, nameKey, usedAliases } from "./source.ts"
+import {
+  type Declaration,
+  mathOperators,
+  nameKey,
+  notationOperators,
+  usedAliases,
+} from "./source.ts"
 
 const tex = String.raw
 const symbols = new Map(
@@ -434,25 +440,15 @@ function contextOf(binders: Part[]) {
 // These operators have domain-specific renderings. A locally defined
 // notation can have the same operands but a different meaning.
 export function customOperator(d: Declaration, hover?: string | null) {
-  return d.context.some((entry) => {
-    if (!/\b(?:notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/.test(entry)) return false
-    for (const [, literal] of entry.matchAll(/"([^"]+)"/g)) {
-      const operators = literal.match(/''|↓∩|≃o|→L/g)
-      if (!operators) continue
-      const conflict = (s: string) =>
-        operators.some((op) =>
-          op === "''" ? /(?<![\p{L}\p{M}\d_'₀-₉])''/u.test(s) : s.includes(op),
-        )
-      if (
-        conflict(d.code) ||
-        (hover && conflict(hover)) ||
-        d.context.some((s) => /^variables?\s/.test(s) && conflict(s)) ||
-        [...usedAliases(d, hover).rules.values()].some(conflict)
-      )
-        return true
-    }
-    return false
-  })
+  const operators = new Set(d.context.flatMap(notationOperators))
+  if (!operators.size) return false
+  const conflict = (s: string) => mathOperators(s).some((op) => operators.has(op))
+  return (
+    conflict(d.code) ||
+    (!!hover && conflict(hover)) ||
+    d.context.some((s) => /^variables?\s/.test(s) && conflict(s)) ||
+    [...usedAliases(d, hover).rules.values()].some(conflict)
+  )
 }
 
 export function typeset(d: Declaration, hover?: string | null) {

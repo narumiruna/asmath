@@ -113,6 +113,37 @@ example (s : Set Nat) (x : Nat) (h : «IsLUB» s x) : IsLUB s x ∨ «IsLUB» s 
   assert.equal(typeset(d).display, null)
 })
 
+for (const [op, tex] of [
+  ["<", "<"],
+  ["≤", "\\le"],
+]) {
+  test(`a definition using a local ${op} infix is not rendered as ordinary order`, () => {
+    const [, custom, ordinary] = parseSource(`def flipped (a b : Nat) : Prop := b ${op} a
+section
+local infix:50 (priority := high) " ${op} " => flipped
+def custom (a b : Nat) : Prop := a ${op} b
+end
+def ordinary (a b : Nat) : Prop := a ${op} b`)
+    assert.equal(statementBlocks(custom), undefined)
+    assert.equal(typeset(custom).display, null)
+    assert.ok(statementBlocks(ordinary))
+    assert.equal(check(typeset(ordinary).display), `\\text{ordinary}(a, b) := a ${tex} b`)
+  })
+}
+
+test("active scoped syntax for < only blocks declarations that use it", () => {
+  const [custom, unrelated] = parseSource(`namespace Demo
+scoped syntax:50 term:51 " < " term:51 : term
+end Demo
+open scoped Demo
+example (a b : Nat) : a < b := by sorry
+example (a : Nat) : a = a := /- not a < comparison -/ by rfl`)
+  assert.equal(statementBlocks(custom), undefined)
+  assert.equal(typeset(custom).display, null)
+  assert.ok(statementBlocks(unrelated))
+  assert.equal(check(typeset(unrelated).display), "a = a")
+})
+
 for (const op of ["↓∩", "''"]) {
   test(`a local alias using ${op} for addition does not imply a set operation`, () => {
     const [direct, nested, unrelated] = parseSource(`local infixl:80 " ${op} " => Nat.add

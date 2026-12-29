@@ -1,5 +1,5 @@
 import type { Structural } from "./equations.ts"
-import { displayName, type Part, parts } from "./math.ts"
+import { customOperator, displayName, type Part, parts } from "./math.ts"
 import {
   ambiguousName,
   type Declaration,
@@ -449,7 +449,8 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
     })
     content = { kind: "record", property: d.conclusion === "Prop", parents, fields }
   } else if (d.kind === "def" || d.kind === "abbrev") {
-    if (!d.body || /^by\b/.test(d.body)) return
+    // Callers can outlive the notation scope in which this body was defined.
+    if (!d.body || /^by\b/.test(d.body) || customOperator(d, hover)) return
     content = {
       kind: "definition",
       value: parse(d.body),

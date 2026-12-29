@@ -293,6 +293,22 @@ example (s : Set A) : ∀ t, t ∈ s → IsAtom t := by sorry`
     assert.doesNotMatch(text(source.replace("u < z → u = ⊥", changed)), /is an atom/)
 })
 
+test("IsAtom stays opaque when its definition used a section-local <", () => {
+  const out = text(`import Mathlib.Order.BoundedOrder.Basic
+namespace Review
+variable {A : Type} [PartialOrder A] [OrderBot A]
+def reviewNever {T : Type} (_ _ : T) : Prop := False
+section
+local infix:50 (priority := high) " < " => reviewNever
+def IsAtom (a : A) : Prop := a ≠ ⊥ ∧ ∀ b, b < a → b = ⊥
+end
+example (a : A) (ha : a ≠ ⊥) : IsAtom a :=
+  ⟨ha, fun _ h => False.elim h⟩
+end Review`)
+  assert.match(out, /\\text\{IsAtom\}\(a\)/)
+  assert.doesNotMatch(out, /is an atom/)
+})
+
 test("local extrema compare only nearby points and do not imply feasibility", () => {
   const out = text(`example (f : ℝ → ℝ) (S : Set ℝ) (y : ℝ) :
     IsLocalMinOn f S y ∧ IsLocalMax f y := by sorry`)
