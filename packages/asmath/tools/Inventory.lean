@@ -169,7 +169,8 @@ private def inventory (file input : String) : IO Json := do
         guarded := hasItem guards }
   else
     errors := errors.push "Lean did not process the module header"
-  return Json.mkObj [("commands", toJson commands), ("errors", toJson errors), ("imports", toJson imports)]
+  return Json.mkObj [("module", toJson mainModuleName.toString), ("commands", toJson commands),
+    ("errors", toJson errors), ("imports", toJson imports)]
 
 def main (args : List String) : IO Unit := do
   let result ← try

@@ -26,7 +26,12 @@ type Command = Item & {
   failed: boolean
   guarded: boolean
 }
-export type Inventory = { commands: Command[]; errors: string[]; imports: string[] }
+export type Inventory = {
+  module?: string
+  commands: Command[]
+  errors: string[]
+  imports: string[]
+}
 
 export function inventory(input: string, file: string, project?: string): Inventory {
   const args = ["--run", join(import.meta.dirname, "Inventory.lean"), file]

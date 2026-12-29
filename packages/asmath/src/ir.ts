@@ -153,12 +153,13 @@ function position(p: Position) {
   return { line: p.line, character: p.character }
 }
 
-export function decodeFile(json: string, file: string, request: string) {
+export function decodeFile(json: string, file: string, request: string, expectedModule?: string) {
   const data = JSON.parse(json)
   assert.equal(data.schema, 1, "Unsupported IR version")
   assert.equal(data.file, file, "Wrong source file")
   assert.equal(data.request, request, "Stale IR response")
   assert(typeof data.module === "string" && data.module.length > 0)
+  if (expectedModule !== undefined) assert.equal(data.module, expectedModule, "Wrong source module")
   const raw: unknown = data.rows
   assert(Array.isArray(raw))
   const results = conclusions(raw.map((row) => row.conclusion))
@@ -179,13 +180,13 @@ export function decodeFile(json: string, file: string, request: string) {
   }
 }
 
-export function extractFile(input: string, file: string, project: string) {
+export function extractFile(input: string, file: string, project: string, expectedModule?: string) {
   const path = resolve(project, file)
   const request = createHash("sha256").update(input).digest("hex")
   const start = performance.now()
   const json = run(input, project, path, request)
   const received = performance.now()
-  const result = decodeFile(json, path, request)
+  const result = decodeFile(json, path, request, expectedModule)
   return { ...result, request, elapsedMs: received - start, decodeMs: performance.now() - received }
 }
 

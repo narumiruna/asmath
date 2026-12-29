@@ -16,7 +16,10 @@ test("file IR uses the real module for private names and UTF-16 for selections",
   const input = `namespace Demo
 ${prefix}bound (a b : Nat) (h : a ≤ b) : a ≤ b := h
 end Demo`
-  const { module, rows } = extractFile(input, disjoint, project)
+  const independent = inventory(input, disjoint, project)
+  assert.deepEqual(independent.errors, [])
+  assert.equal(independent.module, "Mathlib.Order.Disjoint")
+  const { module, rows } = extractFile(input, disjoint, project, independent.module)
   assert.equal(module, "Mathlib.Order.Disjoint")
   assert.equal(rows.length, 1)
   const [row] = rows
@@ -26,6 +29,10 @@ end Demo`
     start: { line: 1, character: prefix.length },
     end: { line: 1, character: prefix.length + "bound".length },
   })
+  assert.throws(
+    () => extractFile(input, disjoint, project, "Mathlib.Order.Wrong"),
+    /Wrong source module/,
+  )
 })
 
 test("file IR distinguishes namespaces and rechecks edits to an unsaved file", { skip }, () => {

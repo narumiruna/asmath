@@ -57,6 +57,19 @@ test("file IR rejects a different snapshot, schema, invalid position or malforme
     assert.throws(() => decode(patch))
 })
 
+test("file IR rejects a different module even when the private theorem name matches", () => {
+  const expectedModule = "Mathlib.Order.Disjoint"
+  const file = "Mathlib/Order/Disjoint.lean"
+  const privateName = "_private.Mathlib.Order.Disjoint.0.Demo.bound"
+  const rows = [{ ...row, conclusion: { ...row.conclusion, name: privateName } }]
+  const decodeModule = (module: string) => {
+    const json = JSON.stringify({ ...response, file, module, rows })
+    return decodeFile(json, file, response.request, expectedModule)
+  }
+  assert.equal(decodeModule(expectedModule).rows[0].conclusion.name, privateName)
+  assert.throws(() => decodeModule("Other"), /Wrong source module/)
+})
+
 test("theorem alignment keeps the inventory denominator and rejects ambiguous and stale evidence", () => {
   const { rows } = decode()
   const report = alignTheorems([command], rows)

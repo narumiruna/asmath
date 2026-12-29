@@ -147,8 +147,15 @@ function pilot(root: string, paths: string[]) {
       commands = independent.commands
       for (const name of independent.imports ?? []) imports.add(name)
       if (independent.errors.length) throw new Error(independent.errors.join("\n"))
+      const expected = independent.module
+      assert(typeof expected === "string" && expected.length > 0, "Missing inventory module")
       stage = "extract"
-      const { rows, module, request, ...timing } = extractFile(code, path, manifest.project)
+      const { rows, module, request, ...timing } = extractFile(
+        code,
+        path,
+        manifest.project,
+        expected,
+      )
       const start = performance.now()
       const aligned = alignTheorems(commands, rows)
       const renderAndAlignMs = performance.now() - start

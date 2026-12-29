@@ -198,8 +198,9 @@ Optimlib checkout with its imports built. The example was tested at Optimlib
 node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.lean
 ```
 
-The JSON report pairs explicit `theorem` and `lemma` declarations with extractor
-results by source blob, command, full name and UTF-16 selection. Each selection
+The pilot requires the inventory and the extractor to resolve the same module.
+It pairs explicit `theorem` and `lemma` declarations with extractor results
+by source blob, command, full name and UTF-16 selection. Each selection
 must match the parsed theorem name, even inside `open … in` or `set_option … in`.
 Two theorems cannot claim the same identifier. Lean identifies the parent
 structure of each projection so the pilot can list projections separately.
@@ -216,10 +217,12 @@ local run with two Lean threads, the command took 6.9 seconds including the
 independent inventory. It explained one of ten theorems. These results apply
 only to this offline sample, not to live previews.
 
-The underlying `extractFile(input, file, project)` uses the project's module
-identity but elaborates the supplied text, including unsaved edits. Its versioned
-response includes the requested file and input identifier. Without arguments,
-`asmath-order` still reads stdin as `Input.lean` and prints a JSON array.
+The underlying `extractFile(input, file, project, expectedModule?)` uses the
+project's module identity but elaborates the supplied text, including unsaved
+edits. The optional fourth argument checks the returned module against the
+expected name. The versioned response includes the file and input identifier.
+Without arguments, `asmath-order` still reads stdin as `Input.lean` and prints a
+JSON array.
 
 ## Replay trusted Lean sources
 
