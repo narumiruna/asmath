@@ -171,6 +171,8 @@ test("one panel follows the latest unsaved text and ignores late replies and jum
   }
   const edit = await state("checking")
   assert.deepEqual(edit.labels, ["result5"])
+  assert.deepEqual(edit.numbers, [1])
+  assert.equal(edit.changedIndex, 0)
   assert.equal(messages.filter((m) => m.type === "entry").length, 1)
   events.emit("active", second)
   const b = await state("checking")

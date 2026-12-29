@@ -42,13 +42,23 @@ Lean can execute code. Only check files and projects you trust. The [CLI guide](
 
 ## Reading a mathematical article
 
-**Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure` and `class`. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.
+**Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure`, `class`, `inductive`, `class inductive`, `instance` and `opaque`, including individual members of `mutual` blocks. Recognition does not guarantee a translation. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.
 
 For example, [Minimizers.lean](packages/asmath/tests/fixtures/Minimizers.lean) defines the set of feasible points where a function attains its minimum. The theorem says that two such points attain the **same value**, not that they are the same point. The proof compares the values in each direction. The final example uses the nonnegativity of a real square to show that zero minimizes the square function on the real line. To try the file, open a copy in a trusted project with its Mathlib imports built.
 
 Statements do not wait for Lean. After a check, the preview uses the goals, types and selected name information for **that revision** to explain supported arguments. A gap marks an unsupported step, not a Lean error. A failed check, missing trace or incomplete argument does not earn a completion mark. The preview is a rule-based reading aid, not a check of the English translation. Custom syntax, implicit parameters, imported aliases, some record fields and nested tactics can fall back to formulas, source text or a gap. Use **Proof Steps** or **Lean source** where available to see the original context.
 
-The document API adds optional `entry.paragraphs`: ordered blocks of `{ paragraph: (string | { math: string })[] }`, `{ display: string }` or `{ missing: number, character: number }`. A missing block uses a one-based line and a zero-based UTF-16 column. Render paragraphs in place of the legacy statement, not in addition to it. The original `display`, `assumptions` and step positions remain available.
+For a simple inductive type, Paper can describe the constructors and some exhaustive definitions by cases. Supported arguments include finiteness by structural induction, the greatest-lower-bound property of an infimum, and how an order-preserving function acts on a maximum. The explanations require the relevant hypotheses. For instance, monotonicity on a set only applies to two points in that set.
+
+Both previews prioritize the selected, edited and visible cards, with up to four statement requests and two proof requests per snapshot. This changes the request order, not the article order. Each edit still reparses the file. Other cards load in the background. In the browser, selecting a declaration in **Proof Steps** can interrupt a background request. The VS Code webview waits for a free slot.
+
+In a local test, a single `example (u : Nat) : u + 0 = u := by rfl` took about 17 ms to show the changed statement and 483 ms to show the proof (p95, 30 warm edits alternating `u` and `w`). The proof time includes the check delay. The test used headless Chromium 161, Node.js 26.15.1, two Lean threads and a Ryzen 9 7950X3D under WSL2. It measured the browser and the bundled webview with a simulated host, not a native VS Code window or arbitrary library proofs.
+
+The document API exposes optional `state.numbers` (one-based numbers by kind), `state.changedIndex` (zero-based first changed declaration) and `entry.hasProof` (whether to request a proof). Use the latter even when false. After checking, a definition with a proposition as its type can have a proof, while a data-valued example need not have one. Older entries without this field use the theorem, lemma and example rule.
+
+If a proof query rejects, `doc.paper` returns a reason and `queryFailed: true` with no proof blocks. To detect a lost connection or a failed Lean request anywhere in the checked revision, including optional hovers, read `doc.hadQueryFailure` before closing the document.
+
+Use optional `entry.paragraphs` for statements: ordered blocks of `{ paragraph: (string | { math: string })[] }`, `{ display: string }` or `{ missing: number, character: number }`. A missing block uses a one-based line and a zero-based UTF-16 column. Render paragraphs in place of the legacy statement, not in addition to it. The original `display`, `assumptions` and step positions remain available.
 
 ## Human workflow
 
@@ -75,7 +85,7 @@ npm test --workspace pi-asmath
 npm test --workspace vscode-asmath
 ```
 
-The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence` and `Optimlib.Analysis.Descent`. Replace the checkout path if needed:
+The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep` and `OptimlibTest.PreimageTangent`. Replace the checkout path if needed:
 
 ```sh
 asmath_root="$PWD"
@@ -84,7 +94,7 @@ asmath_root="$PWD"
   "$asmath_root/packages/asmath/tests/article.test.ts")
 ```
 
-Check the test output for skips. These tests cover the article above, selected order and optimization results, second-order cone self-duality and projection. Ordinary workspace tests do not require these checkouts.
+Check the test output for skips. These tests cover the article above, selected order and optimization results, structural induction, dotted applications, second-order cone self-duality and projection. Ordinary workspace tests do not require these checkouts.
 
 To add a package:
 
@@ -93,6 +103,37 @@ To add a package:
 3. Run `npm install` at the root and commit the updated `package-lock.json`.
 
 Each package extends [`tsconfig.base.json`](tsconfig.base.json).
+
+## Replay trusted Lean sources
+
+Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `ef7c41c` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.
+
+Run from the AsMath root. Choose a new output directory for each candidate. Explicit file paths are relative to the source repository and restrict the run to a diagnostic sample. Use `--project` only to sample a dependency of that Lake project.
+
+```sh
+replay=packages/asmath/tools/replay.ts
+out=$(mktemp -d)
+node "$replay" ~/src/optimlib "$out/basic" Optimlib/Problem/Basic.lean
+node "$replay" ~/src/optimlib/.lake/packages/mathlib "$out/order" \
+  Mathlib/Order/MinMax.lean --project ~/src/optimlib
+```
+
+For a full inventory, use each clean repository as its own Lake project. Build all required dependencies first. Omit the file list. For example, run two disjoint shards and merge them for each repository:
+
+```sh
+for repo in ~/src/optimlib ~/src/mathlib4; do
+  dir="$out/${repo##*/}"
+  node "$replay" "$repo" "$dir" --shard 1/2
+  node "$replay" "$repo" "$dir" --shard 2/2
+  node "$replay" "$repo" "$dir" --merge
+done
+```
+
+Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts, including Lean query failures, stay under `.pending` for retry. An unsupported translation alone does not trigger a retry. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and AsMath runtime files. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
+
+Each result file records a source path, Lean commands and constants, article rows, and pairing or rendering issues. Inspect both the file and row diagnostics. A shard exit status of zero only means collection succeeded. A merged run exits nonzero for detected gaps, unmatched items or tool errors. Generated declarations and compiler helpers can require manual classification. Even a clean report leaves the articles **unreviewed**: neither rendering nor Lean checking establishes the accuracy of the English.
+
+To compare the historical 221-file survey with newer Git revisions, use `node packages/asmath/tools/reconcile.ts ASSETS OPTIMLIB OPTIMLIB_SHA MATHLIB MATHLIB_SHA`. Supply the original `final0.jsonl`, `final1.jsonl`, `unsupported.json` and `summary.json` in `ASSETS`, the two repository roots and full commit IDs. Both repositories must contain the historical Git objects. The JSON output records candidate matches, not verified fixes.
 
 ## Paper rules
 

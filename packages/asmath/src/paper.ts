@@ -1,3 +1,4 @@
+import { finiteInduction } from "./induction.ts"
 import {
   antisymmetry,
   type Comparison,
@@ -8,9 +9,12 @@ import {
   same,
   unvisited,
 } from "./inference.ts"
+import { infimumProof } from "./infimum.ts"
 import { formula, relation, render } from "./math.ts"
 import { competingPoints, squareMinimum, sublevelWitness } from "./minima.ts"
+import { orderCases } from "./order.ts"
 import rules from "./paper.json" with { type: "json" }
+import { simplification } from "./simplification.ts"
 import type { Declaration } from "./source.ts"
 import type { Goal, Trace } from "./trace.ts"
 
@@ -592,7 +596,14 @@ function finish(p: Passage, t: Trace, d?: Declaration) {
   const template = lookup(rules.finish, tactic)
   if (tactic === "exact") exact(p, t, d)
   else if (template !== undefined) p.template(template, target)
-  else if (/^(?:d?simp|simpa)$/.test(tactic)) {
+  else if (t.provenance?.usingHover) {
+    const explanation = simplification(t)
+    if (!explanation) p.missing(t)
+    else {
+      p.current = undefined
+      p.blocks.push(...explanation)
+    }
+  } else if (/^(?:d?simp|simpa)$/.test(tactic)) {
     if (t.step.text.includes("real_inner_comm") && relation(t.before.target)?.op === "\\iff")
       p.say`The two conditions are equivalent by symmetry of the real inner product.`
     else {
@@ -613,6 +624,33 @@ function finish(p: Passage, t: Trace, d?: Declaration) {
 export function compose(trace: Trace[], d?: Declaration): Block[] {
   const p = new Passage()
   try {
+    const cases = d && (orderCases(trace, d) ?? finiteInduction(trace, d))
+    if (cases) return cases
+    const infimum = d && infimumProof(d, trace)
+    if (infimum?.kind === "empty") {
+      p.say`There are no values of ${math(infimum.f)} to bound on the empty set. Every extended real number is therefore a lower bound. The greatest of these bounds is ${"+\\infty"}, so this is the infimum.`
+      return p.blocks
+    }
+    if (infimum) {
+      const { f, s, x, value } = infimum
+      const bound = `${math(value)}(${math(f)}, ${math(s)})`
+      const fx = `${math(f)}(${math(x)})`
+      if (infimum.kind === "lower") {
+        const a = math(infimum.a)
+        p.say`Suppose ${a + " \\le " + bound}. For every ${math(`${x} ∈ ${s}`)}, the infimum is at most ${fx}. Thus`
+        p.display(`${a} \\le ${bound} \\le ${fx}.`)
+        p.say`Conversely, if ${a + " \\le " + fx} for every ${math(`${x} ∈ ${s}`)}, then ${a} is a lower bound. The infimum is the greatest lower bound in the extended real line, so ${a + " \\le " + bound}.`
+      } else {
+        const y = ["y", "z", "w", "u", "v"].find((name) => ![x, s, f, value].includes(name))!
+        const fy = `${math(f)}(${math(y)})`
+        const feasible = math(`${x} ∈ ${s}`)
+        const other = math(`${y} ∈ ${s}`)
+        p.say`A minimizer must be feasible. Suppose ${feasible} and ${math(x)} minimizes ${math(f)}. Then ${fx + " \\le " + fy} for every ${other}. The inclusion of the reals into the extended reals preserves order, so ${fx} is a lower bound. Feasibility gives the reverse inequality:`
+        p.display(`${fx} \\le ${bound} \\le ${fx}.`)
+        p.say`Conversely, suppose ${feasible} and ${bound + " = " + fx}. For each ${other}, the infimum is at most ${fy}. Thus ${fx + " \\le " + fy} in the extended reals and hence in the reals. This is precisely minimality on ${math(s)}.`
+      }
+      return p.blocks
+    }
     const square = d && squareMinimum(d, trace)
     if (square) {
       const y = math(square.y)

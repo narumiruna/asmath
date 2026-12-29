@@ -10,11 +10,13 @@ import {
   fresh,
   isCondition,
   minimizer,
+  monotonicity,
   nonemptyReceiver,
   refers,
   resolvedDefinition,
   type Statement,
 } from "./declarations.ts"
+import { finiteResult, structuralStatement } from "./equations.ts"
 import { type Part, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Declaration } from "./source.ts"
@@ -41,6 +43,9 @@ function reserveNames(e: Expr, used: Set<string>) {
   switch (e.kind) {
     case "raw":
       e.tokens.forEach(token)
+      break
+    case "singleton":
+      reserveNames(e.element, used)
       break
     case "ref":
       token(e.binding?.name ?? e.receiver?.name ?? e.name)
@@ -75,6 +80,7 @@ function formatter(stmt: Statement) {
   function show(e: Expr, nested = false): string {
     const group = (text: string) => (nested ? `(${text})` : text)
     if (e.kind === "raw") return render(e.grouped ? [{ open: "(", args: e.tokens }] : e.tokens)
+    if (e.kind === "singleton") return tex`\{${show(e.element)}\}`
     if (e.kind === "ref") {
       if (builtin(e, "EReal")) return "\\overline{\\mathbb{R}}"
       if (builtin(e, "Set.univ")) return "\\text{the whole space}"
@@ -184,15 +190,16 @@ const spaces = new Map(
   }),
 )
 type Run = string | { math: string }
-function list(intro: string, items: Run[][]): Block[] {
-  if (!items.length) return []
-  const paragraph: Run[] = [intro]
+function joined(items: Run[][]): Run[] {
+  const paragraph: Run[] = []
   for (const [i, item] of items.entries()) {
     if (i) paragraph.push(i === items.length - 1 ? (i === 1 ? " and " : ", and ") : ", ")
     paragraph.push(...item)
   }
-  paragraph.push(".")
-  return [{ paragraph }]
+  return paragraph
+}
+function list(intro: string, items: Run[][]): Block[] {
+  return items.length ? [{ paragraph: [intro, ...joined(items), "."] }] : []
 }
 function background(stmt: Statement, show: Format) {
   const objects: Run[][] = []
@@ -211,10 +218,18 @@ function background(stmt: Statement, show: Format) {
       objects.push([math(`${symbol(b.name)} := ${show(type)}`)])
       continue
     }
-    if (b.instance || isCondition(type)) {
-      const parameter = b.explicit && stmt.content.kind === "definition"
+    const order = monotonicity(type)
+    if (b.instance || order || isCondition(type)) {
+      const parameter =
+        b.explicit && (stmt.content.kind === "definition" || stmt.content.kind === "equations")
       if (b.name && !b.instance && (b.referenced || parameter))
         objects.push([math(symbol(b.name)), " be a proof of ", math(show(type))])
+      else if (order)
+        conditions.push([
+          math(show(order.fn)),
+          order.increasing ? " is nondecreasing on " : " is nonincreasing on ",
+          math(show(order.domain)),
+        ])
       else conditions.push([math(show(type))])
       continue
     }
@@ -383,7 +398,112 @@ function record(stmt: Statement, show: Format): Block[] {
   return blocks.length > 1 ? blocks : []
 }
 
+function applied(name: string, args: string[]) {
+  return symbol(name) + (args.length ? `(${args.join(", ")})` : "")
+}
+
+function structural(stmt: Statement, show: Format): Block[] {
+  const { content, source } = stmt
+  const blocks: Block[] = []
+  const names = (bindings: Binding[]) => bindings.map((b) => symbol(b.name))
+  if (content.kind === "inductive") {
+    const type = applied(source.name, names(content.parameters))
+    blocks.push(paragraph`The elements of ${type} are built inductively as follows.`)
+    function recursive({ type }: { type: Expr }) {
+      const head = type.kind === "apply" ? type.head : type
+      return head.kind === "ref" && head.definition === source
+    }
+    const tree = content.constructors.some((c) => c.fields.some(recursive))
+    for (const { name, fields } of content.constructors) {
+      const form = applied(name, names(fields))
+      const children: string[] = []
+      const data: Run[][] = []
+      for (const field of fields) {
+        if (recursive(field)) children.push(symbol(field.name))
+        else data.push([math(typed(symbol(field.name), field.type, show))])
+      }
+      if (children.length)
+        data.push([
+          children.length === 1 ? "subtree " : "subtrees ",
+          ...joined(children.map((s) => [math(s)])),
+        ])
+      const intro = !tree
+        ? "One form is "
+        : children.length
+          ? "An internal node can be "
+          : "A leaf can be "
+      const line: Run[] = [intro, math(form)]
+      if (data.length) line.push(", with ", ...joined(data))
+      blocks.push({ paragraph: [...line, "."] })
+    }
+    return blocks
+  }
+  if (content.kind !== "equations") return []
+  const used = new Set(stmt.bindings.map((b) => b.name)).add(source.name)
+  const input = symbol(
+    fresh("t", new Set([...used, ...content.cases.flatMap((c) => c.args.map((arg) => arg.name))])),
+  )
+  const lhs = applied(source.name, [...names(stmt.bindings.filter((b) => b.explicit)), input])
+  const result = content.result
+  const predicate = builtin(result, "Prop")
+  const domain = `${input} : ${show(content.domain)}`
+  blocks.push(
+    predicate
+      ? paragraph`For ${domain}, define the condition ${lhs} by cases.`
+      : paragraph`For ${domain}, define ${typed(lhs, result, show)} by cases.`,
+  )
+  for (const { constructor: ctor, args, value } of content.cases) {
+    // Supply readable names for ignored fields without capturing an actual argument.
+    const taken = new Set([...used, ...args.map((b) => b.name)])
+    const form = applied(
+      ctor.name,
+      args.map((b, i) => {
+        const name = b.name || fresh(ctor.fields[i].name, taken)
+        taken.add(name)
+        return symbol(name)
+      }),
+    )
+    if (predicate) {
+      if (builtin(value, "True")) blocks.push(paragraph`At ${form}, the condition always holds.`)
+      else if (builtin(value, "False"))
+        blocks.push(paragraph`At ${form}, the condition never holds.`)
+      else {
+        function requirements(v: Expr): Run[][] {
+          if (v.kind === "binary" && v.op === "∧")
+            return [...requirements(v.left), ...requirements(v.right)]
+          if (v.kind === "binder" && v.op === "∀")
+            return [[math(show(v.body)), " for every ", math(quantified(v.variable, show))]]
+          return [[math(show(v))]]
+        }
+        blocks.push({
+          paragraph: [
+            "At ",
+            math(form),
+            ", the condition holds exactly when ",
+            ...joined(requirements(value)),
+            ".",
+          ],
+        })
+      }
+    } else if (builtin(value, "∅")) blocks.push(paragraph`At ${form}, the set is empty.`)
+    else if (value.kind === "singleton")
+      blocks.push(paragraph`At ${form}, the set is the singleton ${show(value)}.`)
+    else if (value.kind === "binary" && value.op === "∪")
+      blocks.push(
+        paragraph`At ${form}, take the union of ${show(value.left)} and ${show(value.right)}.`,
+      )
+    else if (value.kind === "binary" && value.op === "∩")
+      blocks.push(
+        paragraph`At ${form}, take the intersection of ${show(value.left)} and ${show(value.right)}.`,
+      )
+    else blocks.push(paragraph`At ${form}, take ${show(value)}.`)
+  }
+  return blocks
+}
+
 function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
+  const finite = finiteResult(stmt)
+  if (finite) return [paragraph`The set ${show(finite)} is finite.`]
   const example = exampleFunction(stmt)
   if (example) {
     const { fn, name } = example
@@ -408,11 +528,10 @@ function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
 export function statementBlocks(d: Declaration, hover?: string | null): Block[] | undefined {
   try {
     // Preserve the specialized metric projection, cone and product-space notation
-    // and the existing renderer for local assignments and equation clauses.
-    const text = `${d.signature} ${["def", "abbrev"].includes(d.kind) ? d.body : ""}`
-    if (/\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text) || /^\s*\|/.test(d.body))
-      return
-    const stmt = declaration(d, hover)
+    // and the existing renderer for local assignments and unsupported clauses.
+    const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
+    if (/\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
+    const stmt = /^\s*\|/.test(d.body) ? structuralStatement(d, hover) : declaration(d, hover)
     if (!stmt) return
     if (
       stmt.bindings.some(
@@ -428,7 +547,9 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
         ? definition(stmt, show)
         : stmt.content.kind === "record"
           ? record(stmt, show)
-          : claim(stmt, show, stmt.content.conclusion)
+          : stmt.content.kind === "claim"
+            ? claim(stmt, show, stmt.content.conclusion)
+            : structural(stmt, show)
     if (body.length) return [...background(stmt, show), ...body]
   } catch {
     return

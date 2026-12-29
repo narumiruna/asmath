@@ -64,6 +64,8 @@ export function createPreviewPanel(api: typeof vscode, extension: vscode.Uri) {
       cursor: session?.declarationAt(line) ?? -1,
       name: state?.name ?? "",
       labels: state?.labels ?? [],
+      numbers: state?.numbers,
+      changedIndex: state?.changedIndex,
       diagnostics: state?.diagnostics ?? [],
       status: state?.status ?? (selectionError ? "unavailable" : "idle"),
       error: state?.error ?? selectionError,

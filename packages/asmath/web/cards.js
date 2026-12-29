@@ -6,6 +6,10 @@ const kinds = new Map(
     abbrev: "Abbreviation",
     structure: "Structure",
     class: "Class",
+    inductive: "Inductive type",
+    "class inductive": "Inductive class",
+    instance: "Instance",
+    opaque: "Opaque declaration",
     example: "Example",
     axiom: "Axiom",
     expr: "Expression",
@@ -86,6 +90,8 @@ function paperBody(entry) {
     view.append(note)
   }
   view.append(statement(entry))
+  if (entry.hasProof !== undefined)
+    view.append(el("p", "No statement translation is available.", "hint"))
   return view
 }
 
@@ -161,8 +167,8 @@ export function renderCard(card, entry, number, hint, showSteps, expanded = card
   } else {
     card.replaceChildren(title, body, source)
   }
-  const hasProof = ["theorem", "lemma", "example"].includes(entry.kind)
-  if (hasProof || entry.steps.length) {
+  const hasProof = entry.hasProof ?? ["theorem", "lemma", "example"].includes(entry.kind)
+  if (hasProof || entry.steps.length || (entry.kind === "example" && entry.body)) {
     const jump = el("button", "Steps →", "show-steps")
     jump.onclick = () => showSteps(0)
     actions.append(jump)
@@ -213,8 +219,119 @@ export function renderManuscript(section, entry, { blocks, reason }, showSteps) 
   section.replaceChildren(el("b", "Proof."))
   renderBlocks(section, blocks, entry, showSteps)
   // Check the whole paper body, including the declaration, for gaps or fallback markup.
+  const statementReady = entry.hasProof === undefined || entry.paragraphs?.length
   if (reason) section.append(el("p", reason, "hint"))
-  else if (!(section.parentElement ?? section).querySelector(".gap, code, pre")) {
+  else if (statementReady && !(section.parentElement ?? section).querySelector(".gap, code, pre")) {
     section.append(el("span", "□", "qed"))
+  }
+}
+
+// One queue per snapshot. Keep DOM order fixed, but refill each free slot independently.
+export function cardQueue(main, cards, state, request, render) {
+  const unread = new Set(state.labels.keys())
+  const maxReads = 4
+  const reading = new Map()
+  const proofs = new Set()
+  const tracing = new Set()
+  const kinds = []
+  const counts = new Map()
+  let numbered = 0
+  let cursor = state.cursor
+  let visible = []
+  const resize = new ResizeObserver(viewport)
+
+  function stop() {
+    main.removeEventListener("scroll", viewport)
+    resize.disconnect()
+    for (const controller of reading.values()) controller?.abort?.()
+    reading.clear()
+    tracing.clear()
+    unread.clear()
+    proofs.clear()
+  }
+
+  function load() {
+    const priority = [cursor, state.changedIndex, ...visible]
+    const next = (pending) => priority.find((i) => pending.has(i)) ?? pending.values().next().value
+    while (tracing.size < 2 && proofs.size) {
+      // Keep one slot free if the most important statement is still in flight.
+      const first = priority.find((i) => reading.has(i) || proofs.has(i))
+      if (tracing.size && reading.has(first)) break
+      const index = next(proofs)
+      proofs.delete(index)
+      tracing.add(index)
+      request("paper", index)
+    }
+    while (reading.size < maxReads && unread.size) {
+      const index = next(unread)
+      unread.delete(index)
+      reading.set(index, request("entry", index))
+    }
+    if (!reading.size && !tracing.size) stop()
+  }
+
+  // Cards are stacked in source order. Avoid forcing layout on each reply.
+  function viewport() {
+    const { top, bottom } = main.getBoundingClientRect()
+    const list = cards.children
+    let lo = 0
+    let hi = list.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (list[mid].getBoundingClientRect().bottom <= top) lo = mid + 1
+      else hi = mid
+    }
+    visible = []
+    for (let i = lo; i < list.length && list[i].getBoundingClientRect().top < bottom; i++)
+      visible.push(i)
+    load()
+  }
+
+  main.addEventListener("scroll", viewport)
+  resize.observe(main)
+  resize.observe(cards)
+  viewport()
+  return {
+    stop,
+    focus(index) {
+      cursor = index
+      // Only browser fetches can yield a slot. Keep edits and visible cards first.
+      if (unread.has(index) && reading.size === maxReads) {
+        const candidates = [...reading].filter(
+          ([i, controller]) => controller?.abort && i !== state.changedIndex,
+        )
+        const background = candidates.findLast(([i]) => !visible.includes(i)) ?? candidates.at(-1)
+        if (background) {
+          const [other, controller] = background
+          controller.abort()
+          reading.delete(other)
+          unread.add(other)
+        }
+      }
+      load()
+    },
+    entry(index, item) {
+      if (!reading.delete(index)) return
+      const section = render(index, item, state.numbers?.[index])
+      // Older snapshots lack numbers. Fill headings once their predecessors arrive.
+      if (!state.numbers) {
+        kinds[index] = item?.kind ?? null
+        while (kinds[numbered] !== undefined) {
+          const kind = kinds[numbered]
+          const title = cards.children[numbered++].querySelector("h2")
+          if (!title) continue
+          const number = (counts.get(kind) ?? 0) + 1
+          counts.set(kind, number)
+          title.textContent += ` ${number}`
+        }
+      }
+      if (section && state.status === "checked") proofs.add(index)
+      load()
+    },
+    paper(index) {
+      if (!tracing.delete(index)) return false
+      load()
+      return true
+    },
   }
 }

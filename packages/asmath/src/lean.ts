@@ -17,6 +17,7 @@ type Snapshot = {
   version: number
   diagnostics: Diagnostic[]
   checked: boolean
+  queryFailed?: boolean
   requests: Map<string, Promise<unknown>>
 }
 
@@ -124,6 +125,11 @@ export class LeanClient {
     await rpc.sendRequest("textDocument/waitForDiagnostics", textDocument)
   }
 
+  // A timeout closes the client and clears the snapshot before the query rejects.
+  get hadQueryFailure() {
+    return this.closed || this.current?.queryFailed === true
+  }
+
   private async query<T>(method: string, position: Position, version: number): Promise<T | null> {
     const doc = this.current
     if (!doc?.checked || doc.version !== version) return null
@@ -151,6 +157,7 @@ export class LeanClient {
     } catch (error) {
       if (requests.get(key) === pending) requests.delete(key)
       if (doc !== this.current) return null
+      doc.queryFailed = true
       throw error
     }
   }
@@ -173,12 +180,17 @@ export class LeanClient {
     return result
   }
 
+  // The same cursor may describe an identifier, its receiver, or the whole
+  // application. Proof evidence needs Lean's range as well as the markdown.
+  hoverInfo(position: Position, version: number) {
+    return this.query<{
+      contents: { value: string }
+      range?: { start: Position; end: Position }
+    }>("textDocument/hover", position, version)
+  }
+
   async hover(position: Position, version: number): Promise<string | null> {
-    const result = await this.query<{ contents: { value: string } }>(
-      "textDocument/hover",
-      position,
-      version,
-    )
+    const result = await this.hoverInfo(position, version)
     return result?.contents.value ?? null
   }
 
