@@ -57,16 +57,19 @@ export type Scope = {
   free: Set<string>
   used: Set<Binding>
   opaque: Set<Binding>
-  notationLiterals?: Set<string>
+  aliases: Map<string, Binding | null>
 }
 const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
 const quantifiers = new Set(["∀", "forall", "∃", "∃!", "⨅", "⨆", "fun"])
 const relations = new Set(["=", "≠", "∈", "∉", "⊆", "⊂", "≤", "≥", "<", ">", "<=", ">="])
 
-function mention(scope: Scope, name: string) {
+function mention(scope: Scope, spelling: string) {
+  const name = nameKey(spelling)
   const base = name.split(".")[0]
   scope.reserved.add(base)
-  const binding = scope.names.get(name) ?? scope.names.get(base)
+  // «K» and K refer to the same identifier, but only K can be a notation token.
+  const alias = scope.aliases.get(spelling)
+  const binding = alias === undefined ? (scope.names.get(name) ?? scope.names.get(base)) : alias
   if (binding) {
     binding.referenced = true
     scope.used.add(binding)
@@ -76,9 +79,9 @@ function mention(scope: Scope, name: string) {
 
 function reference(scope: Scope, spelling: string): Reference {
   const name = nameKey(spelling)
-  const base = mention(scope, name)
+  const base = mention(scope, spelling)
+  if (base === null) return { kind: "ref", name, ambiguous: true }
   if (base?.name === name) return { kind: "ref", name, binding: base }
-  if (scope.notationLiterals?.has(name)) return { kind: "ref", name, ambiguous: true }
   return {
     kind: "ref",
     name,
@@ -101,7 +104,7 @@ function raw(tokens: Part[], scope: Scope): Expr {
   for (const p of tokens) {
     if (typeof p !== "string") raw(p.args, scope)
     else {
-      const dependency = mention(scope, nameKey(p))
+      const dependency = mention(scope, p)
       if (dependency) scope.opaque.add(dependency)
     }
   }
@@ -266,15 +269,14 @@ export function isCondition(e?: Expr): boolean {
 }
 
 function containsName(tokens: Part[], name: string): boolean {
-  return tokens.some((p) =>
-    typeof p === "string" ? nameKey(p) === name : containsName(p.args, name),
-  )
+  return tokens.some((p) => (typeof p === "string" ? p === name : containsName(p.args, name)))
 }
 
 export function context(d: Declaration, hover?: string | null) {
   const scope: Scope = {
     source: d,
     names: new Map(),
+    aliases: new Map(),
     reserved: new Set(),
     free: new Set(),
     used: new Set(),
@@ -309,7 +311,8 @@ export function context(d: Declaration, hover?: string | null) {
       const previous = scope.names.get(name)
       dependencies.set(binding, !type && previous ? (dependencies.get(previous) ?? used) : used)
       if (instance) instances.set(binding, instanceKey(p.args.slice(colon + 1)))
-      if (name) scope.names.set(name, binding)
+      if (binding.notation) scope.aliases.set(name, binding)
+      else if (name) scope.names.set(name, binding)
       if (local) scope.used.add(binding)
     }
   }
@@ -325,10 +328,7 @@ export function context(d: Declaration, hover?: string | null) {
   const aliases = notations(d.context)
   function addNotation({ name, value }: Notation) {
     if (value) add({ open: "notation", args: [name, ":", ...parts(value)] }, false)
-    else {
-      scope.notationLiterals ??= new Set()
-      scope.notationLiterals.add(name)
-    }
+    else scope.aliases.set(name, null)
   }
   if (colon >= local.length) {
     // Hover can print a local abbreviation inside an inferred binder. Bind it
@@ -388,7 +388,8 @@ export function context(d: Declaration, hover?: string | null) {
       for (const { binding } of content.fields) if (binding) visible.push(binding)
     const names = new Set([...scope.reserved, ...visible.map((b) => b.name)])
     for (const b of visible) {
-      if (!b.name || (scope.names.get(b.name) === b && !scope.free.has(b.name))) continue
+      const current = b.notation ? !scope.names.has(b.name) : scope.names.get(b.name) === b
+      if (!b.name || (current && !scope.free.has(b.name))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
       b.name = fresh(b.name, names)
       names.add(b.name)

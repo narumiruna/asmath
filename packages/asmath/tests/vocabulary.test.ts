@@ -103,6 +103,35 @@ open scoped Demo`,
   }
 })
 
+test("a visible identifier prefix shadows the boundedness predicate", () => {
+  const bounds = "import Mathlib.Order.Bounds.Basic"
+  const signature = "(s : Set ℕ) (h : BddBelow s) : BddAbove s"
+  assert.match(text(`${bounds}\nexample (s : Set ℕ) : BddAbove s := by sorry`), /bounded above/)
+  for (const notation of [
+    'local prefix:100 "BddAbove " => BddBelow',
+    'local macro "BddAbove " s:term : term => `(BddBelow $s)',
+  ]) {
+    const prefix = `${bounds}\n${notation}`
+    assert.doesNotMatch(text(`${prefix}\nexample ${signature} := h`), /bounded above/)
+    assert.doesNotMatch(
+      text(`${prefix}\ntheorem demo ${signature} := h`, `\`\`\`lean\ndemo ${signature}\n\`\`\``),
+      /bounded above/,
+    )
+  }
+})
+
+test("quoted identifiers bypass notation but still refer to local parameters", () => {
+  const bounds = "import Mathlib.Order.Bounds.Basic"
+  const alias = `${bounds}\nlocal notation:max "IsLUB" => IsGLB`
+  const signature = "(s : Set ℕ) (a : ℕ) (h : «IsLUB» s a) : «IsLUB» s a := h"
+  const local = text(`${alias}\nexample («IsLUB» : Set ℕ → ℕ → Prop) ${signature}`)
+  assert.match(local, /\\text\{IsLUB\}\(s, a\)/)
+  assert.doesNotMatch(local, /least upper bound|IsGLB/)
+  const out = text(`${alias}\nexample ${signature}`)
+  assert.match(out, /least upper bound.*\n.*least upper bound/)
+  assert.doesNotMatch(out, /IsGLB|greatest lower bound/)
+})
+
 test("simple notation keeps its expansion and section parameter", () => {
   const source = `variable (n : ℕ)
 local notation "X" => EuclideanSpace ℝ (Fin n)

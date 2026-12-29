@@ -276,10 +276,11 @@ export function parseSource(source: string): Declaration[] {
     const end = commands[i + 1]?.index ?? clean.length
     const code = clean.slice(start, end).trimEnd()
     let rest = code.slice(match[0].length).trimStart()
-    // Retain just the syntax header of a macro that can redefine a
-    // mathematical operator. Never include its implementation in every entry.
+    // Retain syntax that can shadow a mathematical name or operator, not its implementation.
     const headerSyntax = /^(syntax|macro|elab)$/.test(kind) ? code.split("=>", 1)[0].trim() : ""
-    const operator = /"[^"]*(?:''|↓∩|≃o|→L)/.test(headerSyntax)
+    const operator =
+      headerSyntax &&
+      (/"[^"]*(?:''|↓∩|≃o|→L)/.test(headerSyntax) || notationNames(headerSyntax).length > 0)
     const syntax = syntaxCommand.test(kind) || operator
     const entry = operator ? headerSyntax : code.trim()
     if ((contextual.test(kind) || operator) && /\s+in$/.test(code)) {
@@ -389,12 +390,16 @@ export type Notation = { name: string; value?: string }
 
 function notationNames(entry: string): Notation[] {
   const identifier = /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u
-  const command = entry.match(/^\s*(?:(?:local|scoped)\s+)?notation\b/)
+  const command = entry.match(
+    /^\s*(?:@\[[^\]]*\]\s*)*(?:(?:local|scoped|public|private)\s+)*(notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/,
+  )
   if (!command) return []
   const body = entry.slice(command[0].length)
-  const alias = body.match(
-    /^\s*(?::\s*\w+\s*)?(?:\(\s*(?:name|priority)\s*:=\s*[^)]*\)\s*)*"([^"]+)"\s*=>\s*(.+)$/s,
-  )
+  const alias =
+    command[1] === "notation" &&
+    body.match(
+      /^\s*(?::\s*\w+\s*)?(?:\(\s*(?:name|priority)\s*:=\s*[^)]*\)\s*)*"([^"]+)"\s*=>\s*(.+)$/s,
+    )
   if (alias && identifier.test(alias[1].trim()))
     return [{ name: nameKey(alias[1].trim()), value: alias[2] }]
   // Pattern literals shadow names too, but their arguments are not section variables.
@@ -426,6 +431,31 @@ export function notations(context: string[]) {
     }
   }
   return entries
+}
+
+// Only unquoted tokens expand. Follow aliases used by other expansions too.
+export function usedAliases(d: Declaration, hover?: string | null) {
+  const rules = new Map<string, string>()
+  for (const group of notations(d.context).values())
+    for (const { name, value } of group) if (value) rules.set(name, value)
+  if (!rules.size) return { rules, collision: false }
+  const used = new Set<string>()
+  const quoted = new Set<string>()
+  function collect(text: string) {
+    const plain = text.replace(literal, (token) => {
+      if (token.startsWith("«")) quoted.add(nameKey(token))
+      return " "
+    })
+    for (const token of plain.match(/[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*/gu) ?? [])
+      if (rules.has(token)) used.add(token)
+  }
+  collect(d.signature)
+  collect(d.body)
+  if (hover) collect(leanBlock(hover) ?? "")
+  for (const entry of d.context) if (/^variables?\s/.test(entry)) collect(entry)
+  for (const name of used) collect(rules.get(name) ?? "")
+  for (const name of rules.keys()) if (!used.has(name)) rules.delete(name)
+  return { rules, collision: [...quoted].some((name) => used.has(name)) }
 }
 
 type OpenScopes = Map<string, "scoped" | "full">

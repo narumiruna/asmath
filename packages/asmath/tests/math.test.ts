@@ -77,6 +77,39 @@ example (s : Set Nat) (x : Nat) (h : IsGLB s x) : IsLUB s x := h`)
   assert.doesNotMatch(typeset(d).assumptions.join(" "), /:=/)
 })
 
+test("a quoted identifier does not activate a same-named notation alias", () => {
+  const [d] = parseSource(`local notation "IsLUB" => IsGLB
+example (s : Set Nat) (x : Nat) : «IsLUB» s x := by sorry`)
+  assert.doesNotMatch(typeset(d).assumptions.join(" "), /IsLUB.*:=.*IsGLB/)
+})
+
+test("a notation token and a quoted identifier remain distinct in one claim", () => {
+  const [d] = parseSource(`local notation:max "IsLUB" => IsGLB
+example (s : Set Nat) (x : Nat) (h : «IsLUB» s x) : IsLUB s x ∨ «IsLUB» s x := Or.inr h`)
+  const blocks = JSON.stringify(statementBlocks(d))
+  assert.match(blocks, /IsLUB'.*:=.*IsGLB/)
+  assert.match(blocks, /IsLUB'.*lor.*least upper bound/)
+  assert.equal(typeset(d).display, null)
+})
+
+for (const op of ["↓∩", "''"]) {
+  test(`a local alias using ${op} for addition does not imply a set operation`, () => {
+    const [direct, nested, unrelated] = parseSource(`local infixl:80 " ${op} " => Nat.add
+variable (a b : Nat)
+local notation "K" => a ${op} b
+local notation "Q" => K
+example : K = a + b := by rfl
+example : Q = a + b := by rfl
+example : a = a := by rfl`)
+    for (const d of [direct, nested]) {
+      assert.equal(typeset(d).display, null)
+      assert.equal(statementBlocks(d), undefined)
+    }
+    assert.equal(typeset(unrelated).display, "a = a")
+    assert.ok(statementBlocks(unrelated))
+  })
+}
+
 test("a local infix does not match a prime suffix on an identifier", () => {
   const [d] = parseSource(`local infixl:80 " '' " => Nat.add
 example (f'' : Nat → Nat) (s : Nat) : f'' s = f'' s := by rfl`)

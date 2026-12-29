@@ -774,7 +774,8 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
     // Preserve the specialized metric projection, cone and product-space notation
     // and the existing renderer for local assignments and unsupported clauses.
     const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
-    if (customOperator(d) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
+    if (customOperator(d, hover) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text))
+      return
     // The equations after a universally quantified claim are proof branches,
     // not defining equations. Read only the stated conclusion here.
     const proof =

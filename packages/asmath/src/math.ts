@@ -1,4 +1,4 @@
-import { type Declaration, notations } from "./source.ts"
+import { type Declaration, usedAliases } from "./source.ts"
 
 const tex = String.raw
 const symbols = new Map(
@@ -426,7 +426,7 @@ function contextOf(binders: Part[]) {
 
 // These operators have domain-specific renderings. A locally defined
 // notation can have the same operands but a different meaning.
-export function customOperator(d: Declaration) {
+export function customOperator(d: Declaration, hover?: string | null) {
   return d.context.some((entry) => {
     if (!/\b(?:notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/.test(entry)) return false
     for (const [, literal] of entry.matchAll(/"([^"]+)"/g)) {
@@ -436,7 +436,12 @@ export function customOperator(d: Declaration) {
         operators.some((op) =>
           op === "''" ? /(?<![\p{L}\p{M}\d_'₀-₉])''/u.test(s) : s.includes(op),
         )
-      if (conflict(d.code) || d.context.some((s) => /^variables?\s/.test(s) && conflict(s)))
+      if (
+        conflict(d.code) ||
+        (hover && conflict(hover)) ||
+        d.context.some((s) => /^variables?\s/.test(s) && conflict(s)) ||
+        [...usedAliases(d, hover).rules.values()].some(conflict)
+      )
         return true
     }
     return false
@@ -445,7 +450,9 @@ export function customOperator(d: Declaration) {
 
 export function typeset(d: Declaration, hover?: string | null) {
   const assumptions: string[] = []
-  if (customOperator(d)) return { assumptions, display: null }
+  // The legacy renderer cannot rename an alias to distinguish it from «the same name».
+  const aliases = usedAliases(d, hover)
+  if (aliases.collision || customOperator(d, hover)) return { assumptions, display: null }
   const definition = ["def", "def_wanted", "abbrev"].includes(d.kind)
   try {
     const lets: string[] = []
@@ -460,9 +467,8 @@ export function typeset(d: Declaration, hover?: string | null) {
     const ctx = contextOf(binders(d, header, hover))
     const params = ctx.params
     assumptions.push(...ctx.assumptions)
-    for (const rules of notations(d.context).values())
-      for (const { name, value } of rules)
-        if (value) assumptions.push(`${identifier(name)} := ${render(parts(value))}`)
+    for (const [name, value] of aliases.rules)
+      assumptions.push(`${identifier(name)} := ${render(parts(value))}`)
     const target = colon < 0 && d.kind !== "expr" ? [] : signature.slice(colon + 1)
     let display = statement(target)
     if (definition) {
