@@ -129,9 +129,46 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
   const generated = alignTheorems([structure], rows)
   assert.deepEqual(generated, { issues: [], theorems: [], other: rows, unlocated: [] })
   assert.ok(alignTheorems([structure], []).issues.some((issue) => issue.includes(name)))
-  for (const projectionOf of [undefined, "M"]) {
-    const wrong = { ...structure, declarations: [parent, { ...field, projectionOf }] }
+  for (const patch of [
+    { projectionOf: undefined },
+    { projectionOf: "M" },
+    { auxiliary: true },
+    { sorry: true },
+    { proof: null },
+  ]) {
+    const wrong = { ...structure, declarations: [parent, { ...field, ...patch }] }
     assert.ok(alignTheorems([wrong], rows).issues.some((issue) => issue.includes(name)))
+  }
+  const draft = { ...structure, declarations: [{ ...parent, sorry: true }, field] }
+  assert.ok(alignTheorems([draft], rows).issues.some((issue) => issue.includes(name)))
+  for (const patch of [{ guarded: true }, { failed: true }, { sorry: true }]) {
+    const wrong = { ...structure, ...patch }
+    assert.ok(alignTheorems([wrong], rows).issues.some((issue) => issue.includes(name)))
+  }
+})
+
+test("theorem alignment rejects missing or null status flags even with matching IR", () => {
+  const { rows } = decode()
+  const check = (label: string, commandFlags = {}, declarationFlags = {}) => {
+    const declarations = [{ ...command.declarations[0], ...declarationFlags }]
+    // The JSON round trip omits undefined flags but preserves nulls.
+    const input = JSON.stringify({ ...command, ...commandFlags, declarations })
+    const { theorems, issues } = alignTheorems([JSON.parse(input)], rows)
+    assert.ok(
+      theorems.every((t) => !("ir" in t)),
+      label,
+    )
+    assert.ok(
+      issues.some((issue) => issue.includes(name)),
+      label,
+    )
+  }
+  check("both sorry flags missing", { sorry: undefined }, { sorry: undefined })
+  for (const value of [undefined, null]) {
+    for (const key of ["sorry", "failed", "guarded"])
+      check(`command.${key} = ${value}`, { [key]: value })
+    for (const key of ["sorry", "auxiliary", "proof"])
+      check(`declaration.${key} = ${value}`, {}, { [key]: value })
   }
 })
 

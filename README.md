@@ -210,8 +210,10 @@ records theorem constants without a source selection, including results that
 the compiler generates. They do not count as source theorems. If the pilot
 cannot match the parsed declaration name to one checked constant, it reports
 the missing selection as an issue. It also flags missing declaration syntax
-and selections outside the declaration body.
-Tool and alignment errors give a nonzero exit status.
+and selections outside the declaration body. The inventory must confirm that
+each matched theorem or projection is a proof and that its source is complete.
+Missing status flags are errors. Tool and alignment errors give a nonzero exit
+status.
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the command took 6.9 seconds including the
 independent inventory. It explained one of ten theorems. These results apply

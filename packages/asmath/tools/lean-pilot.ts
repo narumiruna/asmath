@@ -20,6 +20,17 @@ function location({ start }: Range) {
   return `${start.line}:${start.character}`
 }
 
+function checkedTheorem(cmd: Command, c: Command["declarations"][number]) {
+  return (
+    cmd.sorry === false &&
+    cmd.failed === false &&
+    cmd.guarded === false &&
+    c.auxiliary === false &&
+    c.sorry === false &&
+    c.proof === true
+  )
+}
+
 // A structure and its constructor can share a selection. Only the inductive
 // declaration owns the fields, and Lean supplies the projection's parent.
 function outerDeclaration(cmd: Command, syntax: Command["items"]) {
@@ -32,7 +43,7 @@ function outerDeclaration(cmd: Command, syntax: Command["items"]) {
   const kind = item.kind === "lemma" ? "Lean.Parser.Command.theorem" : item.kind
   const owners = cmd.declarations.filter(
     (c) =>
-      !c.auxiliary &&
+      c.auxiliary === false &&
       c.projectionOf === undefined &&
       isDeepStrictEqual(c.selection, identifier) &&
       (structure ? c.kind === "inductive" : kind === `Lean.Parser.Command.${c.kind}`),
@@ -78,6 +89,8 @@ export function alignTheorems(commands: Command[], rows: Rows) {
           selections.get(location(range))?.length !== 1
         ) {
           issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
+        } else if (!checkedTheorem(cmd, c) || outer.owner.sorry !== false) {
+          issues.push(`${commandIndex}/${c.name}: incomplete or unchecked projection`)
         } else if (!byName.has(c.name)) {
           issues.push(`${commandIndex}/${c.name}: missing projection output`)
         }
@@ -102,8 +115,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
       if (outer?.owner !== c) return fail("wrong declaration identifier")
       if (items.filter((it) => c.selection && encloses(it, c.selection)).length !== 1)
         return fail("ambiguous source")
-      if (c.sorry || cmd.sorry || cmd.failed || cmd.guarded || c.proof !== true)
-        return fail("incomplete or unchecked source")
+      if (!checkedTheorem(cmd, c)) return fail("incomplete or unchecked source")
       const matches = byName.get(c.name)
       if (!matches) return fail("missing output")
       if (matches.length !== 1) return fail("duplicate output")
@@ -124,6 +136,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
         decls?.length !== 1 ||
         byName.get(name)?.length !== 1 ||
         decls[0].kind !== "theorem" ||
+        decls[0].auxiliary !== false ||
         !isDeepStrictEqual(decls[0].selection, row.selection)
       )
         issues.push(`unexpected output: ${name}`)
