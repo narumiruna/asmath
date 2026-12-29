@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./document": "./src/document.ts",
+    "./markdown": "./src/markdown.ts",
     "./cards": "./web/cards.js",
     "./style.css": "./web/style.css"
   },

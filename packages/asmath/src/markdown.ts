@@ -1,0 +1,66 @@
+import { readFile } from "node:fs/promises"
+import { resolve } from "node:path"
+import { createDocument, type DocumentState } from "./document.ts"
+import type { Block } from "./paper.ts"
+import { projectFile, projectRoot } from "./project.ts"
+
+const titles: Record<string, string> = {
+  def: "Definition",
+  abbrev: "Abbreviation",
+  expr: "Expression",
+  def_wanted: "Definition needed",
+  proof_wanted: "Proof needed",
+}
+
+function markdown(block: Block) {
+  if ("display" in block) return `$$\n${block.display}\n$$`
+  if ("missing" in block) return `*Translation gap at line ${block.missing}.*`
+  return block.paragraph.map((run) => (typeof run === "string" ? run : `$${run.math}$`)).join("")
+}
+
+/** Check one trusted Lean file and render its Paper article without starting a preview server. */
+export async function fileToMarkdown(input: string): Promise<string> {
+  const path = resolve(input)
+  const cwd = projectRoot(path)
+  const file = await projectFile(cwd, path)
+  const code = await readFile(file.path, "utf8")
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(cwd, (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  try {
+    doc.show({ ...file, code }, true)
+    const state = await ready.promise
+    if (state.status !== "checked")
+      throw Error(`Could not check ${input} with Lean: ${state.error}`)
+    const errors = state.diagnostics.filter((d) => d.severity === 1)
+    if (errors.length) {
+      throw Error(errors.map((d) => `${input}:${d.line + 1}: ${d.message}`).join("\n"))
+    }
+
+    const parts: string[] = []
+    for (const index of state.labels.keys()) {
+      const entry = await doc.entry(state.version, index)
+      if (!entry) throw Error(`Could not read ${state.labels[index]}.`)
+      const { kind, name, paragraphs, assumptions, display } = entry
+      const title = titles[kind] ?? kind[0].toUpperCase() + kind.slice(1)
+      parts.push(`## ${title}${name ? ` \`${name}\`` : ""}`)
+      if (paragraphs) {
+        if (paragraphs.length) parts.push(...paragraphs.map(markdown))
+        else parts.push("*Declaration unavailable.*")
+      } else {
+        if (entry.doc) parts.push(entry.doc)
+        if (assumptions.length) parts.push(`Let ${assumptions.map((a) => `$${a}$`).join(", ")}.`)
+        parts.push(display ? markdown({ display }) : "*Declaration unavailable.*")
+      }
+
+      const proof = await doc.paper(state.version, index)
+      if (!proof) continue
+      parts.push("**Proof.**", ...proof.blocks.map(markdown))
+      if (proof.reason) parts.push(`*${proof.reason}*`)
+    }
+    return parts.length ? `${parts.join("\n\n")}\n` : ""
+  } finally {
+    doc.close()
+  }
+}

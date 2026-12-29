@@ -1,0 +1,21 @@
+{
+  "name": "asmath-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/narumiruna/asmath.git",
+    "directory": "packages/asmath-cli"
+  },
+  "bin": {
+    "asmath": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "asmath": "^0.1.0"
+  }
+}

@@ -1,8 +1,9 @@
 # AsMath
 
-**Write Lean. Read mathematics.** Preview Lean statements and proofs in VS Code or a local browser without model calls.
+**Write Lean. Read mathematics.** Read Lean statements and proofs in a terminal, in VS Code or in a local browser without model calls.
 
-- [`asmath`](packages/asmath) reads Lean source, queries the Lean language server, watches files, and serves the preview. It does not require Pi.
+- [`asmath`](packages/asmath) reads Lean source, queries the Lean language server, renders mathematical articles, and serves the preview. It does not require Pi.
+- [`asmath-cli`](packages/asmath-cli/README.md) provides the `asmath Example.lean` command. It prints the article as Markdown and exits.
 - [`vscode-asmath`](packages/vscode-asmath) shows a live preview beside the Lean editor. Open a `.lean` file in a trusted workspace and run **AsMath: Open Preview to the Side**. See the [VS Code guide](packages/vscode-asmath/README.md) for setup.
 - [`pi-asmath`](packages/pi-asmath) connects the preview to Pi commands, messages, and edits. See the [Pi guide](packages/pi-asmath/README.md) for setup and commands.
 
@@ -27,6 +28,17 @@ Open the printed URL and keep it private. Press Ctrl+C to stop the example. Only
 `open(path)` watches a project file and checks it on open and save. `open()` follows the latest snippet from `update(source)` or `updateFile(path)` without checking it. Call `check()` to check the current source once and `close()` to stop the server and watcher.
 
 For an editor integration without HTTP, import `createDocument` from `asmath/document`. Call `createDocument(cwd, onState)` and pass a trusted buffer to `show({ name, path, code }, true)`. `show` takes a snapshot of the buffer. Call it again after each edit. The callback receives a version and declaration labels. Query `entry(version, index)` for a statement. Once the status is `checked`, query `paper(version, index)` or `goals(version, index, step)`. Indices start at zero. Ignore results from superseded versions. Call `close()` when you finish.
+
+## Print a mathematical article
+
+With Node.js 22.19 or later and Lean 4 on your `PATH`, run `npm ci` and `npm link --workspace asmath-cli` from the repository root. Then run either command in a trusted Lean project with its imports built:
+
+```sh
+asmath Example.lean
+asmath Example.lean > Example.md
+```
+
+Lean can execute code. Only check files and projects you trust. The [CLI guide](packages/asmath-cli/README.md) describes the output and exit codes. In Node.js, import `fileToMarkdown` from `asmath/markdown` and call `await fileToMarkdown("Example.lean")` to get the same text without starting a browser or file watcher.
 
 ## Reading a mathematical article
 
@@ -58,6 +70,7 @@ Run commands from the repository root. npm workspaces share a single `package-lo
 
 ```sh
 npm test --workspace asmath
+npm test --workspace asmath-cli
 npm test --workspace pi-asmath
 npm test --workspace vscode-asmath
 ```
