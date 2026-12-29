@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { resolve } from "node:path"
 import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
+import { boundProof, boundStatement, decodeBound, type OrderBound } from "./ir-bound.ts"
 import {
   decodeIdempotence,
   idempotenceProof,
@@ -38,6 +39,7 @@ type Proof = Step | { rule: "assumption"; premises: [Hypothesis] }
 type Conclusion = { name: string } & (
   | MinimumEquality
   | OrderIdempotence
+  | OrderBound
   | { kind: (typeof kinds)[number]; args: [string, string] }
   | { kind: "le"; args: Pair; proof?: Proof }
   | { kind: "unsupported"; args: [] }
@@ -116,6 +118,7 @@ function conclusions(rows: unknown): Conclusion[] {
     const { name, kind, args, proof } = row
     if (kind === "minimumEquality") return decodeMinimum(row)
     if (kind === "orderIdempotence") return decodeIdempotence(row)
+    if (kind === "orderBound") return decodeBound(row)
     assert(typeof name === "string" && Array.isArray(args))
     if (proof !== undefined) {
       assert.equal(kind, "le")
@@ -203,6 +206,7 @@ export function extractFile(input: string, file: string, project: string, expect
 export function renderConclusion(row: Conclusion) {
   if (row.kind === "minimumEquality") return minimumStatement(row)
   if (row.kind === "orderIdempotence") return idempotenceStatement(row)
+  if (row.kind === "orderBound") return boundStatement(row)
   if (row.kind === "unsupported") return undefined
   if (row.kind === "le") return inequality(row.args)
   const [left, right] = row.args
@@ -221,6 +225,7 @@ export function renderConclusion(row: Conclusion) {
 export function renderProof(row: Conclusion) {
   if (row.kind === "minimumEquality") return minimumProof(row)
   if (row.kind === "orderIdempotence") return idempotenceProof(row)
+  if (row.kind === "orderBound") return boundProof(row)
   if (row.kind !== "le" || !row.proof) return undefined
   if (row.proof.rule === "assumption")
     return `The inequality ${renderConclusion(row)} is a hypothesis.`

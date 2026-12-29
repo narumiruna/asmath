@@ -73,6 +73,51 @@ test("MinMax links duals to source declarations, not internal proofs", { skip },
       `The ${noun} selects one of its two arguments. Both arguments are x, so the result is x.`,
     )
   }
+  for (const [side, operand, id] of [
+    ["left", "a", 2],
+    ["right", "b", 3],
+  ] as const) {
+    const source = `le_of_max_le_${side}`
+    const target = `le_of_le_min_${side}`
+    assert.equal(links.get(source), target)
+    for (const [entries, name, op] of [
+      [report.theorems, source, "max"],
+      [generated, target, "min"],
+    ] as const) {
+      const entry = entries.find(({ id }) => id.fullName === name)
+      assert.ok(entry && "ir" in entry, name)
+      const max = op === "max"
+      const lemma = max ? `le_max_${side}` : `min_le_${side}`
+      assert.deepEqual(entry.ir, {
+        name,
+        kind: "orderBound",
+        binders: [
+          { kind: "type" },
+          { kind: "linearOrder", domain: 0 },
+          ...["a", "b", "c"].map((name) => ({ kind: "element", domain: 0, name })),
+          { kind: "bound", order: 1, op, operands: [2, 3], bound: 4 },
+        ],
+        args: max ? [id, 4] : [4, id],
+        proof: {
+          rule: "transitivity",
+          theorem: max ? "le_trans" : "ge_trans",
+          premises: [{ lemma }, { hypothesis: 5 }],
+        },
+      })
+      const hypothesis = max ? "max(a, b) ≤ c" : "c ≤ min(a, b)"
+      const goal = max ? `${operand} ≤ c` : `c ≤ ${operand}`
+      assert.equal(
+        renderConclusion(entry.ir),
+        `Let a, b, and c belong to a linearly ordered set. Suppose ${hypothesis}. Then ${goal}.`,
+      )
+      assert.equal(
+        renderProof(entry.ir),
+        max
+          ? `The maximum is at least ${operand}. By the hypothesis, ${operand} ≤ max(a, b) ≤ c.`
+          : `The minimum is at most ${operand}. By the hypothesis, c ≤ min(a, b) ≤ ${operand}.`,
+      )
+    }
+  }
   assert.equal(links.get("MonotoneOn.map_max"), "MonotoneOn.map_min")
   assert.equal(selected.get("MonotoneOn.map_max"), "MonotoneOn.map_max")
   assert.equal(links.get("max_min_distrib_left"), "min_max_distrib_left")

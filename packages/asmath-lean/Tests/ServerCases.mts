@@ -63,6 +63,15 @@ end Diagonal
 `
   const single = diagonal.replace("@[to_dual smaller]\n", "")
   const alternate = diagonal.replace("by simp", "fun x => max_eq_left (le_refl x)")
+  const part = `${imports}
+
+namespace Upper
+theorem part {α : Type*} [LinearOrder α] (a b c : α) (h : max a b ≤ c) : a ≤ c :=
+  le_trans (le_max_left ..) h
+end Upper
+`
+  const dualPart = part.replace("theorem part", "@[to_dual dualPart]\ntheorem part")
+  const projected = dualPart.replace("le_trans (le_max_left ..) h", "(max_le_iff.mp h).1")
   const disjoint = "Mathlib.Order.Disjoint"
   const minMax = "Mathlib.Order.MinMax"
   const original = "AsMathProbe.minimumValue"
@@ -84,5 +93,9 @@ end Diagonal
     fixture(minMax, 12, diagonal, "Diagonal.smaller", "self", "min"),
     fixture(minMax, 13, alternate, "Diagonal.smaller", "orderIdempotence", "min"),
     fixture(minMax, 14, diagonal, "Diagonal.smaller", "self", "min"),
+    fixture(minMax, 15, part, "Upper.part", "transitivity", "max"),
+    fixture(minMax, 16, dualPart, "Upper.dualPart", "transitivity", "min"),
+    fixture(minMax, 17, projected, "Upper.dualPart", "orderBound", "min"),
+    fixture(minMax, 18, dualPart, "Upper.dualPart", "transitivity", "min"),
   ]
 }

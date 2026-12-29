@@ -1,4 +1,4 @@
-import Lean
+import AsMath.Operand
 
 open Lean Meta
 namespace AsMath
@@ -37,13 +37,6 @@ private def originMatches : MetaM Bool := do
       (fun n => origin n == some `Mathlib.Basic.Real.Basic) &&
     [`Set, `Set.instMembership].all (fun n => origin n == some `Mathlib.Data.Set.Defs) &&
     origin `IsMinOn == some `Mathlib.Order.Filter.Extr
-
-private def binderName? (v : Expr) : MetaM (Option String) := do
-  let some n := (← getLCtx).getRoundtrippingUserName? v.fvarId! | return none
-  let name := n.toString
-  let first :: tail := (name.dropPrefix "_").toString.toList | return none
-  unless first.isAlpha && tail.all (fun c => c.isAlphanum || c == '_' || c == '\'') do return none
-  return some name
 
 -- The array index identifies a local binder. Display names are never used for matching.
 def minimumEquality? (thm : TheoremVal) (incomplete : Bool) : MetaM (Option Json) :=

@@ -1,6 +1,7 @@
 import AsMath.Order
 import AsMath.Minimum
 import AsMath.Idempotence
+import AsMath.Bounds
 
 open Lean
 
@@ -13,6 +14,9 @@ def AsMath.analyze (thm : TheoremVal) : MetaM AsMath.Analysis := do
   let deps ← collectAxiomsCore thm.name (localOnly := true)
   let incomplete := deps.axioms.contains ``sorryAx
   let row ← AsMath.conclusion thm incomplete
+  if let .le := row.kind then
+    if let some bound ← AsMath.orderBound? thm incomplete then
+      return ⟨bound, incomplete⟩
   if let .unsupported := row.kind then
     if let some equality ← AsMath.minimumEquality? thm incomplete then
       return ⟨equality, incomplete⟩

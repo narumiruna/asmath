@@ -226,10 +226,15 @@ async function live() {
       const statement = renderConclusion(c) ?? null
       const proof = renderProof(c) ?? null
       if (doc.expectedOp) {
-        assert.equal(c.kind, "orderIdempotence")
-        assert.equal(c.args[0].op, doc.expectedOp)
+        if (expect === "self" || expect === "orderIdempotence") {
+          assert.equal(c.kind, "orderIdempotence")
+          assert.equal(c.args[0].op, doc.expectedOp)
+        } else {
+          assert.equal(c.kind, "orderBound")
+          assert.equal(c.binders[5].op, doc.expectedOp)
+        }
         assert(statement)
-        assert.equal(proof !== null, expect === "self")
+        assert.equal(proof !== null, expect === "self" || expect === "transitivity")
       }
       const done = performance.now()
       const proofMs = done - query

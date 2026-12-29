@@ -3,6 +3,13 @@ import AsMath.IR
 open Lean Meta
 namespace AsMath
 
+def binderName? (v : Expr) : MetaM (Option String) := do
+  let some n := (← getLCtx).getRoundtrippingUserName? v.fvarId! | return none
+  let name := n.toString
+  let first :: tail := (name.dropPrefix "_").toString.toList | return none
+  unless first.isAlpha && tail.all (fun c => c.isAlphanum || c == '_' || c == '\'') do return none
+  return some name
+
 def operand? (e : Expr) : MetaM (Option Operand) := do
   if let some n ← getNatValue? e then
     -- OfNat can be overridden even for Nat.

@@ -240,10 +240,17 @@ checks that the operation comes from the given linear order. It finds
 selects one of two arguments, and both arguments are the same element. A
 different proof of the same law can yield a statement without an explanation.
 
+For [bounds on a maximum or minimum](packages/asmath-lean/Tests/Bounds.lean),
+the experiment keeps the hypothesis and follows the actual argument used.
+For example, if `c ≤ min(a, b)`, then `c ≤ a` because
+`c ≤ min(a, b) ≤ a`. Lean checks the operation, order and both steps of the
+chain, even when the generated proof uses transitivity in reverse order.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the Optimlib example took 6.9 seconds including
 the independent inventory. It explained one of ten theorems. The MinMax example
-explains only the two order laws. Neither test changes live previews.
+explains two idempotence laws and four bounds, not the whole file. Neither
+test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved
@@ -272,10 +279,11 @@ asmath_root="$PWD"
 The server runs with read-only project files and no network. The test changes
 in-memory text, not the files on disk. It checks that changing only the proof
 changes the explanation, rejects stale or incomplete evidence, and records
-30 warm edits. It also adds a generated minimum law, changes the proof so that
-only the statement remains, then restores the original explanation. It closes
-the server before running the offline comparisons. The JSON timings end at
-the rendered strings, not at a visible UI update.
+30 warm edits. For both idempotence and bounds, it adds a generated minimum
+law, changes the proof so only the statement remains, then restores the
+original explanation. It closes the server before running the offline
+comparisons. The JSON timings end at the rendered strings, not at a visible
+UI update.
 
 ## Replay trusted Lean sources
 
