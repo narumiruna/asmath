@@ -99,7 +99,7 @@ npm test --workspace pi-asmath
 npm test --workspace vscode-asmath
 ```
 
-The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep` and `OptimlibTest.PreimageTangent`. Replace the checkout path if needed:
+The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep`, `Optimlib.Problem.Robust` and `OptimlibTest.PreimageTangent`. Optimlib `a86ad69` defines `supportFunction_le_coe_iff` in `Optimlib.Convex.SupportFunction`. The tests use that module when present and `Optimlib.Problem.Robust` on earlier checkouts. Replace the checkout path if needed:
 
 ```sh
 asmath_root="$PWD"
@@ -213,7 +213,7 @@ response includes the requested file and input identifier. Without arguments,
 
 ## Replay trusted Lean sources
 
-Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `1dc357b` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.
+Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `a86ad69` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.
 
 Run from the AsMath root. Choose a new output directory for each candidate. Explicit file paths are relative to the source repository and restrict the run to a diagnostic sample. Use `--project` only to sample a dependency of that Lake project.
 

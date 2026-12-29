@@ -331,8 +331,12 @@ test("Optimlib and Mathlib: retain the original eleven proofs and check the new 
   await shortStep("LPNewtonDirection.product_shift", /Expanding.*linearized equation.*cancels/s)
   await shortStep("step_eq", /surjectivity.*unique solution.*given direction.*coincide/s)
   await shortStep("gap_iterate", /preserves neighborhood membership.*gap identity/s)
-  const support = await load("Optimlib/Problem/Robust")
-  await support("supportFunction_le_coe_iff", /extended-real supremum.*every term/s)
+  const criterion = "Optimlib/Convex/SupportFunction"
+  const robust = "Optimlib/Problem/Robust"
+  const separate = existsSync(join(project, `${criterion}.lean`))
+  const pointwise = await load(separate ? criterion : robust)
+  await pointwise("supportFunction_le_coe_iff", /extended-real supremum.*every term/s)
+  const support = separate ? await load(robust) : pointwise
   await support("robustAffine_iff_supportFunction_le", /adjoint.*pointwise criterion/s)
   await support("affineBall_subset_halfspace_iff", /affine ball criterion/)
   await support("robustBox_values", /projection identity.*first coordinates/s)
