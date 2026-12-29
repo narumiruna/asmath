@@ -118,6 +118,64 @@ test("MinMax links duals to source declarations, not internal proofs", { skip },
       )
     }
   }
+  for (const [source, target, relation, side] of [
+    ["le_max_of_le_left", "min_le_of_left_le", "le", "left"],
+    ["le_max_of_le_right", "min_le_of_right_le", "le", "right"],
+    ["lt_max_of_lt_left", "min_lt_of_left_lt", "lt", "left"],
+    ["lt_max_of_lt_right", "min_lt_of_right_lt", "lt", "right"],
+  ] as const) {
+    assert.equal(links.get(source), target)
+    const operand = side === "left" ? "b" : "c"
+    const id = side === "left" ? 3 : 4
+    const sign = relation === "le" ? "≤" : "<"
+    for (const [entries, name, op] of [
+      [report.theorems, source, "max"],
+      [generated, target, "min"],
+    ] as const) {
+      const entry = entries.find(({ id }) => id.fullName === name)
+      assert.ok(entry && "ir" in entry, name)
+      const max = op === "max"
+      const extremum = { op, order: 1, operands: [3, 4] }
+      const comparison = max ? `le_max_${side}` : `min_le_${side}`
+      assert.deepEqual(entry.ir, {
+        name,
+        kind: "extremumBound",
+        binders: [
+          { kind: "type" },
+          { kind: "linearOrder", domain: 0 },
+          ...["a", "b", "c"].map((name) => ({ kind: "element", domain: 0, name })),
+          { kind: "comparison", order: 1, relation, args: max ? [2, id] : [id, 2] },
+        ],
+        relation,
+        args: max ? [2, extremum] : [extremum, 2],
+        proof:
+          relation === "le"
+            ? {
+                rule: "latticeBound",
+                lemma: max ? `le_sup_of_le_${side}` : `inf_le_of_${side}_le`,
+                hypothesis: 5,
+                comparison,
+              }
+            : {
+                rule: "strictTransitivity",
+                theorem: max ? "LT.lt.trans_le" : "LT.lt.trans_le'",
+                premises: [{ hypothesis: 5 }, { lemma: comparison }],
+              },
+      })
+      const hypothesis = max ? `a ${sign} ${operand}` : `${operand} ${sign} a`
+      const goal = max ? `a ${sign} max(b, c)` : `min(b, c) ${sign} a`
+      assert.equal(
+        renderConclusion(entry.ir),
+        `Let a, b, and c belong to a linearly ordered set. Suppose ${hypothesis}. Then ${goal}.`,
+      )
+      assert.equal(
+        renderProof(entry.ir),
+        max
+          ? `The maximum is at least ${operand}. By the hypothesis, ${hypothesis} ≤ max(b, c).`
+          : `The minimum is at most ${operand}. By the hypothesis, min(b, c) ≤ ${hypothesis}.`,
+      )
+    }
+  }
   assert.equal(links.get("MonotoneOn.map_max"), "MonotoneOn.map_min")
   assert.equal(selected.get("MonotoneOn.map_max"), "MonotoneOn.map_max")
   assert.equal(links.get("max_min_distrib_left"), "min_max_distrib_left")

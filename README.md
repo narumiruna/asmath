@@ -246,10 +246,16 @@ For example, if `c ≤ min(a, b)`, then `c ≤ a` because
 `c ≤ min(a, b) ≤ a`. Lean checks the operation, order and both steps of the
 chain, even when the generated proof uses transitivity in reverse order.
 
+[Bounds on one argument](packages/asmath-lean/Tests/Extremum.lean) can also
+give a bound on the extremum. From `a < b` we get `a < b ≤ max(b, c)`, not
+`a < b < max(b, c)`. For a non-strict bound proved by an imported lattice
+theorem, Lean independently checks the intermediate comparison. The
+explanation does not rely on access to the imported theorem's proof.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the Optimlib example took 6.9 seconds including
 the independent inventory. It explained one of ten theorems. The MinMax example
-explains two idempotence laws and four bounds, not the whole file. Neither
+explains two idempotence laws and twelve bounds, not the whole file. Neither
 test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the

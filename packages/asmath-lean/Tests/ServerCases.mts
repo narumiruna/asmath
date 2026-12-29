@@ -72,6 +72,17 @@ end Upper
 `
   const dualPart = part.replace("theorem part", "@[to_dual dualPart]\ntheorem part")
   const projected = dualPart.replace("le_trans (le_max_left ..) h", "(max_le_iff.mp h).1")
+  const component = (type: string, proof: string) => `${imports}
+
+namespace Extremes
+@[to_dual dualRight]
+theorem fromRight {α : Type*} [LinearOrder α] {x y z : α} ${type} :=
+  ${proof}
+end Extremes
+`
+  const weak = component(": x ≤ z → x ≤ max y z", "le_sup_of_le_right")
+  const strict = component("(h : x < z) : x < max y z", "h.trans_le (le_max_right y z)")
+  const byReference = strict.replace("h.trans_le (le_max_right y z)", "lt_max_of_lt_right h")
   const disjoint = "Mathlib.Order.Disjoint"
   const minMax = "Mathlib.Order.MinMax"
   const original = "AsMathProbe.minimumValue"
@@ -97,5 +108,11 @@ end Upper
     fixture(minMax, 16, dualPart, "Upper.dualPart", "transitivity", "min"),
     fixture(minMax, 17, projected, "Upper.dualPart", "orderBound", "min"),
     fixture(minMax, 18, dualPart, "Upper.dualPart", "transitivity", "min"),
+    fixture(minMax, 19, weak, "Extremes.fromRight", "latticeBound", "max"),
+    fixture(minMax, 20, weak, "Extremes.dualRight", "latticeBound", "min"),
+    fixture(minMax, 21, strict, "Extremes.fromRight", "strictTransitivity", "max"),
+    fixture(minMax, 22, strict, "Extremes.dualRight", "strictTransitivity", "min"),
+    fixture(minMax, 23, byReference, "Extremes.dualRight", "extremumBound", "min"),
+    fixture(minMax, 24, strict, "Extremes.dualRight", "strictTransitivity", "min"),
   ]
 }
