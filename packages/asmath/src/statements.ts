@@ -5,6 +5,7 @@ import {
   type Expr,
   effectiveDomain,
   equalValues,
+  exampleFunction,
   expandAlias,
   fresh,
   isCondition,
@@ -65,7 +66,9 @@ function formatter(stmt: Statement) {
         show(
           x,
           x.kind === "binder" ||
-            (x.kind === "binary" && !["=", "≤", "≥", "<", ">", "≠", "∈"].includes(x.op)),
+            (x.kind === "binary" &&
+              (!["→", "->", "↔", "<->", "∧", "∨"].includes(e.op) ||
+                !["=", "≤", "≥", "<", ">", "≠", "∈"].includes(x.op))),
         )
       const result = `${join(e.left)} ${op} ${join(e.right)}`
       return nested ? `(${result})` : result
@@ -344,7 +347,7 @@ function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
       !stmt.bindings.length
     ) {
       const x = symbol(fn.variable.name)
-      const f = symbol(fresh("f", identifiers(stmt)))
+      const f = symbol(exampleFunction(stmt.source))
       const real = show(conclusion.left.right)
       const type = `${f} : ${real} \\to ${real}`
       const value = `${f}(${x}) = ${show(fn.body)}`

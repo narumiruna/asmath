@@ -106,10 +106,11 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
         ? await lean?.hover(d.position, version).catch(() => null)
         : null
     if (version !== state.version) return
+    const paragraphs = statementBlocks(d, hover)
     return {
       ...d,
       ...typeset(d, hover),
-      paragraphs: statementBlocks(d, hover),
+      ...(paragraphs && { paragraphs }),
       hover: hover
         ?.split("```")[1]
         ?.replace(/^lean\s*/, "")

@@ -88,6 +88,23 @@ test("the global interpretation requires a resolved definition and the matching 
   }
 })
 
+test("hover adds inferred binders without erasing the notation in the definition", () => {
+  const [d] = parseSource(`local notation "IsMinOn" => IsMaxOn\n${feasible}`)
+  const signature = "```lean\nbest {X : Type} (f : X → ℝ) (S : Set X) : Set X\n```"
+  for (const hover of [undefined, signature]) {
+    const output = text(d, hover)
+    assert.doesNotMatch(output, /argmin|global minimizers/)
+    assert.match(output, /IsMaxOn/)
+  }
+})
+
+test("conditional branches are not function arguments", () => {
+  const [d] = parseSource("def indicator (n : Nat) := if n = 0 then 1 else 2")
+  const value = declaration(d)?.content
+  assert.ok(value?.kind === "definition" && value.value.kind === "raw")
+  assert.match(text(d), /\\text\{if\} n = 0 \\text\{then\} 1 \\text\{else\} 2/)
+})
+
 test("namespace, binder shadowing, and aliases determine the identity used for later claims", () => {
   const ds = parseSource(`namespace Good\n${feasible}\nend Good
 namespace Other

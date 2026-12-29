@@ -231,6 +231,12 @@ function oppositeBounds(p: Passage, proof: Inference, d?: Declaration) {
   }
 }
 
+function dataType(t: Trace, type: string) {
+  const local = t.before.facts.get(type)
+  if (local) return /^Type(?:\s|$)/.test(local)
+  return /^(?:ℝ|ℕ|ℤ|ℚ|ℂ|Nat|Int|Real|Rat|Bool)$/.test(type)
+}
+
 function exact(p: Passage, t: Trace, d?: Declaration) {
   const body = t.step.text
     .slice(6)
@@ -257,9 +263,9 @@ function exact(p: Passage, t: Trace, d?: Declaration) {
   else if (premise && argument && body === `${head} ${arg}` && relation(premise)?.op === "\\to") {
     const [domain, claim, ...rest] = premise.split(" → ")
     if (domain !== argument || claim !== t.before.target || rest.length) return p.missing(t)
-    if (relation(argument) || t.before.facts.get(argument) === "Prop")
-      p.say`From ${math(premise)} and ${math(argument)}, we obtain ${target}.`
-    else p.say`Applying the hypothesis to ${math(arg + " ∈ " + argument)} gives ${target}.`
+    if (dataType(t, argument))
+      p.say`Applying the hypothesis to ${math(arg + " ∈ " + argument)} gives ${target}.`
+    else p.say`From ${math(premise)} and ${math(argument)}, we obtain ${target}.`
   } else if (
     body.endsWith(".symm") &&
     (t.before.facts.has(body.slice(0, -5)) || (body.startsWith("(") && t.terms.length))
@@ -276,6 +282,7 @@ function exact(p: Passage, t: Trace, d?: Declaration) {
       !argument ||
       body !== `${head} ${arg}` ||
       !forall ||
+      !dataType(t, argument) ||
       forall[1] !== argument ||
       forall[2] !== t.before.target
     )

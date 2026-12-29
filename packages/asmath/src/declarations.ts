@@ -89,7 +89,6 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     if (first.open === "(") return parse(first.args)
     if (first.open === "{" && first.args.includes("|")) return parse(["setOf", ...first.args])
   }
-  if (first === "⋃" || first === "⋂") return raw(xs, scope)
   if (typeof first === "string" && (quantifiers.has(first) || first === "setOf")) {
     const end = xs.findIndex((x) =>
       first === "fun" ? x === "=>" || x === "↦" : x === (first === "setOf" ? "|" : ","),
@@ -114,6 +113,13 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
     }
     return body
   }
+  // A condition or pattern can contain top-level relations of its own.
+  if (
+    first === "⋃" ||
+    first === "⋂" ||
+    xs.some((x) => x === "if" || x === "match" || x === "by" || x === "do")
+  )
+    return raw(xs, scope)
   // The body of an unparenthesized quantifier extends to the right margin.
   const stop = xs.findIndex((x) => typeof x === "string" && quantifiers.has(x))
   const prefix = stop < 0 ? xs : xs.slice(0, stop)
@@ -134,6 +140,7 @@ function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   }
   if (
     typeof first !== "string" ||
+    (xs.length > 1 && !identifier.test(first)) ||
     !xs.every((x) => typeof x !== "string" || identifier.test(x) || /^(?:\d+|⊤|⊥|∅)$/.test(x))
   )
     return raw(xs, scope)
@@ -208,14 +215,18 @@ function context(d: Declaration, hover?: string | null) {
       ? parts(checked[2])
       : []
   const colon = inferred.indexOf(":")
+  function addNotation(entry: string) {
+    const notation = entry.match(/\bnotation\s+"([^"]+)"\s*=>\s*(.+)/s)
+    if (notation) add({ open: "notation", args: [notation[1], ":", ...parts(notation[2])] }, false)
+  }
   if (colon >= local.length) {
     for (const p of inferred.slice(0, colon)) add(p, true)
+    // Hover elaborates the signature, not the body we read from source.
+    for (const entry of d.context) addNotation(entry)
   } else {
     for (const entry of d.context) {
       if (/^variables?\b/.test(entry)) for (const p of parts(entry).slice(1)) add(p, false)
-      const notation = entry.match(/\bnotation\s+"([^"]+)"\s*=>\s*(.+)/s)
-      if (notation)
-        add({ open: "notation", args: [notation[1], ":", ...parts(notation[2])] }, false)
+      addNotation(entry)
       if (/^(include|omit)\b/.test(entry)) {
         for (const p of parts(entry).slice(1)) {
           const key = typeof p === "string" ? p : JSON.stringify(p.args)
@@ -295,6 +306,10 @@ export function declaration(d: Declaration, hover?: string | null): Statement | 
     content = { kind: "claim", conclusion: parse(d.conclusion) }
   }
   return { source: d, bindings: needed(), content }
+}
+
+export function exampleFunction(d: Declaration) {
+  return fresh("f", new Set(d.signature.match(/[\p{L}_][\p{L}\p{M}\d_'₀-₉]*/gu) ?? []))
 }
 
 export function fresh(name: string, used: Set<string>) {

@@ -68,6 +68,35 @@ test("a new buffer rebinds downstream notation immediately, even during a delaye
   assert.equal(check.mock.callCount(), 1)
 })
 
+test("checked propositions retain relation grouping and use proof arguments as premises", async (t) => {
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(project, (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  doc.show(
+    {
+      name: "Predicates.lean",
+      code: `example : (0 = 1) = (0 = 1) := by rfl
+example (P : Nat → Prop) (n : Nat) (Q : Prop) (h : P n → Q) (hp : P n) : Q := by exact h hp`,
+    },
+    true,
+  )
+  const { version, status, diagnostics } = await ready.promise
+  assert.equal(status, "checked")
+  assert.deepEqual(diagnostics, [])
+  const entry = await doc.entry(version, 0)
+  assert.ok(entry)
+  const { paragraphs, ...legacy } = entry
+  const compatible: typeof entry = legacy
+  assert.ok(!("paragraphs" in compatible))
+  assert.equal(article(paragraphs), "(0 = 1) = (0 = 1).")
+  assert.match(article((await doc.paper(version, 0))?.blocks), /by definition/)
+  const proof = article((await doc.paper(version, 1))?.blocks)
+  assert.match(proof, /From .*P n.* and P n, we obtain Q/)
+  assert.doesNotMatch(proof, /hp|\\in /)
+})
+
 test("a timed-out proof query never replaces a statement or yields a completion mark", async (t) => {
   const ready = Promise.withResolvers<DocumentState>()
   const doc = createDocument(project, (state) => {
@@ -93,7 +122,7 @@ test("a timed-out proof query never replaces a statement or yields a completion 
 test("Optimlib: a definition, theorem and example read as one article after checking", {
   skip,
 }, async (t) => {
-  const checked = Promise.withResolvers<DocumentState>()
+  let checked = Promise.withResolvers<DocumentState>()
   const doc = createDocument(project, (state) => {
     if (state.status !== "checking") checked.resolve(state)
   })
@@ -123,6 +152,18 @@ test("Optimlib: a definition, theorem and example read as one article after chec
     [definition, theorem, equality, example, square].join("\n"),
     /\b(?:hx|hy|exact|Type|IsMinOn|Set.univ|refine|simpa)\b|x = y/,
   )
+  checked = Promise.withResolvers<DocumentState>()
+  doc.show(
+    {
+      name: "Minimizers.lean",
+      code: fixture.replace("intro y _", "intro f _").replace("sq_nonneg y", "sq_nonneg f"),
+    },
+    true,
+  )
+  const next = await checked.promise
+  assert.deepEqual(next.diagnostics, [])
+  assert.equal(article((await doc.entry(next.version, 2))?.paragraphs), example)
+  assert.equal(article((await doc.paper(next.version, 2))?.blocks), square)
 })
 
 test("Optimlib and Mathlib: retain the original eleven proofs and check the new reasons", {
