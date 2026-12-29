@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { type Declaration, parseSource } from "../src/source.ts"
+import type { Manifest, SourceFile } from "./corpus.ts"
 
 type Site = [number, number, string]
 type Identity = Pick<Declaration, "kind" | "name" | "position">
@@ -160,6 +161,74 @@ export function validateHistory(files: File[], unsupported: Gap[], summary: Summ
 }
 
 type Tree = Map<string, string>
+
+// A Git-only snapshot has no observed Lean or AsMath runtime.
+type SourcePin = Pick<
+  Manifest,
+  "head" | "projectHead" | "toolchain" | "lake" | "dependencies" | "diagnostic" | "files"
+> & {
+  lean?: Pick<Manifest["lean"], "version">
+  asmath?: Pick<Manifest["asmath"], "head" | "node">
+}
+
+function index(pin: SourcePin) {
+  assert.equal(pin.diagnostic, false, "A sample cannot establish file additions or deletions")
+  const paths = new Map(pin.files.map(({ path, blob }) => [path, blob]))
+  assert.equal(paths.size, pin.files.length, "duplicate source path")
+  const versions = new Map([
+    ["projectHead", pin.projectHead],
+    ["toolchain", pin.toolchain],
+    ["lake", pin.lake],
+    ["lean", pin.lean?.version],
+    ["asmath", pin.asmath?.head],
+    ["node", pin.asmath?.node],
+  ])
+  for (const { dir, head } of pin.dependencies) {
+    assert(!versions.has(dir), `duplicate dependency: ${dir}`)
+    versions.set(dir, head)
+  }
+  return { paths, versions, blobs: Map.groupBy(pin.files, (file) => file.blob) }
+}
+
+// Compare complete source manifests for one library, without reading source or
+// carrying proof outcomes forward. Only blobs unique in both trees can move.
+export function compareVersions(before: SourcePin, after: SourcePin) {
+  const old = index(before)
+  const current = index(after)
+  const keys = new Set([...old.versions.keys(), ...current.versions.keys()])
+  const versions = [...keys].flatMap((key) => {
+    const from = old.versions.get(key) ?? null
+    const to = current.versions.get(key) ?? null
+    return from === to ? [] : [{ key, from, to }]
+  })
+  const moved = []
+  const deleted: SourceFile[] = []
+  const changed = []
+  for (const file of before.files) {
+    const { path, blob } = file
+    const next = current.paths.get(path)
+    if (next !== undefined) {
+      if (next !== blob) changed.push({ path, from: blob, to: next })
+      continue
+    }
+    const copies = current.blobs.get(blob)
+    if (old.blobs.get(blob)?.length === 1 && copies?.length === 1 && !old.paths.has(copies[0].path))
+      moved.push({ from: path, to: copies[0].path, blob })
+    else deleted.push(file)
+  }
+  const destinations = new Set(moved.map((move) => move.to))
+  const added = after.files.filter(({ path }) => !old.paths.has(path) && !destinations.has(path))
+  return {
+    from: before.head,
+    to: after.head,
+    versions,
+    added,
+    moved,
+    changed,
+    deleted,
+    translation: "unverified",
+  }
+}
 
 // Only added/modified files can contain a newly relocated declaration. Never
 // match across libraries, and don't promote short-name coincidences to moves.

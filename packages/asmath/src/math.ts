@@ -29,6 +29,8 @@ const symbols = new Map(
     "↔": "\\iff",
     "<->": "\\iff",
     "→": "\\to",
+    "→L[ℝ]": tex`\xrightarrow{\text{cont. linear}/\mathbb{R}}`,
+    "→L[ℂ]": tex`\xrightarrow{\text{cont. linear}/\mathbb{C}}`,
     "->": "\\to",
     "⇒": "\\Rightarrow",
     "=>": "\\mapsto",
@@ -59,6 +61,7 @@ const symbols = new Map(
     "|": "\\mid",
     "‖": "\\Vert",
     "↑": "\\uparrow",
+    "↓": "\\downarrow",
     "²": "^{2}",
     "³": "^{3}",
     "⁻¹": "^{-1}",
@@ -66,6 +69,7 @@ const symbols = new Map(
     "∣": "\\mid",
     "∥": "\\parallel",
     "≃": "\\simeq",
+    "≃o": tex`\simeq_{\mathrm{ord}}`,
     "⊕": "\\oplus",
     "∘": "\\circ",
     "⟶": "\\longrightarrow",
@@ -120,7 +124,7 @@ export function parts(source: string) {
     source
       .replace(/❰([\w.]+)❱/g, "$1")
       .match(
-        /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/gu,
+        /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|→L\[[ℝℂ]\]|≃o(?![\p{L}\p{M}\d_'])|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/gu,
       ) ?? []
   for (const token of tokens) {
     const top = stack.at(-1)!
@@ -160,12 +164,54 @@ function arg(p: Part, ungroup = false): string {
   return tex`\left${left} ${render(p.args)} \right${right}`
 }
 
+const boundary = new Set("= ≠ ∈ ∉ ⊆ ⊂ ⊇ ∩ ∪ \\ + - ∧ ∨ → ↔ => ↦ , := |".split(" "))
+
+function operand(x: Part) {
+  if (typeof x === "object") return x.open === "("
+  return (
+    /^[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*$/u.test(x) && !/^(if|then|else|fun|match|with|let|by)$/.test(x)
+  )
+}
+
+// A set argument may itself be an application, e.g. Metric.closedBall 0 r.
+// Do not guess precedence for ungrouped chains, postfixes or unknown operators.
+function setApplication(xs: Part[], i: number) {
+  if (i && (!boundary.has(String(xs[i - 1])) || xs[i - 2] === "↓")) return
+  const left = xs[i]
+  if (!operand(left)) return
+  let end = i + 3
+  while (end < xs.length && !boundary.has(String(xs[end]))) {
+    const x = xs[end]
+    if (!operand(x) && !(typeof x === "object" ? x.open === "{" : /^(?:\d+|∅)$/.test(x))) return
+    end++
+  }
+  if (end === i + 3) return
+  const f = xs[i + 1] === "↓" ? tex`\mathrm{incl}_{${arg(left)}}^{-1}` : arg(left)
+  return { text: tex`${f}\left[${render(xs.slice(i + 3, end))}\right]`, end }
+}
+
 export function render(xs: Part[]): string {
   const out: string[] = []
   for (let i = 0; i < xs.length; i++) {
     const x = xs[i]
     const y = xs[i + 1]
     const z = xs[i + 2]
+    if ((y === "'" && z === "'") || (y === "↓" && z === "∩")) {
+      const app = setApplication(xs, i)
+      if (app) {
+        out.push(app.text)
+        i = app.end - 1
+        continue
+      }
+    }
+    if (
+      x === "fun" &&
+      typeof y === "string" &&
+      operand(y) &&
+      (z === "=>" || z === "↦") &&
+      xs[i + 3]
+    )
+      continue
     if (
       x === "∀" &&
       typeof y === "object" &&

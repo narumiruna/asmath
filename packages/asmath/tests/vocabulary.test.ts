@@ -1,0 +1,148 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import katex from "katex"
+import { parseSource } from "../src/source.ts"
+import { statementBlocks } from "../src/statements.ts"
+
+function text(source: string) {
+  const d = parseSource(source).at(-1)
+  assert.ok(d)
+  const blocks = statementBlocks(d)
+  assert.ok(blocks, d.name)
+  function check(s: string) {
+    katex.renderToString(s, { throwOnError: true, strict: "error", trust: false })
+    return s
+  }
+  return blocks
+    .map((block) => {
+      if ("display" in block) return check(block.display)
+      assert.ok("paragraph" in block)
+      return block.paragraph.map((r) => (typeof r === "string" ? r : check(r.math))).join("")
+    })
+    .join("\n")
+}
+
+const order = "variable {A : Type} [Preorder A] (S T : Set A) (x : A)"
+
+test("bounds and extremal elements remain distinct in a preorder", () => {
+  const out = text(`${order}
+example (h : BddAbove S) (k : BddBelow T) :
+    (x ∈ upperBounds S ∧ x ∈ lowerBounds T) ↔
+    IsGreatest S x ∧ IsLeast T x ∧ IsLUB S x ∧ IsGLB T x := by sorry`)
+  assert.match(out, /Suppose that S .*is bounded above.* and T .*is bounded below/)
+  assert.match(out, /x .*is an upper bound of .* S .*x .*is a lower bound of .* T/)
+  assert.match(out, /x .*is a greatest element of .* S.*x .*is a least element of .* T/)
+  assert.match(out, /x .*is a least upper bound of .* S.*x .*is a greatest lower bound of .* T/)
+  assert.match(
+    text(`${order}
+example : S ⊆ lowerBounds (upperBounds S) := by sorry`),
+    /lower bounds\}\(\\text\{upper bounds\}\(S\)\)/,
+  )
+})
+
+test("cofinality compares each point of the first set with a witness in the second", () => {
+  const out = text(`${order}
+example (h : IsCofinal S) (k : IsCoinitial T) (a : A) :
+    ∀ b : A, IsCofinalFor S T ∧ IsCoinitialFor T S := by sorry`)
+  assert.match(out, /S .*is cofinal.* and T .*is coinitial/)
+  assert.match(out, /\(\\forall a'\\in S,.*\\exists b'\\in T,.*a' \\le b'\) \\land/)
+  assert.match(out, /\(\\forall a'\\in T,.*\\exists b'\\in S,.*a' \\ge b'\)/)
+})
+
+test("order vocabulary requires the right arity, bindings and unambiguous head", () => {
+  for (const source of [
+    `${order}\nexample (IsLUB : Set A → A → Prop) : IsLUB S x := by sorry`,
+    `def IsLUB (s : Set Nat) (a : Nat) : Prop := True\nexample (s : Set Nat) (a : Nat) : IsLUB s a := by sorry`,
+    `${order}\nlocal notation "IsLUB" => IsGLB\nexample : IsLUB S x := by sorry`,
+    `${order}\nexample : Other.IsLUB S x := by sorry`,
+    `${order}\nexample : IsLUB S = IsLUB T := by sorry`,
+    `${order}\nexample (A : Type) (z : A) : IsLUB S z := by sorry`,
+    `namespace First\ndef IsLUB (s : Set Nat) (a : Nat) : Prop := True\nend First
+namespace Second\ndef IsLUB (s : Set Nat) (a : Nat) : Prop := True\nend Second
+open First Second\nexample (s : Set Nat) (a : Nat) : IsLUB s a := by sorry`,
+  ])
+    assert.doesNotMatch(text(source), /least upper bound/, source)
+  assert.doesNotMatch(
+    text(`${order}
+example (upperBounds : Set A → Set A) : x ∈ upperBounds S := by sorry`),
+    /upper bound/,
+  )
+})
+
+test("meet and join tests for disjointness require both operations on the same domain", () => {
+  const out = text(`example {A : Type} [Lattice A] [BoundedOrder A] (a b : A)
+    (ha : IsAtom a) (hb : IsCoatom b) : Disjoint a b ∧ Codisjoint b a := by sorry`)
+  assert.match(out, /a lattice with a least element \\bot and a greatest element \\top/)
+  assert.match(out, /a .*is an atom.* and b .*is a coatom/)
+  assert.match(out, /\(a \\sqcap b = \\bot\) \\land \(b \\sqcup a = \\top\)/)
+  for (const source of [
+    `example (a b : Set Nat) : Disjoint a b := by sorry`,
+    `example {A : Type} [PartialOrder A] [OrderBot A] (a b : A) : Disjoint a b := by sorry`,
+    `example {A B : Type} [SemilatticeInf B] [OrderBot A] (a b : A) : Disjoint a b := by sorry`,
+    `example {A : Type} [CompleteLattice A] (a b : A) (Disjoint : A → A → Prop) : Disjoint a b := by sorry`,
+    `example {A : Type} [CompleteLattice A] (a : A) (b : Nat) : Disjoint a b := by sorry`,
+  ])
+    assert.doesNotMatch(text(source), /sqcap|sqcup/, source)
+})
+
+test("a local atom definition is checked structurally, including the inner comparison", () => {
+  const source = `variable {A : Type} [SemilatticeInf A] [OrderBot A]
+def IsAtom (z : A) : Prop := z ≠ ⊥ ∧ ∀ u, u < z → u = ⊥
+example (s : Set A) : ∀ t, t ∈ s → IsAtom t := by sorry`
+  assert.match(text(source), /\\forall t \\in s,.*t .*is an atom/)
+  for (const changed of ["z < u → u = ⊥", "u < z → z = ⊥", "u < u → u = ⊥"])
+    assert.doesNotMatch(text(source.replace("u < z → u = ⊥", changed)), /is an atom/)
+})
+
+test("local extrema compare only nearby points and do not imply feasibility", () => {
+  const out = text(`example (f : ℝ → ℝ) (S : Set ℝ) (y : ℝ) :
+    IsLocalMinOn f S y ∧ IsLocalMax f y := by sorry`)
+  assert.match(out, /\(f\(y\) \\le f\(y'\).*for all .*y'\\in S .*near .*y\) \\land/)
+  assert.match(out, /\(f\(y\) \\ge f\(y'\).*for all .*y' .*near .*y\)/)
+  assert.doesNotMatch(out, /y\s*\\in S|argmin|global/)
+  const level = text(`def near (f : ℝ → ℝ) (S : Set ℝ) : Set ℝ :=
+    {y | y ∈ S ∧ IsLocalMinOn f S y}`)
+  assert.match(level, /y \\in S \\land \(f\(y\) \\le f\(y'\).*near .*y\)/)
+  for (const source of [
+    `example (f : ℝ → ℝ) (S : Set Nat) (a : ℝ) : IsLocalMinOn f S a := by sorry`,
+    `example (f : ℝ → ℝ) (S : Set ℝ) (a : Nat) : IsLocalMinOn f S a := by sorry`,
+    `example (IsLocalMinOn : (ℝ → ℝ) → Set ℝ → ℝ → Prop) (f : ℝ → ℝ) (S : Set ℝ) (a : ℝ) : IsLocalMinOn f S a := by sorry`,
+  ])
+    assert.doesNotMatch(text(source), /near/, source)
+})
+
+test("interval domains use the set namespace and preserve both endpoints", () => {
+  const source = `example (f : ℝ → ℝ) (a b : ℝ) :
+    IsLocalMinOn f (Icc a b) a ∧ IsGreatest (Set.Ioc a b) b := by sorry`
+  const out = text(`open Set Filter Function\n${source}`)
+  assert.match(out, /y\\in \[a, b\] .*near .*a/)
+  assert.match(out, /b .*is a greatest element of .*\(a, b\]/)
+  for (const prefix of [
+    "",
+    "open Set Finset",
+    "open Set\nnamespace Finset",
+    "open Set hiding Icc",
+    "open Set\ndef Icc (a b : ℝ) : Set ℝ := ∅",
+  ])
+    assert.match(text(`${prefix}\n${source}`), /IsLocalMinOn.*Icc/)
+  assert.match(text(`open Set\n${source.replace("a b : ℝ", "a : ℝ) (b : ℕ")}`), /IsLocalMinOn.*Icc/)
+})
+
+test("compact sublevels and semicontinuity keep the exact sets", () => {
+  const out =
+    text(`example (f : ℝ → ℝ) (S T : Set ℝ) (h : IsClosed S) (k : LowerSemicontinuousOn f T) :
+    IsCompact {x ∈ S | f x ≤ 0} := by sorry`)
+  assert.match(out, /S .*is closed.* and f .*is lower semicontinuous on .*T/)
+  assert.match(out, /x \\in S.*f\(x\) \\le 0.*is compact/)
+})
+
+test("universally quantified claims read the statement, not their equation proofs", () => {
+  for (const kind of ["theorem", "lemma"]) {
+    const source = `${kind} p : ∀ n : Nat, n = n
+  | 0 => rfl
+  | n + 1 => rfl`
+    const statement = text(source)
+    assert.match(statement, /\\forall n \\in \\mathbb\{N\},.*n = n\./)
+    assert.equal(text(source.replace("n + 1 => rfl", "n + 1 => False.elim bogus")), statement)
+  }
+})

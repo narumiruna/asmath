@@ -168,7 +168,7 @@ export function expression(xs: Part[], scope: Scope, depth = 0): Expr {
   // The body of an unparenthesized quantifier extends to the right margin.
   const stop = xs.findIndex((x) => typeof x === "string" && quantifiers.has(x))
   const prefix = stop < 0 ? xs : xs.slice(0, stop)
-  for (const ops of [[":"], ["↔", "<->"], ["→", "->"], ["∨"], ["∧"], relations]) {
+  for (const ops of [[":"], ["↔", "<->"], ["→", "->", "→L[ℝ]", "→L[ℂ]"], ["∨"], ["∧"], relations]) {
     const i = prefix.findIndex(
       (x) => typeof x === "string" && (Array.isArray(ops) ? ops.includes(x) : ops.has(x)),
     )
@@ -237,6 +237,15 @@ export function isCondition(e?: Expr): boolean {
   if (head.definition) return head.definition.conclusion === "Prop"
   if (head.receiver) return !!nonemptyReceiver(e)
   if (e.kind === "ref") return builtin(e, "True") || builtin(e, "False")
+  if (!builtin(head, head.name)) return false
+  if (/^(?:Is(?:Atom|Coatom|Cofinal|Coinitial)|Bdd(?:Above|Below))$/.test(head.name))
+    return e.args.length === 1
+  if (
+    /^(?:Is(?:Greatest|Least|LUB|GLB|CofinalFor|CoinitialFor|LocalMin|LocalMax)|Disjoint|Codisjoint)$/.test(
+      head.name,
+    )
+  )
+    return e.args.length === 2
   // An unknown type may carry data (for example ContinuousMap). Keep its binder.
   return /^(?:True|False|Is(?:Compact|Closed|Open|Connected|Bounded|Preconnected|LocallyClosed|(?:Local)?(?:Min|Max)(?:On|At))|Continuous(?:On|At|WithinAt)?|(?:Strong)?Convex(?:On)?|(?:Lower|Upper)Semicontinuous(?:On)?|Differentiable(?:On|At)?|HasFDerivAt|Lipschitz(?:On)?With|Tendsto|Not|(?:Set\.)?Nonempty)$/.test(
     head.name,
@@ -295,9 +304,22 @@ export function context(d: Declaration, hover?: string | null) {
     if (notation) add({ open: "notation", args: [notation[1], ":", ...parts(notation[2])] }, false)
   }
   if (colon >= local.length) {
-    for (const p of inferred.slice(0, colon)) add(p, true)
-    // Hover elaborates the signature, not the body we read from source.
-    for (const entry of d.context) addNotation(entry)
+    // Hover can print a local abbreviation inside an inferred binder. Bind it
+    // after its parameters, but before the first use rather than after the header.
+    const pending = new Set(d.context.filter((entry) => /\bnotation\s+"/.test(entry)))
+    for (const p of inferred.slice(0, colon)) {
+      if (typeof p !== "string" && pending.size) {
+        const type = p.args.slice(p.args.indexOf(":") + 1)
+        for (const entry of pending) {
+          const name = entry.match(/\bnotation\s+"([^"]+)"/)?.[1]
+          if (!name || !type.includes(name)) continue
+          addNotation(entry)
+          pending.delete(entry)
+        }
+      }
+      add(p, true)
+    }
+    for (const entry of pending) addNotation(entry)
   } else {
     for (const entry of d.context) {
       if (/^variables?\b/.test(entry)) for (const p of parts(entry).slice(1)) add(p, false)

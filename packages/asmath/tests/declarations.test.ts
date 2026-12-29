@@ -88,6 +88,23 @@ test("the global interpretation requires a resolved definition and the matching 
   }
 })
 
+test("an inferred binder can refer to local notation with earlier parameters", () => {
+  const [d] = parseSource(`variable {ι H : Type*}
+local notation "X" => EuclideanSpace ℝ ι
+variable (A : X →L[ℝ] H)
+theorem sample : A = A := by rfl`)
+  const hover = "```lean\nsample {ι H : Type u} (A : X →L[ℝ] H) : A = A\n```"
+  const rendered = text(d, hover)
+  assert.match(rendered, /X := \\mathbb\{R\}\^\{ι\}.*A : X .*cont\. linear.* H/)
+  assert.doesNotMatch(rendered, /\\to L\(/)
+})
+
+test("a parameter moved out of ∀ by hover has just one binder", () => {
+  const [d] = parseSource("lemma identity : ∀ n, n = n := fun n : Nat => rfl")
+  const rendered = text(d, "```lean\nidentity (n : ℕ) : n = n\n```")
+  assert.match(rendered, /^\\forall n \\in \\mathbb\{N\},/)
+})
+
 test("hover adds inferred binders without erasing the notation in the definition", () => {
   const [d] = parseSource(`local notation "IsMinOn" => IsMaxOn\n${feasible}`)
   const signature = "```lean\nbest {X : Type} (f : X → ℝ) (S : Set X) : Set X\n```"

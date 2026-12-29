@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import katex from "katex"
-import { formula, typeset } from "../src/math.ts"
+import { formula, parts, relation, render, typeset } from "../src/math.ts"
 import { leanBlock, parseSource } from "../src/source.ts"
 
 function check(tex: string | null) {
@@ -28,6 +28,56 @@ test("goal notation handles implicit membership binders, absolute values and nes
   assert.match(check(formula("‖x‖⁻¹ ^ 2")), /\\left\(.*\^\{-1\}\\right\) \^\{2\}/)
   assert.match(check(formula("x ^ (a - 1)⁻¹")), /x \^\{\\left\( a - 1 \\right\)\^\{-1\}\}/)
   assert.match(check(formula("⋃ i, ⋂ j, s i j")), /bigcup_\{i\}.*bigcap_\{j\}/)
+})
+
+test("set images keep applications together and adjacent operations outside", () => {
+  assert.equal(
+    check(formula("(fun u => d + B u) '' Metric.closedBall 0 r ⊆ t")),
+    String.raw`\left( u \mapsto d + B u \right)\left[\text{Metric.closedBall} 0 r\right] \subseteq t`,
+  )
+  assert.equal(
+    check(formula("x ∈ f '' s ∩ g '' t")),
+    String.raw`x \in f\left[s\right] \cap g\left[t\right]`,
+  )
+  assert.equal(
+    check(formula("s ↓∩ (φ '' u) ∪ t")),
+    String.raw`\mathrm{incl}_{s}^{-1}\left[\left( φ\left[u\right] \right)\right] \cup t`,
+  )
+  assert.equal(check(formula("t ↓∩ s")), String.raw`\mathrm{incl}_{t}^{-1}\left[s\right]`)
+  assert.equal(check(formula("fun z ↦ z + 1")), "z \\mapsto z + 1")
+  for (const input of ["f ''", "f '' «s»", "f '' s ^ n", "g f '' s", "f '' g '' t"])
+    assert.doesNotMatch(check(formula(input)), /\\left\[/)
+  assert.doesNotMatch(check(formula("s ↓∩ u ↓∩ t")), /incl/)
+  assert.equal(check(formula("f'' s")), "f'' s")
+})
+
+test("continuous linear arrows are distinct from implication and ordinary application", () => {
+  for (const [field, letter] of [
+    ["ℝ", "R"],
+    ["ℂ", "C"],
+  ]) {
+    const op = `→L[${field}]`
+    assert.deepEqual(parts(`E ${op} H`), ["E", op, "H"])
+    assert.equal(
+      check(render([op])),
+      String.raw`\xrightarrow{\text{cont. linear}/\mathbb{${letter}}}`,
+    )
+    assert.equal(check(formula(`E ${op} H`)), `E ${render([op])} H`)
+    assert.equal(relation(`E ${op} H`), null)
+  }
+  assert.match(check(formula("E → L [ℝ] H")), /\\to L /)
+  assert.match(check(formula("E →L[K] H")), /\\to L /)
+  assert.deepEqual(parts("«→L[ℝ]»"), ["«→L[ℝ]»"])
+  const [d] = parseSource("example (F : E →L[ℝ] (G →L[ℂ] H)) : True := by trivial")
+  assert.equal(check(typeset(d).assumptions[0]).match(/\\xrightarrow/g)?.length, 2)
+})
+
+test("order isomorphisms retain the order label inside types", () => {
+  assert.deepEqual(parts("α ≃o β"), ["α", "≃o", "β"])
+  assert.equal(check(formula("α ≃ o β")), String.raw`α \simeq o β`)
+  assert.equal(check(formula("α ≃o β")), String.raw`α \simeq_{\mathrm{ord}} β`)
+  assert.equal(check(formula("β ≃ α")), String.raw`β \simeq α`)
+  assert.equal(check(formula("α ≃ o")), String.raw`α \simeq o`)
 })
 
 test("projection uses the right cone and preserves all three conditions", () => {

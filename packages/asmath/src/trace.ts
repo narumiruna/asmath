@@ -1,4 +1,6 @@
+import { at, goal, samePosition as same } from "./evidence.ts"
 import type { LeanClient, Position } from "./lean.ts"
+import { powerCases, powerEquations } from "./powers.ts"
 import type { Declaration, Step } from "./source.ts"
 
 export type Goal = { branch: string; facts: Map<string, string>; target: string }
@@ -13,6 +15,8 @@ export type Trace = {
     kind: "term" | "tactic"
     target: "declaration" | "term" | "goal"
     references?: Reference[]
+    symbols?: Reference[]
+    application?: Step & { type: string }
     branches?: Goal[]
     usingHover?: boolean
     premises?: string[]
@@ -22,28 +26,6 @@ export type Trace = {
 
 type Failure = (at: Position) => void
 type Queries = Pick<LeanClient, "goals" | "termGoal"> & Partial<Pick<LeanClient, "hoverInfo">>
-
-function goal(raw: string): Goal {
-  const [context, target] = raw.split("⊢ ")
-  const facts = new Map<string, string>()
-  for (const line of context.replace(/\n +/g, " ").split("\n")) {
-    const i = line.indexOf(" : ")
-    if (i < 0) continue
-    for (const name of line.slice(0, i).split(" ")) facts.set(name, line.slice(i + 3))
-  }
-  return { branch: context.match(/^case (\S+)/)?.[1] ?? "", facts, target: target?.trim() ?? "" }
-}
-
-function at(step: Step, offset: number): Position {
-  const lines = step.text.slice(0, offset).split("\n")
-  const line = step.start.line + lines.length - 1
-  const character = lines[lines.length - 1].length + (lines.length === 1 ? step.start.character : 0)
-  return { line, character }
-}
-
-function same(a: Position, b: Position) {
-  return a.line === b.line && a.character === b.character
-}
 
 // Bound outstanding Lean requests without cutting a calculation short.
 async function batches<T, R>(items: T[], query: (item: T) => Promise<R>) {
@@ -77,53 +59,80 @@ async function references(
   client: Queries,
   version: number,
   direct: boolean,
+  standalone = false,
 ) {
+  const lists = /^(?:rw|rwa|linarith)\s|^simp\s+(?:only\s*)?\[/.test(step.text)
   const proofHeads = direct || /\b(?:exact|apply|refine|rcases|simpa)\b/.test(step.text)
-  // Separate order cases need only the min/max rules from each simp list.
-  if (!proofHeads && (!/^in[lr]$/.test(before.branch) || !/^simp\s+only\s*\[/.test(step.text)))
-    return []
+  const orderCase = /^in[lr]$/.test(before.branch) && /^simp\s+only\s*\[/.test(step.text)
+  if (!proofHeads && !orderCase && !(lists && standalone)) return []
   const heads = step.text.matchAll(
-    /(?:\b(?:exact|apply|refine|rcases|using|from)\s+|(?:=>|[⟨([,])\s*|\)\.|^)(?=([\p{L}_][\p{L}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{N}_']*)*))/gu,
+    /(?:\b(?:exact|apply|refine|rcases|using|from)\s+|(?:=>|[⟨([,])\s*(?:←\s*)?|\)\.|^)(?=([\p{L}_][\p{L}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{N}_']*)*))/gu,
   )
   const refs = await batches([...heads], async (m) => {
     const token = m[1]
-    let offset = m.index + m[0].length
-    const result: Reference[] = []
-    if (!proofHeads && !/^(min|max)_eq_(left|right)$/.test(token)) return result
-    if ((!direct && !offset) || /^(?:fun|by|_|exact|apply|refine|rcases)$/.test(token))
-      return result
-    const stop = offset + token.length
-    while (offset < stop) {
-      const start = at(step, offset)
-      const dot = step.text.indexOf(".", offset)
-      const next = dot < 0 ? stop : Math.min(dot, stop)
-      const part = step.text.slice(offset, next)
-      if (!before.facts.has(part)) {
-        const hover = await client.hoverInfo?.(start, version).catch(() => null)
-        const range = hover?.range
-        if (range && same(range.start, start) && range.end.line === start.line) {
-          const end = offset + range.end.character - start.character
-          // A local variable's hover is just "name : type", never a
-          // declaration signature with universes or parameters.
-          const name = hover.contents.value.match(/^```lean\s+([^\s{]+?)(?=\.\{|\s+[{[(])/u)?.[1]
-          const text = step.text.slice(offset, end)
-          if (
-            name &&
-            end >= next &&
-            (end === stop || (end < stop && step.text[end] === ".")) &&
-            (name === text || name.endsWith(`.${text}`))
-          ) {
-            result.push({ text, name, ...range })
-            offset = end + 1
-            continue
-          }
-        }
-      }
-      offset = next + 1
-    }
-    return result
+    const offset = m.index + m[0].length
+    if (!proofHeads && !standalone && !/^(min|max)_eq_(left|right)$/.test(token)) return []
+    if ((!direct && !offset) || /^(?:fun|by|_|exact|apply|refine|rcases)$/.test(token)) return []
+    return resolveToken(step, token, offset, before, client, version)
   })
   return refs.flat()
+}
+
+async function resolveToken(
+  step: Step,
+  token: string,
+  offset: number,
+  before: Goal,
+  client: Queries,
+  version: number,
+) {
+  const result: Reference[] = []
+  const stop = offset + token.length
+  while (offset < stop) {
+    const start = at(step, offset)
+    const dot = step.text.indexOf(".", offset)
+    const next = dot < 0 ? stop : Math.min(dot, stop)
+    const part = step.text.slice(offset, next)
+    if (!before.facts.has(part)) {
+      const hover = await client.hoverInfo?.(start, version).catch(() => null)
+      const range = hover?.range
+      if (range && same(range.start, start) && range.end.line === start.line) {
+        const end = offset + range.end.character - start.character
+        // A local variable's hover is just "name : type", never a
+        // declaration signature with universes or parameters.
+        const name = hover.contents.value.match(/^```lean\s+([^\s{]+?)(?=\.\{|\s+[{[(])/u)?.[1]
+        const text = step.text.slice(offset, end)
+        if (
+          name &&
+          end >= next &&
+          (end === stop || (end < stop && step.text[end] === ".")) &&
+          (name === text || name.endsWith(`.${text}`))
+        ) {
+          result.push({ text, name, ...range })
+          offset = end + 1
+          continue
+        }
+      }
+    }
+    offset = next + 1
+  }
+  return result
+}
+
+async function symbols(d: Declaration, before: Goal, client: Queries, version: number) {
+  const { conclusion: text, conclusionStart: start } = d
+  if (!text || !start || !client.hoverInfo) return []
+  const step = { text, start, end: start }
+  const tokens = [
+    ...text.matchAll(/[\p{L}_][\p{L}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{N}_']*)*/gu),
+  ].filter(([token]) => token.length > 1 && !before.facts.has(token) && token !== "fun")
+  if (tokens.length > 48) return []
+  const uses = await batches(tokens, (match) =>
+    resolveToken(step, match[0], match.index, before, client, version),
+  )
+  // Unresolved occurrences must not borrow another use's binding.
+  const unresolved = new Set(tokens.filter((_, i) => !uses[i].length).map(([token]) => token))
+  return uses.flat().filter((ref) => !unresolved.has(ref.text))
 }
 
 function evidence(step: Step, before: Goal, refs: Reference[], direct = false) {
@@ -175,6 +184,23 @@ async function usingTerm(
   return { terms: [] }
 }
 
+// For the first supplied equality, keep its instantiated type. In particular,
+// the type of the local receiver of a projection is not the equality it proves.
+async function application(step: Step, client: Queries, version: number) {
+  if (step.text.includes(",") && !(step.text.startsWith("rw") && step.text.includes("image")))
+    return
+  const list = step.text.match(
+    /^(?:rw|linarith\s+only)\s*\[\s*(?:←\s*)?([\p{L}_][\p{L}\p{N}_'.]*(?:\s+[\p{L}_][\p{L}\p{N}_']*)*)\s*(?:,|\]$)/u,
+  )
+  if (!list) return
+  const text = list[1]
+  const offset = step.text.indexOf(text, step.text.indexOf("[") + 1)
+  const end = at(step, offset + text.length)
+  const { terms } = await usingTerm({ ...step, end }, offset, client, version)
+  const [type] = terms
+  if (type) return { text, type, start: at(step, offset), end }
+}
+
 async function subterms(
   step: Step,
   client: Queries,
@@ -219,6 +245,8 @@ export async function traceProof(
     return []
   }
   if (!d.steps.length && d.bodyStart && d.body && !/^by\b/.test(d.body)) {
+    if (d.body.startsWith("|"))
+      return (await powerEquations(d, client, version)) ?? unavailable(d.bodyStart)
     const step = { start: d.bodyStart, end: d.bodyStart, text: d.body }
     step.end = at(step, d.body.length)
     const term = await client.termGoal(step.start, version)
@@ -238,6 +266,8 @@ export async function traceProof(
       references(step, before, client, version, true),
     ])
     provenance.references = refs
+    if (d.conclusion?.includes("⊆") || d.conclusion?.includes("Nonempty"))
+      provenance.symbols = await symbols(d, before, client, version)
     provenance.head = evidence(step, before, refs, true)
     if (!/^calc\b/.test(d.body)) step.text = `exact ${d.body}`
     return [{ step, before, after: [], rewrites: [], terms, provenance }]
@@ -261,7 +291,26 @@ export async function traceProof(
       const state = goal(gs[0])
       return subject ? state.facts.get(subject) : state.target
     })
-    const refs = await references(step, initial, client, version, false)
+    const standalone = d.steps.length === 1 && !after.length
+    const [refs, names, applied] = await Promise.all([
+      references(
+        step,
+        initial,
+        client,
+        version,
+        false,
+        standalone ||
+          (d.steps.length === 2 &&
+            ((!trace.length && /^rw\b/.test(step.text)) ||
+              (!after.length && /^linarith\s+only\b/.test(step.text)))),
+      ),
+      !trace.length && d.steps.length <= 2 && /^(?:simp|simpa|rw)\b/.test(step.text)
+        ? symbols(d, initial, client, version)
+        : undefined,
+      d.steps.length <= 2 && (!after.length || (!trace.length && step.text.includes("image")))
+        ? application(step, client, version)
+        : undefined,
+    ])
     const premises =
       usingHover && refs.some((ref) => ref.name === "Filter.Tendsto.mul_const")
         ? (
@@ -280,6 +329,8 @@ export async function traceProof(
         target: "goal",
         head: evidence(step, initial, refs),
         references: refs,
+        symbols: names,
+        application: applied,
         usingHover,
         premises,
         branches: branches?.map(goal),
@@ -289,5 +340,6 @@ export async function traceProof(
     })
   }
   if (!trace.length) return unavailable(d.bodyStart ?? d.position)
+  if (trace.some((t) => /^calc\b/.test(t.step.text))) await powerCases(trace, d, client, version)
   return trace
 }

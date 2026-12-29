@@ -17,7 +17,7 @@ import {
   type Statement,
 } from "./declarations.ts"
 import { finiteResult, structuralStatement } from "./equations.ts"
-import { type Part, render } from "./math.ts"
+import { type Part, parts, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Declaration } from "./source.ts"
 
@@ -73,10 +73,213 @@ function universe(e: Expr) {
   return builtin(head, "Type") || builtin(head, "Sort")
 }
 
+// Compare the actual domains, not their printed names. Unsupported types and
+// projections do not establish that two terms are in the same order.
+function sameDomain(a?: Expr, b?: Expr) {
+  if (a?.kind !== "ref" || b?.kind !== "ref" || a.ambiguous || b.ambiguous) return false
+  if (a.binding || b.binding) return a.binding === b.binding
+  return a.name === b.name && a.definition === b.definition
+}
+
+function bounds(e: Expr) {
+  if (e.kind !== "apply" || e.args.length !== 1) return
+  if (builtin(e.head, "upperBounds")) return "upper"
+  if (builtin(e.head, "lowerBounds")) return "lower"
+}
+
+function hasClass(stmt: Statement, domain: Expr, ...classes: string[]) {
+  return stmt.bindings.some(
+    ({ instance, type }) =>
+      instance &&
+      type?.kind === "apply" &&
+      type.args.length === 1 &&
+      sameDomain(domain, type.args[0]) &&
+      classes.some((name) => builtin(type.head, name)),
+  )
+}
+
+// In the module that defines atoms the head is a resolved definition, not
+// a builtin. Check its entire predicate, including both bound variables.
+function definesAtom(stmt?: Statement) {
+  if (stmt?.content.kind !== "definition" || !builtin(stmt.content.result, "Prop")) return false
+  const params = stmt.bindings.filter((b) => b.explicit)
+  const [a] = params
+  if (params.length !== 1 || !a.type || !hasClass(stmt, a.type, "OrderBot")) return false
+  const { value } = stmt.content
+  if (value.kind !== "binary" || value.op !== "∧") return false
+  const { left, right } = value
+  if (
+    left.kind !== "binary" ||
+    left.op !== "≠" ||
+    !refers(left.left, a) ||
+    !builtin(left.right, "⊥")
+  )
+    return false
+  if (right.kind !== "binder" || right.op !== "∀" || right.variable.type) return false
+  const { variable, body } = right
+  if (body.kind !== "binary" || body.op !== "→") return false
+  const { left: lt, right: eq } = body
+  return (
+    lt.kind === "binary" &&
+    lt.op === "<" &&
+    refers(lt.left, variable) &&
+    refers(lt.right, a) &&
+    eq.kind === "binary" &&
+    eq.op === "=" &&
+    refers(eq.left, variable) &&
+    builtin(eq.right, "⊥")
+  )
+}
+
+const extrema = new Map(
+  Object.entries({
+    IsGreatest: "a greatest element",
+    IsLeast: "a least element",
+    IsLUB: "a least upper bound",
+    IsGLB: "a greatest lower bound",
+  }),
+)
+const properties = new Map(
+  Object.entries({
+    BddAbove: "bounded above",
+    BddBelow: "bounded below",
+    IsCofinal: "cofinal",
+    IsCoinitial: "coinitial",
+    IsCompact: "compact",
+    IsClosed: "closed",
+  }),
+)
+const regularity = new Map(
+  Object.entries({
+    ContinuousOn: "continuous",
+    LowerSemicontinuousOn: "lower semicontinuous",
+    UpperSemicontinuousOn: "upper semicontinuous",
+  }),
+)
+
 // Only the notation below is constructed here. All source atoms, including
 // names, and all expressions outside our fragment go through the math renderer.
 function formatter(stmt: Statement) {
   const used = new Set(stmt.bindings.map((b) => b.name))
+  const inferred = new Map<Binding, Expr>()
+
+  function pointType(e: Expr): Expr | undefined {
+    if (e.kind === "binary" && e.op === ":") return e.right
+    if (e.kind !== "ref" || !e.binding || e.binding.notation) return
+    if (!e.binding.type) return inferred.get(e.binding)
+    return e.binding.restricted ? setDomain(e.binding.type) : e.binding.type
+  }
+
+  // Only resolve the short interval notation when Set is explicitly open.
+  const openSet =
+    stmt.source.context.some(
+      (s) => /^open (?:\w+ )*Set(?: \w+)*$/.test(s) && !/\b(?:scoped|hiding|renaming)\b/.test(s),
+    ) &&
+    !/\b(?:Finset|Multiset)\b/.test(stmt.source.namespace ?? "") &&
+    !stmt.source.context.some((s) => /^open .*\b(?:Finset|Multiset)\b/.test(s))
+  function interval(e: Expr) {
+    if (e.kind !== "apply" || !builtin(e.head, e.head.name)) return
+    const [, ns, notation] = /^(Set\.)?(I[co][co])$/.exec(e.head.name) ?? []
+    if (!notation || (!ns && !openSet) || e.args.length !== 2) return
+    const domain = pointType(e.args[0])
+    if (domain && sameDomain(domain, pointType(e.args[1]))) return { domain, notation }
+  }
+
+  function setDomain(e: Expr): Expr | undefined {
+    if (e.kind === "apply") return bounds(e) ? setDomain(e.args[0]) : interval(e)?.domain
+    if (e.kind === "binder" && e.op === "setOf") {
+      const { variable, body } = e
+      if (variable.type) return variable.restricted ? setDomain(variable.type) : variable.type
+      const first = body.kind === "binary" && body.op === "∧" ? body.left : body
+      if (first.kind === "binary" && first.op === "∈" && refers(first.left, variable))
+        return setDomain(first.right)
+    }
+    const type = pointType(e)
+    if (type?.kind === "apply" && builtin(type.head, "Set") && type.args.length === 1)
+      return type.args[0]
+  }
+
+  function predicate(e: Extract<Expr, { kind: "apply" }>, [f, s, x]: string[], target?: Statement) {
+    const { head, args } = e
+    const domain = setDomain(args[0])
+    if (domain && builtin(head, head.name)) {
+      const property = properties.get(head.name)
+      if (property && args.length === 1) return tex`${f} \text{ is ${property}}`
+      const extremum = extrema.get(head.name)
+      if (extremum && args.length === 2 && sameDomain(domain, pointType(args[1])))
+        return tex`${s} \text{ is ${extremum} of } ${f}`
+      if (
+        (builtin(head, "IsCofinalFor") || builtin(head, "IsCoinitialFor")) &&
+        args.length === 2 &&
+        sameDomain(domain, setDomain(args[1]))
+      ) {
+        const a = symbol(fresh("a", used))
+        const b = symbol(fresh("b", used))
+        const op = head.name === "IsCofinalFor" ? "\\le" : "\\ge"
+        return tex`\forall ${a}\in ${f},\,\exists ${b}\in ${s},\, ${a} ${op} ${b}`
+      }
+    }
+    const order = pointType(args[0])
+    if (
+      order &&
+      (head.name === "IsAtom" ||
+        head.name === "IsCoatom" ||
+        builtin(head, "Disjoint") ||
+        builtin(head, "Codisjoint"))
+    ) {
+      const dual = head.name === "IsCoatom" || head.name === "Codisjoint"
+      const complete = hasClass(stmt, order, "CompleteLattice", "BooleanAlgebra")
+      const bounded =
+        complete || hasClass(stmt, order, "BoundedOrder", dual ? "OrderTop" : "OrderBot")
+      if (
+        bounded &&
+        args.length === 1 &&
+        (builtin(head, "IsAtom") ||
+          builtin(head, "IsCoatom") ||
+          (head.name === "IsAtom" && definesAtom(target)))
+      )
+        return tex`${f} \text{ is ${dual ? "a coatom" : "an atom"}}`
+      // An order with bottom alone need not have a meet.
+      if (
+        bounded &&
+        args.length === 2 &&
+        (builtin(head, "Disjoint") || builtin(head, "Codisjoint")) &&
+        sameDomain(order, pointType(args[1])) &&
+        (complete ||
+          hasClass(
+            stmt,
+            order,
+            "Lattice",
+            "DistribLattice",
+            dual ? "SemilatticeSup" : "SemilatticeInf",
+          ))
+      )
+        return dual ? tex`${f} \sqcup ${s} = \top` : tex`${f} \sqcap ${s} = \bot`
+    }
+    const fn = args[0].kind === "ref" && args[0].binding?.type
+    if (fn && fn.kind === "binary" && ["→", "->"].includes(fn.op) && builtin(head, head.name)) {
+      const property = regularity.get(head.name)
+      if (property && args.length === 2 && sameDomain(fn.left, setDomain(args[1])))
+        return tex`${f} \text{ is ${property} on } ${s}`
+      // Local comparisons need not imply membership in the constraint set.
+      const on = builtin(head, "IsLocalMinOn") || builtin(head, "IsLocalMaxOn")
+      if (
+        (on || builtin(head, "IsLocalMin") || builtin(head, "IsLocalMax")) &&
+        args.length === (on ? 3 : 2) &&
+        (!on || sameDomain(fn.left, setDomain(args[1])))
+      ) {
+        const point = args[on ? 2 : 1]
+        if (sameDomain(fn.left, pointType(point))) {
+          const y = symbol(fresh("y", used))
+          const a = on ? x : s
+          const op = builtin(head, "IsLocalMin") || builtin(head, "IsLocalMinOn") ? "\\le" : "\\ge"
+          const where = on ? tex`${y}\in ${s}` : y
+          return tex`${f}(${a}) ${op} ${f}(${y})\ \text{for all } ${where} \text{ near } ${a}`
+        }
+      }
+    }
+  }
+
   function show(e: Expr, nested = false): string {
     const group = (text: string) => (nested ? `(${text})` : text)
     if (e.kind === "raw") return render(e.grouped ? [{ open: "(", args: e.tokens }] : e.tokens)
@@ -90,6 +293,18 @@ function formatter(stmt: Statement) {
       return symbol(e.binding?.name ?? e.name)
     }
     if (e.kind === "binary") {
+      const bound = bounds(e.right)
+      if (
+        e.op === "∈" &&
+        bound &&
+        e.right.kind === "apply" &&
+        sameDomain(pointType(e.left), setDomain(e.right))
+      ) {
+        const description = bound === "upper" ? "an upper" : "a lower"
+        return group(
+          tex`${show(e.left)} \text{ is ${description} bound of } ${show(e.right.args[0])}`,
+        )
+      }
       const op = e.op === "→" && isCondition(e.left) ? "\\Rightarrow" : symbol(e.op)
       const join = (x: Expr) =>
         show(
@@ -113,10 +328,16 @@ function formatter(stmt: Statement) {
         body.left.op === "∈" &&
         refers(body.left.left, e.variable)
       ) {
+        const domain = setDomain(body.left.right)
+        if (domain) inferred.set(e.variable, domain)
         index = `${index} \\in ${show(body.left.right)}`
         body = body.right
       }
-      if (e.op === "setOf") return tex`\left\{${index}\mid ${show(body)}\right\}`
+      if (e.op === "setOf") {
+        const domain = setDomain(e)
+        if (domain) inferred.set(e.variable, domain)
+        return tex`\left\{${index}\mid ${show(body)}\right\}`
+      }
       if (e.op === "⨅" || e.op === "⨆")
         return `${e.op === "⨅" ? "\\inf" : "\\sup"}_{${index}} ${show(body)}`
       if (e.op === "fun") return group(`${index} \\mapsto ${show(body)}`)
@@ -125,10 +346,20 @@ function formatter(stmt: Statement) {
     const { head, args } = e
     const names = args.map((x) => show(x))
     const [f, s, x] = names
+    if (builtin(head, "EuclideanSpace") && args.length === 2 && builtin(args[0], "ℝ"))
+      return tex`\mathbb{R}^{${s}}`
     if (builtin(head, "Set") && args.length === 1) return `\\mathcal{P}(${f})`
     if (builtin(head, "Set.Nonempty") && args.length === 1) return group(`${f} \\ne \\emptyset`)
     if ((builtin(head, "min") || builtin(head, "max")) && args.length === 2)
       return `${head.name === "min" ? "\\min" : "\\max"}\\{${f}, ${s}\\}`
+    const range = interval(e)
+    if (range)
+      return `${range.notation[1] === "c" ? "[" : "("}${f}, ${s}${range.notation[2] === "c" ? "]" : ")"}`
+    const bound = bounds(e)
+    if (bound && setDomain(args[0])) return tex`\text{${bound} bounds}(${f})`
+    const target = resolvedDefinition(e)
+    const description = predicate(e, names, target)
+    if (description) return group(description)
     const objective = args[0].kind === "ref" ? f : `(${f})`
     if ((builtin(head, "IsMinOn") || builtin(head, "IsMaxOn")) && args.length === 3) {
       const y = symbol(fresh("y", used))
@@ -136,7 +367,6 @@ function formatter(stmt: Statement) {
         tex`\forall ${y}\in ${s},\, ${objective}(${x}) ${head.name === "IsMinOn" ? "\\le" : "\\ge"} ${objective}(${y})`,
       )
     }
-    const target = resolvedDefinition(e)
     if (target && args.length === 2 && minimizer(target)) {
       return argmin(objective, s, symbol(fresh("z", used)))
     }
@@ -185,6 +415,12 @@ const spaces = new Map(
     LinearOrder: "a linearly ordered set",
     PartialOrder: "a partially ordered set",
     Preorder: "a preordered set",
+    SemilatticeInf: "a meet-semilattice",
+    SemilatticeSup: "a join-semilattice",
+    Lattice: "a lattice",
+    DistribLattice: "a distributive lattice",
+    CompleteLattice: "a complete lattice",
+    BooleanAlgebra: "a Boolean algebra",
     TopologicalSpace: "a topological space",
     MetricSpace: "a metric space",
   }),
@@ -264,6 +500,14 @@ function background(stmt: Statement, show: Format) {
           phrase[1] = ` be ${kind}`
           break
         }
+      const bounded = take("BoundedOrder")
+      const bottom = bounded || take("OrderBot")
+      if (bottom) phrase.push(" with a least element ", math("\\bot"))
+      if (bounded || take("OrderTop"))
+        phrase.push(
+          bottom ? " and a greatest element " : " with a greatest element ",
+          math("\\top"),
+        )
       objects.push(phrase)
     } else {
       const group = stmt.bindings.filter((x) => x.type === type)
@@ -531,16 +775,43 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
     // and the existing renderer for local assignments and unsupported clauses.
     const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
     if (/\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text)) return
-    const stmt = /^\s*\|/.test(d.body) ? structuralStatement(d, hover) : declaration(d, hover)
+    // The equations after a universally quantified claim are proof branches,
+    // not defining equations. Read only the stated conclusion here.
+    const proof =
+      (d.kind === "theorem" || d.kind === "lemma") && /^\s*(?:∀|forall\b)/.test(d.conclusion ?? "")
+    const stmt =
+      !proof && /^\s*\|/.test(d.body) ? structuralStatement(d, hover) : declaration(d, hover)
     if (!stmt) return
     if (
       stmt.bindings.some(
-        ({ type }) =>
+        ({ type, notation }) =>
           type?.kind === "apply" &&
+          !(notation && builtin(type.head, "EuclideanSpace") && builtin(type.args[0], "ℝ")) &&
           ["ProperCone", "WithLp", "EuclideanSpace"].some((name) => builtin(type.head, name)),
       )
     )
       return
+    // Hover can move a final ∀ into the parameter list. Keep the domain,
+    // not a second independent variable of the same name.
+    if (proof && hover && stmt.content.kind === "claim") {
+      const q = stmt.content.conclusion
+      const last = stmt.bindings.at(-1)
+      if (
+        q.kind === "binder" &&
+        q.op === "∀" &&
+        !q.variable.type &&
+        last?.explicit &&
+        last.name === q.variable.name &&
+        !parts(d.signature).some(
+          (p) => typeof p !== "string" && p.args.slice(0, p.args.indexOf(":")).includes(last.name),
+        ) &&
+        !last.referenced &&
+        last.type
+      ) {
+        q.variable.type = last.type
+        stmt.bindings.pop()
+      }
+    }
     const show = formatter(stmt)
     const body =
       stmt.content.kind === "definition"

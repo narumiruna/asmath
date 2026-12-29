@@ -55,17 +55,21 @@ test("closing tactics preserve prose, punctuation and inline math", () => {
     ["ring", "x + x = 2 * x", expansion],
     ["ring_nf", "x + x = 2 * x", expansion],
     ["norm_num", "2 + 2 = 4", ["Direct calculation gives ", { math: "2 + 2 = 4" }, "."]],
-    [
-      "linarith [h]",
-      "x ≤ y",
-      ["A linear combination of the given relations yields ", { math: "x \\le y" }, "."],
-    ],
     ["abel", "x - x = 0", collection],
     ["module", "x - x = 0", collection],
     ["trivial", "True", ["The claim follows immediately."]],
   ] as const) {
     assert.deepEqual(compose([step(text, goal(target))]), [{ paragraph }], text)
   }
+})
+
+test("a closed goal is not an explanation of a simplification or linear combination", () => {
+  for (const text of ["simp", "simp only [real_inner_comm]", "linarith [h]", "linarith only [h]"]) {
+    assert.deepEqual(compose([step(text, goal("x ≤ y"))]), [{ missing: 7, character: 4 }])
+  }
+  const rewrite = step("rw [rule]", goal("f x = f y"))
+  rewrite.rewrites = ["f y = f y"]
+  assert.deepEqual(compose([rewrite]), [{ missing: 7, character: 4 }])
 })
 
 test("exact recognizes commutativity by theorem head but prefers a local hypothesis", () => {

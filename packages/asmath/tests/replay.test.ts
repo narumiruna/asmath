@@ -5,7 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { createDocument, type DocumentState } from "asmath/document"
 import { LeanClient } from "../src/lean.ts"
-import { parseSource } from "../src/source.ts"
+import { type Declaration, parseSource } from "../src/source.ts"
 import {
   buildStamp,
   checkImports,
@@ -137,38 +137,51 @@ test("a changed import or rebuilt module invalidates the run, not an unrelated d
   assert.throws(() => checkImports(imported, ["Dependency"]), /Modified import/)
 })
 
-test("a generated partner cannot reuse the original article, and duplicates are not matches", () => {
-  const rows = parseSource(
-    "theorem left : True := by trivial\nexample : True := by trivial\nexample : True := by trivial",
-  )
-  const ranges = rows.map((r) => ({ start: { line: r.position.line, character: 0 }, end: r.end! }))
-  const commands: Inventory["commands"] = ranges.map((range, i) => ({
+function command(
+  row: Declaration,
+  name = row.name,
+  syntax = row.kind,
+): Inventory["commands"][number] {
+  assert.ok(row.end)
+  const range = { start: { line: row.position.line, character: 0 }, end: row.end }
+  const keyword = !row.name && row.kind === "instance"
+  const start = keyword ? range.start : row.position
+  const end = { ...start, character: start.character + (keyword ? "instance" : row.name).length }
+  return {
     ...range,
     kind: "Lean.Parser.Command.declaration",
     sorry: false,
     guarded: false,
     failed: false,
-    items: [
-      {
-        ...range,
-        kind: i ? "Lean.Parser.Command.example" : "Lean.Parser.Command.theorem",
-        proof: true,
-      },
-    ],
-    declarations: i
-      ? []
-      : ["left", "right"].map((name) => ({
-          kind: "theorem",
-          proof: true,
-          name,
-          userName: name,
-          selection: { start: rows[0].position, end: range.end },
-          instance: false,
-          internal: false,
-          auxiliary: false,
-          sorry: false,
-        })),
-  }))
+    items: [{ ...range, kind: `Lean.Parser.Command.${syntax}`, proof: true }],
+    declarations: name
+      ? [
+          {
+            kind: row.kind,
+            proof: true,
+            name,
+            userName: name,
+            selection: { start, end },
+            instance: row.kind === "instance",
+            internal: false,
+            auxiliary: false,
+            sorry: false,
+          },
+        ]
+      : [],
+  }
+}
+
+test("a generated partner cannot reuse the original article, and duplicates are not matches", () => {
+  const rows = parseSource(
+    "theorem left : True := by trivial\nexample : True := by trivial\nexample : True := by trivial",
+  )
+  const commands = rows.map((row) => command(row))
+  commands[0].declarations.push({
+    ...commands[0].declarations[0],
+    name: "right",
+    userName: "right",
+  })
   const report = align(commands, rows)
   assert.deepEqual(
     report.pairs.flat().map(({ row }) => row),
@@ -189,4 +202,109 @@ test("a generated partner cannot reuse the original article, and duplicates are 
   assert.ok(duplicated.issues.includes("duplicate: 0/left"))
   assert.ok(duplicated.issues.includes("unexpected row: 3"))
   assert.ok(align(commands, rows.slice(0, 2)).issues.includes("missing: 2/example:0"))
+})
+
+test("identities use full Lean names and command-local example ordinals, even for missing rows", () => {
+  const rows = parseSource(
+    "axiom a : True\nexample : True := by trivial\nexample : True := by trivial",
+  )
+  const [named, first, second] = rows.map((row) => command(row))
+  const constant = named.declarations[0]
+  constant.name = "_private.A.0.a"
+  first.end = second.end
+  first.items.push({ ...first.items[0], kind: "Lean.Parser.Term.letDecl" }, ...second.items)
+  const { pairs, issues } = align([named, first], rows.slice(0, 2))
+  assert.deepEqual(issues, ["missing: 1/example:2"])
+  assert.deepEqual(pairs[0][0], {
+    id: constant.name,
+    itemId: { commandIndex: 0, fullName: constant.name },
+    range: constant.selection,
+    syntaxKind: "Lean.Parser.Command.axiom",
+    semanticProof: true,
+    proof: false,
+    row: 0,
+  })
+  assert.deepEqual(
+    pairs[1].map((p) => p.itemId),
+    [
+      { commandIndex: 1, anonymousOrdinal: 0 },
+      { commandIndex: 1, anonymousOrdinal: 1 },
+    ],
+  )
+  assert.deepEqual(pairs[1][1].range, { start: second.start, end: second.end })
+  assert.equal(pairs[1][1].row, null)
+})
+
+test("duplicating a full Lean identity cannot claim either row, even at distinct positions", () => {
+  const rows = parseSource("theorem t : True := trivial\ntheorem t : True := trivial")
+  const { pairs, issues } = align(
+    rows.map((row) => command(row)),
+    rows,
+  )
+  assert.deepEqual(
+    pairs.flat().map((p) => p.row),
+    [null, null],
+  )
+  assert.ok(issues.includes("duplicate identity: 0/t"))
+  assert.ok(issues.includes("duplicate identity: 1/t"))
+})
+
+test("qualified names unquote ordinary components without flattening dots or numeric strings", () => {
+  const [row] = parseSource("namespace «Prop»\ntheorem «P».«t» : True := trivial")
+  const cmd = command(row, "Prop.P.t")
+  assert.deepEqual(align([cmd], [row]).issues, [])
+  for (const name of ["«P.t»", "«P».«t", "«P»", "P.t.extra"]) {
+    const report = align([cmd], [{ ...row, name }])
+    assert.equal(report.pairs[0][0].row, null)
+    assert.ok(report.issues.includes("unexpected row: 0"))
+  }
+  const [numeric] = parseSource("theorem «1» : True := trivial")
+  assert.equal(align([command(numeric, "1")], [numeric]).pairs[0][0].row, null)
+})
+
+test("only class-width source evidence can reconcile class with structure syntax", () => {
+  const [row] = parseSource("class C : Prop where")
+  const cmd = command(row, "C", "structure")
+  const constant = cmd.declarations[0]
+  constant.kind = "inductive"
+  constant.proof = false
+  assert.deepEqual(align([cmd], [row]).issues, [])
+  assert.ok(align([cmd], [{ ...row, kind: "structure" }]).issues.includes("wrong kind: 0/C"))
+  constant.kind = "theorem"
+  assert.ok(align([cmd], [row]).issues.includes("wrong kind: 0/C"))
+  const [structure] = parseSource("structure C : Prop where")
+  const actual = command(structure)
+  actual.declarations[0].kind = "inductive"
+  assert.ok(align([actual], [{ ...structure, kind: "class" }]).issues.includes("wrong kind: 0/C"))
+})
+
+test("an anonymous instance needs one unique keyword selection, not an attribute or a prefix", () => {
+  const [row] = parseSource("@[dual]\ninstance : P := by trivial")
+  const cmd = command(row, "instP")
+  cmd.start = { line: 0, character: 0 }
+  const original = cmd.declarations[0]
+  const dual = {
+    ...original,
+    name: "instQ",
+    userName: "instQ",
+    selection: { start: { line: 0, character: 2 }, end: { line: 0, character: 6 } },
+  }
+  cmd.declarations.unshift(dual)
+  const report = align([cmd], [row])
+  assert.deepEqual(
+    report.pairs[0].map((p) => p.row),
+    [null, 0],
+  )
+  assert.deepEqual(report.issues, ["missing: 0/instQ"])
+  assert.ok(original.selection)
+  dual.selection = original.selection
+  const collision = align([cmd], [row])
+  assert.deepEqual(
+    collision.pairs[0].map((p) => p.row),
+    [null, null],
+  )
+  assert.ok(collision.issues.includes("unexpected row: 0"))
+  cmd.declarations.shift()
+  original.selection.end.character--
+  assert.equal(align([cmd], [row]).pairs[0][0].row, null)
 })
