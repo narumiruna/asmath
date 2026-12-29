@@ -22,8 +22,8 @@ export type Declaration = {
 }
 
 // A prime on an identifier cannot open a character literal (as in f' '' s).
-const literal =
-  /(?<![\p{L}\p{M}\p{N}_'])'(?:\\.|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
+export const literal =
+  /(?<![\p{L}\p{M}\p{N}_'])'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.)|[^'\\\r\n])'|(?<![\p{L}\p{N}_'])r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»/gu
 
 function maskLiterals(text: string) {
   return text.replace(literal, (str) => "x".repeat(str.length))

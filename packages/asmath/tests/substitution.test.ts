@@ -139,6 +139,38 @@ test("taking images applies directly to an equality of sets", async () => {
   assert.match(JSON.stringify(blocks), /Taking the image under .*"f"/)
 })
 
+for (const f of ["f", "f'"]) {
+  test(`rewriting after a space character argument to ${f} is not a set image`, async () => {
+    const binders = [`${f} : Char → Set Char → ℕ`, "s t : Set Char"]
+    const blocks = await localRewrite(binders, "s = t", `${f} ' '`)
+    assert.deepEqual(blocks.at(-1), {
+      paragraph: [
+        "Applying ",
+        { math: `${f} \\text{' '}` },
+        " to equal arguments gives equal results.",
+      ],
+    })
+    assert.doesNotMatch(JSON.stringify(blocks), /\bimages?\b|same set of values|\\left\[/i)
+  })
+}
+
+test("a supplied equality with a space argument does not display set images", async () => {
+  const blocks = await localRewrite(
+    ["f : Char → Set Char → ℕ", "s t : Set Char", "g : ℕ → ℕ"],
+    "(f ' ' s) = (f ' ' t)",
+    "g",
+  )
+  assert.match(JSON.stringify(blocks), /text\{' '\}.*text\{' '\}/)
+  assert.doesNotMatch(JSON.stringify(blocks), /\\left\[/)
+})
+
+test("rewriting a genuine set image preserves the prime on the function", async () => {
+  for (const type of ["Char → Char", "Char → Set Char → ℕ"]) {
+    const blocks = await localRewrite([`f' : ${type}`, "s t : Set Char"], "s = t", "f' ''")
+    assert.match(JSON.stringify(blocks), /Taking the image under .*"f'"/)
+  }
+})
+
 test("two apostrophes alone do not establish a set image", async () => {
   const notation = `def stage (x y : Nat) := x + y
 local infixl:80 " '' " => stage

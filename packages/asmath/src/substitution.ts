@@ -32,7 +32,7 @@ function applications(xs: Part[]): Part[] {
 function input(xs: Part[], value: Part[]) {
   // An image has an unparenthesized right operand. Otherwise insist on
   // application to a single final argument, not replacement under a binder.
-  if (xs[1] === "'" && xs[2] === "'") return same(xs.slice(3), value) ? xs.slice(0, 3) : undefined
+  if (xs[1] === "''") return same(xs.slice(2), value) ? xs.slice(0, 2) : undefined
   if (same(xs.slice(-1), value)) return xs.slice(0, -1)
 }
 
@@ -93,10 +93,12 @@ export function substitution(t: Trace, d: Declaration): Block[] | undefined {
   const fn = input(goal.left, a)
   const other = input(goal.right, b)
   if (!fn?.length || !other || !same(fn, other)) return
-  const image = fn[1] === "'" && fn[2] === "'"
+  const image = fn[1] === "''"
   if (
     !(image ? fn.slice(0, 1) : fn).every(
-      (x) => typeof x === "string" && /^[\p{L}_][\p{L}\p{N}_'.]*$/u.test(x),
+      (x, i) =>
+        typeof x === "string" &&
+        (/^[\p{L}_][\p{L}\p{N}_'.]*$/u.test(x) || (i > 0 && /^'.+'$/u.test(x))),
     )
   )
     return

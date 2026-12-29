@@ -1,5 +1,6 @@
 import {
   type Declaration,
+  literal,
   mathOperators,
   nameKey,
   notationOperators,
@@ -68,6 +69,7 @@ const symbols = new Map(
     "‖": "\\Vert",
     "↑": "\\uparrow",
     "↓": "\\downarrow",
+    "↓∩": "\\downarrow \\cap",
     "²": "^{2}",
     "³": "^{3}",
     "⁻¹": "^{-1}",
@@ -124,14 +126,19 @@ const delimiters = new Map(
     "⌊": ["\\lfloor", "\\rfloor"],
   }),
 )
+// Keep literals and contiguous operators intact before discarding whitespace.
+const termToken = new RegExp(
+  [
+    literal.source,
+    /''|↓∩|→L\[[ℝℂ]\]|≃o(?![\p{L}\p{M}\d_'])|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/u
+      .source,
+  ].join("|"),
+  "gu",
+)
+
 export function parts(source: string) {
   const stack: Group[] = [{ open: "", args: [] }]
-  const tokens =
-    source
-      .replace(/❰([\w.]+)❱/g, "$1")
-      .match(
-        /'"'|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|→L\[[ℝℂ]\]|≃o(?![\p{L}\p{M}\d_'])|ℝ≥0∞?|[\p{L}_][\p{L}\p{M}\d_'.₀-₉]*|\d+(?:\.\d+)?|<->|->|<=|>=|!=|=>|:=|∃!|⁻¹|\S/gu,
-      ) ?? []
+  const tokens = source.replace(/❰([\w.]+)❱/g, "$1").match(termToken) ?? []
   for (const token of tokens) {
     const top = stack.at(-1)!
     if (pairs.get(top.open) === token) stack.pop()
@@ -189,18 +196,19 @@ function operand(x: Part) {
 // A set argument may itself be an application, e.g. Metric.closedBall 0 r.
 // Do not guess precedence for ungrouped chains, postfixes or unknown operators.
 function setApplication(xs: Part[], i: number) {
-  if (i && (!boundary.has(String(xs[i - 1])) || xs[i - 2] === "↓")) return
+  if (i && !boundary.has(String(xs[i - 1]))) return
   const left = xs[i]
   if (!operand(left)) return
-  let end = i + 3
+  const start = i + 2
+  let end = start
   while (end < xs.length && !boundary.has(String(xs[end]))) {
     const x = xs[end]
     if (!operand(x) && !(typeof x === "object" ? x.open === "{" : /^(?:\d+|∅)$/.test(x))) return
     end++
   }
-  if (end === i + 3) return
-  const f = xs[i + 1] === "↓" ? tex`\mathrm{incl}_{${arg(left)}}^{-1}` : arg(left)
-  return { text: tex`${f}\left[${render(xs.slice(i + 3, end))}\right]`, end }
+  if (end === start) return
+  const f = xs[i + 1] === "↓∩" ? tex`\mathrm{incl}_{${arg(left)}}^{-1}` : arg(left)
+  return { text: tex`${f}\left[${render(xs.slice(start, end))}\right]`, end }
 }
 
 export function render(xs: Part[]): string {
@@ -209,7 +217,7 @@ export function render(xs: Part[]): string {
     const x = xs[i]
     const y = xs[i + 1]
     const z = xs[i + 2]
-    if ((y === "'" && z === "'") || (y === "↓" && z === "∩")) {
+    if (y === "''" || y === "↓∩") {
       const app = setApplication(xs, i)
       if (app) {
         out.push(app.text)

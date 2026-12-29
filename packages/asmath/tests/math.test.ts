@@ -162,6 +162,39 @@ example : a = a := by rfl`)
   })
 }
 
+test("a space argument is distinct from a set image, even after a prime", () => {
+  for (const f of ["f", "f'"]) {
+    const goal = `${f} ' ' s = ${f} ' ' t`
+    const [d] = parseSource(
+      `example (${f} : Char → Set Char → Nat) (s t : Set Char) (h : s = t) : ${goal} := by rw [h]`,
+    )
+    assert.deepEqual(parts(goal), [f, "' '", "s", "=", f, "' '", "t"])
+    const tex = `${f} \\text{' '} s = ${f} \\text{' '} t`
+    assert.equal(check(typeset(d).display), tex)
+    assert.deepEqual(statementBlocks(d)?.at(-1), { display: `${tex}.` })
+  }
+  assert.notEqual(check(formula("f ' ' s")), check(formula("f space s")))
+  assert.deepEqual(parts("f' '' t"), ["f'", "''", "t"])
+  assert.deepEqual(parts("s ↓∩ t"), ["s", "↓∩", "t"])
+  assert.doesNotMatch(check(formula("s ↓ ∩ t")), /incl/)
+})
+
+test("character literals retain quoted operators, delimiters and escapes", () => {
+  for (const c of [
+    "'='",
+    "'('",
+    "'|'",
+    `'"'`,
+    String.raw`'\''`,
+    String.raw`'\x20'`,
+    String.raw`'\u0020'`,
+  ]) {
+    assert.deepEqual(parts(`f' ${c} t`), ["f'", c, "t"])
+    assert.equal(relation(`f ${c}`), null)
+    assert.doesNotMatch(check(formula(`f ${c}`)), /\\setminus|\\left\[/)
+  }
+})
+
 test("a local '' after a primed identifier is not a set image", () => {
   const [image, custom] = parseSource(`example (f' : ℕ → ℕ) (t : Set ℕ) : f' '' t = f' '' t := rfl
 local infixl:80 " '' " => Nat.add
