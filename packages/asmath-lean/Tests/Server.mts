@@ -225,6 +225,12 @@ async function live() {
       assert.equal(("proof" in c && c.proof?.rule) || c.kind, expect)
       const statement = renderConclusion(c) ?? null
       const proof = renderProof(c) ?? null
+      if (doc.expectedOp) {
+        assert.equal(c.kind, "orderIdempotence")
+        assert.equal(c.args[0].op, doc.expectedOp)
+        assert(statement)
+        assert.equal(proof !== null, expect === "self")
+      }
       const done = performance.now()
       const proofMs = done - query
       const result = { row, statement, proof }

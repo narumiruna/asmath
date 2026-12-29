@@ -233,10 +233,17 @@ At Mathlib `a75e65f`, this file has 31 source declarations, 29 generated duals
 and eight internal proofs. The extractor can process modules that do not import
 `Real`; it does not apply the minimizer rule there.
 
+For these [two order laws](packages/asmath-lean/Tests/Idempotence.lean), Lean
+checks that the operation comes from the given linear order. It finds
+`max_self` in the first proof and `min_self` in the generated proof. It checks
+`max_def` and `min_def` separately to explain why both laws hold: each operation
+selects one of two arguments, and both arguments are the same element. A
+different proof of the same law can yield a statement without an explanation.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the Optimlib example took 6.9 seconds including
 the independent inventory. It explained one of ten theorems. The MinMax example
-checks identity, not complete explanations. Neither test changes live previews.
+explains only the two order laws. Neither test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved
@@ -265,8 +272,10 @@ asmath_root="$PWD"
 The server runs with read-only project files and no network. The test changes
 in-memory text, not the files on disk. It checks that changing only the proof
 changes the explanation, rejects stale or incomplete evidence, and records
-30 warm edits. It closes the server before running the offline comparisons.
-The JSON timings end at the rendered strings, not at a visible UI update.
+30 warm edits. It also adds a generated minimum law, changes the proof so that
+only the statement remains, then restores the original explanation. It closes
+the server before running the offline comparisons. The JSON timings end at
+the rendered strings, not at a visible UI update.
 
 ## Replay trusted Lean sources
 

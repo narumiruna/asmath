@@ -1,5 +1,6 @@
 import AsMath.Order
 import AsMath.Minimum
+import AsMath.Idempotence
 
 open Lean
 
@@ -15,4 +16,6 @@ def AsMath.analyze (thm : TheoremVal) : MetaM AsMath.Analysis := do
   if let .unsupported := row.kind then
     if let some equality ← AsMath.minimumEquality? thm incomplete then
       return ⟨equality, incomplete⟩
+    if let some law ← AsMath.orderIdempotence? thm incomplete then
+      return ⟨law, incomplete⟩
   return ⟨toJson row, incomplete⟩

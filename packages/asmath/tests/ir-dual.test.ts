@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import test from "node:test"
-import { extractFile } from "../src/ir.ts"
+import { extractFile, renderConclusion, renderProof } from "../src/ir.ts"
 import { inventory } from "../tools/inventory.ts"
 import { alignTheorems } from "../tools/lean-pilot.ts"
 
@@ -50,6 +50,29 @@ test("MinMax links duals to source declarations, not internal proofs", { skip },
   assert.equal(links.get("max_idem"), "min_idem")
   assert.equal(selected.get("max_idem"), "max_idem")
   assert.equal(selected.get("min_idem"), "to_dual")
+  for (const [entries, op, noun] of [
+    [report.theorems, "max", "maximum"],
+    [generated, "min", "minimum"],
+  ] as const) {
+    const name = `${op}_idem`
+    const entry = entries.find(({ id }) => id.fullName === name)
+    assert.ok(entry && "ir" in entry, name)
+    assert.deepEqual(entry.ir, {
+      name,
+      kind: "orderIdempotence",
+      binders: [{ kind: "type" }, { kind: "linearOrder", domain: 0 }],
+      args: [{ op, order: 1 }],
+      proof: { rule: "self", lemma: `${op}_self`, definition: `${op}_def` },
+    })
+    assert.equal(
+      renderConclusion(entry.ir),
+      `For every element x of a linearly ordered set, ${op}(x, x) = x.`,
+    )
+    assert.equal(
+      renderProof(entry.ir),
+      `The ${noun} selects one of its two arguments. Both arguments are x, so the result is x.`,
+    )
+  }
   assert.equal(links.get("MonotoneOn.map_max"), "MonotoneOn.map_min")
   assert.equal(selected.get("MonotoneOn.map_max"), "MonotoneOn.map_max")
   assert.equal(links.get("max_min_distrib_left"), "min_max_distrib_left")
