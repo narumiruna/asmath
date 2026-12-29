@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { registerHooks } from "node:module"
 import test from "node:test"
+import type { DocumentState } from "asmath/document"
 import { goal } from "../src/evidence.ts"
 import type { Position } from "../src/lean.ts"
 import { powerArgument, powerCases, powerEquations } from "../src/powers.ts"
@@ -179,6 +181,45 @@ function fixture(name = "estimate") {
   return { rec, even, trace, client, goals, terms }
 }
 
+test("a rejected goal query lets the document retry the same checked power proof", async (t) => {
+  // The real constructor starts Lean. Substitute it only for this document import.
+  const document = new URL("../src/document.ts?powers", import.meta.url).href
+  const stub = "data:text/javascript,export class LeanClient {}"
+  const hooks = registerHooks({
+    resolve(id, context, next) {
+      if (context.parentURL === document && id === "./lean.ts")
+        return { url: stub, shortCircuit: true }
+      return next(id, context)
+    },
+  })
+  const { createDocument }: typeof import("asmath/document") = await import(document).finally(() =>
+    hooks.deregister(),
+  )
+  const { LeanClient } = await import(stub)
+  const { client } = fixture()
+  const goals = t.mock.fn(client.goals)
+  goals.mock.mockImplementationOnce(async () => {
+    throw Error("Transient goal failure")
+  })
+  Object.assign(LeanClient.prototype, client, { goals, check: async () => [], close() {} })
+
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(process.cwd(), (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  doc.show({ name: "Powers.lean", code: source }, true)
+  const { version, status, labels, error } = await ready.promise
+  assert.equal(status, "checked", error)
+  const index = labels.indexOf("estimate")
+  const failed = await doc.paper(version, index)
+  const retried = await doc.paper(version, index)
+  assert.notEqual(retried, failed)
+  assert.equal(failed?.queryFailed, true, failed?.reason)
+  assert.match(JSON.stringify(retried?.blocks), /induction on the exponent/)
+  assert.equal(await doc.paper(version, index), retried)
+})
+
 test("induction keeps the right factor and compares both orders of nonnegative bases", async () => {
   for (const name of ["estimate", "otherPower"]) {
     const { rec, client } = fixture(name)
@@ -211,12 +252,24 @@ test("reject missing or displaced recursion evidence, unrelated assumptions and 
   )
   assert.equal(await powerEquations(shadowed[2], client, 4), undefined)
   const key = "estimate hx hy (i + 1)"
-  terms.set(key, raw("0 ≤ x", index))
-  assert.equal(await powerEquations(rec, client, 4), undefined)
+  for (const target of ["0 ≤ x", "("]) {
+    terms.set(key, raw(target, index))
+    assert.equal(await powerEquations(rec, client, 4), undefined)
+  }
   terms.set(key, raw(`${lower} ≤ ${upper}`, index))
   goals.delete("| 1 => by simp")
   assert.equal(await powerEquations(rec, client, 4), undefined)
 })
+
+for (const method of ["termGoal", "hoverInfo", "goals"]) {
+  test(`even powers propagate a rejected nested ${method} query`, async () => {
+    const { even, trace, client } = fixture()
+    const failure = Error(`Failed ${method}`)
+    const broken = { ...client, [method]: () => Promise.reject(failure) }
+    await assert.rejects(powerCases(trace, even, broken, 2), failure)
+  })
+}
+
 test("even powers use a fresh witness, central doubling and both natural subtraction cases", async () => {
   const { even, trace, client, goals } = fixture("anotherBound")
   assert.equal(powerArgument(trace, even), undefined)

@@ -52,6 +52,8 @@ A variable or field named `«forall»` appears as an identifier, not a quantifie
 
 Paper leaves a name unexpanded if several visible rules use it or it belongs to an unsupported prefix or pattern. It also skips a scoped alias if a later variable or notation could change the meaning of its expansion. Paper checks notation where a definition was written, even if a later statement uses it outside that scope. For example, Paper keeps a local `IsAtom` as a formula if it cannot tie the strict comparison to the order. A separate `LT` parameter, a custom `<` or an earlier instance declaration can prevent that interpretation. This check covers visible notation in the buffer, not arbitrary syntax imported from other files.
 
+Paper keeps `Disjoint` and `Codisjoint` as predicates if it cannot tell whether the order comes from the lattice. For example, with both `[SemilatticeInf A]` and `[PartialOrder A]`, `Disjoint a b` need not mean `a ⊓ b = ⊥`.
+
 Paper distinguishes a space character in `f' ' ' s` from the set image in `f' '' s`. A custom `''` or `↓∩` can leave a gap instead of an incorrect image or subtype preimage.
 
 For example, [Minimizers.lean](packages/asmath/tests/fixtures/Minimizers.lean) defines the set of feasible points where a function attains its minimum. The theorem says that two such points attain the **same value**, not that they are the same point. The proof compares the values in each direction. The final example uses the nonnegativity of a real square to show that zero minimizes the square function on the real line. To try the file, open a copy in a trusted project with its Mathlib imports built.
@@ -68,7 +70,7 @@ In a local test, a single `example (u : Nat) : u + 0 = u := by rfl` took about 1
 
 The document API exposes optional `state.numbers` (one-based numbers by kind), `state.changedIndex` (zero-based first changed declaration) and `entry.hasProof` (whether to request a proof). Use the latter even when false. After checking, a definition with a proposition as its type can have a proof, while a data-valued example need not have one. Older entries without this field use the theorem, lemma and example rule.
 
-If a proof query rejects, `doc.paper` returns a reason and `queryFailed: true` with no proof blocks. To detect a lost connection or a failed Lean request anywhere in the checked revision, including optional hovers, read `doc.hadQueryFailure` before closing the document.
+If a proof query rejects, `doc.paper` returns a reason and `queryFailed: true` with no proof blocks. Call `doc.paper` again to retry the query for the same version. To detect a lost connection or a failed Lean request anywhere in the checked revision, including optional hovers, read `doc.hadQueryFailure` before closing the document.
 
 Use optional `entry.paragraphs` for statements: ordered blocks of `{ paragraph: (string | { math: string })[] }`, `{ display: string }` or `{ missing: number, character: number }`. A missing block uses a one-based line and a zero-based UTF-16 column. Render paragraphs in place of the legacy statement, not in addition to it. The original `display`, `assumptions` and step positions remain available.
 

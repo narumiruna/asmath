@@ -284,6 +284,25 @@ test("meet and join tests for disjointness require both operations on the same d
     assert.doesNotMatch(text(source), /sqcap|sqcup/, source)
 })
 
+for (const [predicate, semilattice, bound, equation] of [
+  ["Disjoint", "SemilatticeInf", "OrderBot", /a \\sqcap b = \\bot/],
+  ["Codisjoint", "SemilatticeSup", "OrderTop", /a \\sqcup b = \\top/],
+] as const) {
+  test(`${predicate} stays opaque with a competing partial order`, () => {
+    const source = `def separated {A : Type} [${semilattice} A] [PartialOrder A] [${bound} A]
+    (a b : A) : Prop := ${predicate} a b`
+    const single = source.replace(" [PartialOrder A]", "")
+    const complete = single.replace(`[${semilattice} A] [${bound} A]`, "[CompleteLattice A]")
+    assert.match(text(single), equation)
+    assert.match(text(complete), equation)
+    for (const ambiguous of [source, source.replace(semilattice, "CompleteLattice")]) {
+      const out = text(ambiguous)
+      assert.doesNotMatch(out, /sqcap|sqcup/)
+      assert.ok(out.includes(`\\text{${predicate}}(a, b)`))
+    }
+  })
+}
+
 test("a local atom definition is checked structurally, including the inner comparison", () => {
   const source = `variable {A : Type} [SemilatticeInf A] [OrderBot A]
 def IsAtom (z : A) : Prop := z ≠ ⊥ ∧ ∀ u, u < z → u = ⊥

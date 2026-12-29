@@ -11,7 +11,17 @@ type Client = Pick<LeanClient, "goals" | "termGoal"> & Partial<Pick<LeanClient, 
 type Facts = [string, string][]
 const classes = ["Semiring", "LinearOrder", "IsStrictOrderedRing", "ExistsAddOfLE"]
 const id = /^[\p{L}][\p{L}\p{N}_']*$/u
-const eq = (x: string, y: string) => same(parts(x), parts(y))
+
+// Treat parse errors as missing evidence. Let rejected Lean queries reach the
+// document cache so it can evict the failed proof and retry.
+function parsed<T>(read: () => T) {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+const eq = (x: string, y: string) => parsed(() => same(parts(x), parts(y))) ?? false
 const bound = (a: string, b: string, n: string, power = n) =>
   `(${a} + ${b}) ^ ${power} ≤ 2 ^ (${n} - 1) * (${a} ^ ${power} + ${b} ^ ${power})`
 
@@ -525,42 +535,38 @@ export async function powerEquations(
   client: Client,
   version: number,
 ): Promise<Trace[] | undefined> {
-  try {
-    const plan = recursive(d)
-    if (!plan) return
-    const trace: Trace[] = []
-    for (const [i, step] of plan.steps.entries()) {
-      // The final calculation row ends at the end of the successor branch.
-      const before = await checked(step, client, version, false, i < 2)
-      if (!before || !valid(before, plan.v, plan.locals[i]) || !eq(before.target, plan.targets[i]))
-        return
-      trace.push({
-        step,
-        before,
-        after: [],
-        terms: [],
-        rewrites: [],
-        provenance: { kind: "tactic", target: "goal" },
-      })
-    }
-    const proofs = rows(plan.probes[0].step, plan.links)
-    if (!proofs || !samePosition(proofs[3].end, plan.steps[2].end)) return
-    // The application starting the calculation is checked with its head below.
-    for (const [i, proof] of proofs.entries()) {
-      if (!i) continue
-      const row = await checked(proof, client, version, false, true)
-      if (!row || !valid(row, plan.v, plan.locals[2]) || !eq(row.target, plan.links[i])) return
-      trace[2].terms.push(row.target)
-    }
-    const evidence = await augment(plan, client, version)
-    if (!evidence?.branches || !evidence.premises) return
-    trace[2].terms.unshift(evidence.premises[0])
-    trace[2].provenance = evidence
-    trace[2].rewrites = [evidence.branches[0].target]
-    if (confirms(plan, trace, true)) return trace
-  } catch {
-    // An incomplete buffer or unavailable cursor cannot justify a branch.
+  const plan = parsed(() => recursive(d))
+  if (!plan) return
+  const trace: Trace[] = []
+  for (const [i, step] of plan.steps.entries()) {
+    // The final calculation row ends at the end of the successor branch.
+    const before = await checked(step, client, version, false, i < 2)
+    if (!before || !valid(before, plan.v, plan.locals[i]) || !eq(before.target, plan.targets[i]))
+      return
+    trace.push({
+      step,
+      before,
+      after: [],
+      terms: [],
+      rewrites: [],
+      provenance: { kind: "tactic", target: "goal" },
+    })
   }
+  const proofs = rows(plan.probes[0].step, plan.links)
+  if (!proofs || !samePosition(proofs[3].end, plan.steps[2].end)) return
+  // The application starting the calculation is checked with its head below.
+  for (const [i, proof] of proofs.entries()) {
+    if (!i) continue
+    const row = await checked(proof, client, version, false, true)
+    if (!row || !valid(row, plan.v, plan.locals[2]) || !eq(row.target, plan.links[i])) return
+    trace[2].terms.push(row.target)
+  }
+  const evidence = await augment(plan, client, version)
+  if (!evidence?.branches || !evidence.premises) return
+  trace[2].terms.unshift(evidence.premises[0])
+  trace[2].provenance = evidence
+  trace[2].rewrites = [evidence.branches[0].target]
+  if (confirms(plan, trace, true)) return trace
 }
 
 export async function powerCases(
@@ -570,25 +576,19 @@ export async function powerCases(
   version: number,
 ): Promise<void> {
   if (trace.length !== 3 || !trace[2].provenance || !matchesProof(d, trace)) return
-  try {
-    const plan = even(d)
-    if (!plan) return
-    // Never retain evidence if a new snapshot lacks a required query.
-    delete trace[2].provenance.branches
-    const evidence = await augment(plan, client, version)
-    if (evidence) Object.assign(trace[2].provenance, evidence)
-  } catch {
-    // Keep the ordinary trace intact if nested evidence is unavailable.
-  }
+  const plan = parsed(() => even(d))
+  if (!plan) return
+  // Never retain evidence if a new snapshot lacks a required query.
+  delete trace[2].provenance.branches
+  const evidence = await augment(plan, client, version)
+  if (evidence) Object.assign(trace[2].provenance, evidence)
 }
 
 export function powerArgument(trace: Trace[], d: Declaration): Block[] | undefined {
   if (trace.length !== 3) return
-  try {
+  return parsed(() => {
     const equations = d.body.startsWith("|")
     const plan = equations ? recursive(d) : even(d)
     if (plan && confirms(plan, trace, equations)) return plan.blocks
-  } catch {
-    // Unparsed or incomplete math is not a match.
-  }
+  })
 }

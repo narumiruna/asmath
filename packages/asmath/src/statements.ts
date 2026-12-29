@@ -20,7 +20,7 @@ import {
 import { finiteResult, structuralStatement } from "./equations.ts"
 import { customOperator, type Part, parts, render } from "./math.ts"
 import type { Block } from "./paper.ts"
-import type { Declaration } from "./source.ts"
+import { type Declaration, hasInstanceCommands } from "./source.ts"
 
 const tex = String.raw
 const symbol = (s: string) => render([s])
@@ -207,12 +207,16 @@ function formatter(stmt: Statement) {
           (head.name === "IsAtom" && definesAtom(target)))
       )
         return tex`${f} \text{ is ${dual ? "a coatom" : "an atom"}}`
-      // An order with bottom alone need not have a meet.
+      // The order used by Disjoint must come from the lattice, not from a
+      // competing instance. Allow the lattice alone or with its required bound.
       if (
         bounded &&
         args.length === 2 &&
         (builtin(head, "Disjoint") || builtin(head, "Codisjoint")) &&
         sameDomain(order, pointType(args[1])) &&
+        !hasInstanceCommands(stmt.source) &&
+        !stmt.source.context.some((entry) => /^omit\b/.test(entry)) &&
+        stmt.bindings.filter((b) => b.instance).length === (complete ? 1 : 2) &&
         (complete ||
           hasClass(
             stmt,
