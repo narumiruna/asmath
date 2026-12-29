@@ -272,11 +272,18 @@ which arguments change and which stay fixed. For example, if `a ≤ b`, then
 Lean checks these bounds separately from the cited lattice theorem. A different
 proof of the same statement can still leave a proof gap.
 
+For the [distributive laws](packages/asmath-lean/Tests/OrderLaws.lean),
+Lean checks both cases of the comparison. For example, if `b ≤ c`, then
+`max(a, min(b, c))` and `min(max(a, b), max(a, c))` both equal `max(a, b)`.
+If `c ≤ b`, both equal `max(a, c)`. For `min(a, b) ≤ max(a, b)`, the article
+uses the intermediate element from the proof, which can be either `a` or `b`.
+
 `unsupported` and `null` are translation gaps, not collection failures. In one
 local run with two Lean threads, the Optimlib example took 6.9 seconds including
 the independent inventory. It explained one of ten theorems. The MinMax example
-explains two idempotence laws, twelve bounds and six monotonicity results
-at Mathlib `a75e65f` (20 of 60 targets). Neither test changes live previews.
+explains 25 of 60 targets at Mathlib `a75e65f`: two idempotence laws, twelve
+bounds, six monotonicity results, four distributive laws and the comparison
+of the two extrema. Neither test changes live previews.
 
 The underlying `extractFile(input, file, project, expectedModule?)` uses the
 project's module identity but elaborates the supplied text, including unsaved
@@ -305,11 +312,12 @@ asmath_root="$PWD"
 The server runs with read-only project files and no network. The test changes
 in-memory text, not the files on disk. It checks that changing only the proof
 changes the explanation, rejects stale or incomplete evidence, and records
-30 warm edits. For idempotence, bounds and monotonicity, it checks a generated
-minimum law, changes the proof so only the statement remains, then restores
-the original explanation. It closes the server before running the offline
-comparisons. The JSON timings end at the rendered strings, not at a visible
-UI update.
+30 warm edits. For idempotence, bounds, monotonicity and distribution, it
+checks a generated minimum law, changes the proof so only the statement
+remains, then restores the original explanation. It also checks that the
+comparison proof follows a change of intermediate element. It closes the
+server before running the offline comparisons. The JSON timings end at the
+rendered strings, not at a visible UI update.
 
 ## Replay trusted Lean sources
 

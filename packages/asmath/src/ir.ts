@@ -16,6 +16,18 @@ import {
   type OrderBound,
 } from "./ir-bound.ts"
 import {
+  comparisonProof,
+  comparisonStatement,
+  decodeComparison,
+  type ExtremumComparison,
+} from "./ir-comparison.ts"
+import {
+  decodeDistribution,
+  distributionProof,
+  distributionStatement,
+  type ExtremumDistribution,
+} from "./ir-distribution.ts"
+import {
   decodeIdempotence,
   idempotenceProof,
   idempotenceStatement,
@@ -59,6 +71,8 @@ type Conclusion = { name: string } & (
   | OrderBound
   | ExtremumBound
   | ExtremumMonotonicity
+  | ExtremumComparison
+  | ExtremumDistribution
   | { kind: (typeof kinds)[number]; args: [string, string] }
   | { kind: "le"; args: Pair; proof?: Proof }
   | { kind: "unsupported"; args: [] }
@@ -140,6 +154,8 @@ function conclusions(rows: unknown): Conclusion[] {
     if (kind === "orderBound") return decodeBound(row)
     if (kind === "extremumBound") return decodeExtremumBound(row)
     if (kind === "extremumMonotonicity") return decodeMonotonicity(row)
+    if (kind === "extremumComparison") return decodeComparison(row)
+    if (kind === "extremumDistribution") return decodeDistribution(row)
     assert(typeof name === "string" && Array.isArray(args))
     if (proof !== undefined) {
       assert.equal(kind, "le")
@@ -258,6 +274,8 @@ export function renderConclusion(row: Conclusion) {
   if (row.kind === "orderBound") return boundStatement(row)
   if (row.kind === "extremumBound") return extremumStatement(row)
   if (row.kind === "extremumMonotonicity") return monotonicityStatement(row)
+  if (row.kind === "extremumComparison") return comparisonStatement(row)
+  if (row.kind === "extremumDistribution") return distributionStatement(row)
   if (row.kind === "unsupported") return undefined
   if (row.kind === "le") return inequality(row.args)
   const [left, right] = row.args
@@ -279,6 +297,8 @@ export function renderProof(row: Conclusion) {
   if (row.kind === "orderBound") return boundProof(row)
   if (row.kind === "extremumBound") return extremumProof(row)
   if (row.kind === "extremumMonotonicity") return monotonicityProof(row)
+  if (row.kind === "extremumComparison") return comparisonProof(row)
+  if (row.kind === "extremumDistribution") return distributionProof(row)
   if (row.kind !== "le" || !row.proof) return undefined
   if (row.proof.rule === "assumption")
     return `The inequality ${renderConclusion(row)} is a hypothesis.`

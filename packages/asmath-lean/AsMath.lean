@@ -3,6 +3,8 @@ import AsMath.Minimum
 import AsMath.Idempotence
 import AsMath.Bounds
 import AsMath.Monotonicity
+import AsMath.Comparison
+import AsMath.Distribution
 
 open Lean
 
@@ -18,6 +20,10 @@ def AsMath.analyze (thm : TheoremVal) : MetaM AsMath.Analysis := do
     return ⟨bound, incomplete⟩
   if let some monotone ← AsMath.extremumMonotonicity? thm incomplete then
     return ⟨monotone, incomplete⟩
+  if let some comparison ← AsMath.extremumComparison? thm incomplete then
+    return ⟨comparison, incomplete⟩
+  if let some distribution ← AsMath.extremumDistribution? thm incomplete then
+    return ⟨distribution, incomplete⟩
   let row ← AsMath.conclusion thm incomplete
   if let .unsupported := row.kind then
     if let some equality ← AsMath.minimumEquality? thm incomplete then

@@ -1,17 +1,12 @@
 import assert from "node:assert/strict"
 
-type Local = 2 | 3 | 4
+export type Local = 2 | 3 | 4
 export type Element = { kind: "element"; domain: 0; name: string }
 type Lemma = { lemma: "le_max_left" | "le_max_right" | "min_le_left" | "min_le_right" }
 type Hypothesis = { hypothesis: 5 }
 
-export type OrderPrefix = [
-  { kind: "type" },
-  { kind: "linearOrder"; domain: 0 },
-  Element,
-  Element,
-  Element,
-]
+export type PairPrefix = [{ kind: "type" }, { kind: "linearOrder"; domain: 0 }, Element, Element]
+export type OrderPrefix = [...PairPrefix, Element]
 
 export type OrderBound = {
   name: string
@@ -29,7 +24,11 @@ export type OrderBound = {
 }
 
 type Relation = "le" | "lt"
-type Extremum = { op: "max" | "min"; order: 1; operands: [Local, Local] }
+export type Extremum<Pair extends [unknown, unknown] = [Local, Local]> = {
+  op: "max" | "min"
+  order: 1
+  operands: Pair
+}
 
 export type ExtremumBound = {
   name: string
@@ -58,19 +57,19 @@ export type ExtremumBound = {
       }
 }
 
-function local(value: unknown): Local {
+export function local(value: unknown): Local {
   assert(value === 2 || value === 3 || value === 4)
   return value
 }
 
-export function decodeOrderPrefix(value: unknown) {
+export function decodeOrderPrefix(value: unknown, ...lengths: number[]) {
   assert(
     value && typeof value === "object" && "name" in value && "args" in value && "binders" in value,
   )
   const { name, args, binders } = value
   assert(typeof name === "string" && name.trim().length > 0)
   assert(Array.isArray(args) && args.length === 2)
-  assert(Array.isArray(binders) && (binders.length === 6 || binders.length === 8))
+  assert(Array.isArray(binders) && lengths.includes(binders.length))
   const names = new Set(["max", "min"])
   const element = (index: number): Element => {
     const name: unknown = binders[index]?.name
@@ -79,20 +78,19 @@ export function decodeOrderPrefix(value: unknown) {
     return { kind: "element", domain: 0, name }
   }
 
-  const prefix: OrderPrefix = [
+  const prefix: PairPrefix = [
     { kind: "type" },
     { kind: "linearOrder", domain: 0 },
     element(2),
     element(3),
-    element(4),
   ]
   return { value, name, args, binders, prefix, element }
 }
 
 function decodePrefix(input: unknown) {
-  const { value, name, args, binders, prefix } = decodeOrderPrefix(input)
-  assert.equal(binders.length, 6)
-  return { value, name, args, prefix, last: binders[5] }
+  const { value, name, args, binders, prefix, element } = decodeOrderPrefix(input, 6)
+  const triple: OrderPrefix = [...prefix, element(4)]
+  return { value, name, args, prefix: triple, last: binders[5] }
 }
 
 function decodeRoles(op: unknown, operands: unknown, external: unknown, component: unknown) {

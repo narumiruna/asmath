@@ -50,6 +50,8 @@ node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/Min
 
 In this example, look for `max_le_max_left` and its generated dual, `min_le_min_left`. The article explains why increasing the second argument cannot decrease the maximum or minimum. It uses an upper bound for the maximum and a lower bound for the minimum.
 
+For `max_min_distrib_left`, the proof compares the two inputs to the inner minimum. It shows that both sides of the equation agree in either order, including when the inputs are equal.
+
 For a standalone file, AsMath runs in the file's directory. If Elan would select another version there, specify the toolchain:
 
 ```sh

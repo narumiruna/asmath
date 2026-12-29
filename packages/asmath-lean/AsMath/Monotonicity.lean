@@ -20,16 +20,16 @@ private def slot? (e : Extremum) (item boundArg : Expr) (hyps : Array Expr) :
       return some ⟨item, boundArg, some h⟩
   return none
 
-private def citation? (max : Bool) (l r : Slot) : Option (Name × Array Expr) := do
+private def citation? (e : Extremum) (l r : Slot) : Option (Name × Array Expr) := do
   match l.hyp?, r.hyp? with
   | some p, some q =>
-    return (if max then `sup_le_sup else `inf_le_inf, #[l.item, l.boundArg, r.item, r.boundArg, p, q])
+    return (if e.isMax then `sup_le_sup else `inf_le_inf, #[l.item, l.boundArg, r.item, r.boundArg, p, q])
   | none, some h =>
-    return if max then (`sup_le_sup_left, #[r.item, r.boundArg, h, l.item])
-      else (`inf_le_inf_left, #[r.item, r.boundArg, l.item, h])
+    return (e.monotoneLaw true, if e.isMax then #[r.item, r.boundArg, h, l.item]
+      else #[r.item, r.boundArg, l.item, h])
   | some h, none =>
-    return if max then (`sup_le_sup_right, #[l.item, l.boundArg, h, r.item])
-      else (`inf_le_inf_right, #[l.item, l.boundArg, r.item, h])
+    return (e.monotoneLaw false, if e.isMax then #[l.item, l.boundArg, h, r.item]
+      else #[l.item, l.boundArg, r.item, h])
   | none, none => none
 
 -- The imported citation can be opaque. Independently check the two chains
@@ -54,20 +54,16 @@ private def checkBounds (e : Extremum) (l r : Slot) (bound goal : Expr) : MetaM 
 
 private def monotonicityProof? (e : Extremum) (l r : Slot) (vars : Array Expr)
     (body bound goal : Expr) : MetaM (Option Json) := do
-  let some (law, expected) := citation? e.isMax l r | return none
+  let some (law, expected) := citation? e l r | return none
   unless body.isAppOfArity law (expected.size + 2) &&
       (← findModuleOf? law) == some `Mathlib.Order.Defs.Lattice do return none
   let args := body.getAppArgs
   -- Compare proof arguments by identity, not by proof irrelevance.
   unless args[0]! == e.carrier && (args.extract 2 args.size).map Expr.consumeMData == expected do
     return none
-  let lattice := mkApp2 (mkConst `DistribLattice.toLattice [e.level]) e.carrier
-    (e.atOrder `instDistribLatticeOfLinearOrder)
-  let proj := if e.isMax then `Lattice.toSemilatticeSup else `Lattice.toSemilatticeInf
   let env ← getEnv
   let ctx ← getLCtx
-  unless Kernel.isDefEqGuarded env ctx args[1]! (mkApp2 (mkConst proj [e.level]) e.carrier lattice) do
-    return none
+  unless Kernel.isDefEqGuarded env ctx args[1]! e.semilattice do return none
   let .ok type := Kernel.check env ctx body | return none
   unless Kernel.isDefEqGuarded env ctx type goal && (← checkBounds e l r bound goal) do return none
   return some (Json.mkObj [("rule", toJson "latticeMonotonicity"), ("lemma", toJson law.toString),

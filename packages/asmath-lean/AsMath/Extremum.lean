@@ -19,6 +19,16 @@ def orderBinders : Array Json :=
   #[Json.mkObj [("kind", toJson "type")],
     Json.mkObj [("kind", toJson "linearOrder"), ("domain", toJson 0)]]
 
+def Extremum.semilattice (e : Extremum) : Expr :=
+  let lattice := mkApp2 (mkConst `DistribLattice.toLattice [e.level]) e.carrier
+    (e.atOrder `instDistribLatticeOfLinearOrder)
+  let proj := if e.isMax then `Lattice.toSemilatticeSup else `Lattice.toSemilatticeInf
+  mkApp2 (mkConst proj [e.level]) e.carrier lattice
+
+def Extremum.monotoneLaw (e : Extremum) (fixedLeft : Bool) : Name :=
+  if e.isMax then (if fixedLeft then `sup_le_sup_left else `sup_le_sup_right)
+  else (if fixedLeft then `inf_le_inf_left else `inf_le_inf_right)
+
 def Extremum.preorder (e : Extremum) : Expr :=
   mkApp2 (mkConst `PartialOrder.toPreorder [e.level]) e.carrier (e.atOrder `LinearOrder.toPartialOrder)
 

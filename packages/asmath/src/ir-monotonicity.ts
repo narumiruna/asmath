@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
-import { decodeOrderPrefix, type Element, type OrderPrefix } from "./ir-bound.ts"
+import { decodeOrderPrefix, type Element, type Extremum, type OrderPrefix } from "./ir-bound.ts"
 
 type Local = 2 | 3 | 4 | 5
 type Pair = [Local, Local]
-type Term = { op: "max" | "min"; order: 1; operands: Pair }
+type Term = Extremum<Pair>
 type Comparison = { kind: "comparison"; order: 1; relation: "le"; args: Pair }
 type Lemma = "sup_le_sup" | "inf_le_inf"
 
@@ -34,7 +34,8 @@ function comparison(x: Local, y: Local): Comparison {
 }
 
 export function decodeMonotonicity(input: unknown): ExtremumMonotonicity {
-  const { value, name, args, binders, prefix, element } = decodeOrderPrefix(input)
+  const { value, name, args, binders, prefix, element } = decodeOrderPrefix(input, 6, 8)
+  const triple: OrderPrefix = [...prefix, element(4)]
   const op: unknown = args[0]?.op
   assert(op === "max" || op === "min")
   const low = operands(args[0]?.operands)
@@ -53,7 +54,7 @@ export function decodeMonotonicity(input: unknown): ExtremumMonotonicity {
     const fixed = left ? a : b
     const change = left ? comparison(b, d) : comparison(a, c)
     const [x, y] = change.args
-    expected = [...prefix, change]
+    expected = [...triple, change]
     proof = {
       rule,
       lemma: `${lemma}_${left ? "left" : "right"}`,
@@ -65,7 +66,7 @@ export function decodeMonotonicity(input: unknown): ExtremumMonotonicity {
     const right = comparison(b, d)
     // Hypotheses can be declared in either order, but the lemma takes the left one first.
     const swapped = binders[6]?.args?.[0] === b
-    expected = [...prefix, element(5), swapped ? right : left, swapped ? left : right]
+    expected = [...triple, element(5), swapped ? right : left, swapped ? left : right]
     proof = {
       rule,
       lemma,
