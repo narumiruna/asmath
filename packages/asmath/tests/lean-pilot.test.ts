@@ -205,6 +205,35 @@ for (const item of [{ ...nested, kind: "Lean.Parser.Command.definition" }, comma
   })
 }
 
+test("theorem alignment rejects evidence that contradicts clean command flags", () => {
+  const { rows } = decode()
+  const withItem = (kind: string) => ({
+    ...command,
+    items: [...command.items, { ...nested, kind }],
+  })
+  const control = alignTheorems([withItem("Lean.Parser.Term.letDecl")], rows)
+  assert.deepEqual(control.issues, [])
+  assert.ok(control.theorems.some((theorem) => theorem.id.fullName === name && "ir" in theorem))
+
+  const reject = (input: typeof command) => {
+    const { issues, theorems } = alignTheorems([input], rows)
+    assert.ok(issues.some((issue) => issue.includes(name)))
+    assert.ok(theorems.every((theorem) => !("ir" in theorem)))
+  }
+  for (const kind of [
+    "Lean.Parser.Term.sorry",
+    "Lean.Parser.Tactic.tacticSorry",
+    "Lean.Parser.Tactic.tacticAdmit",
+  ])
+    reject(withItem(kind))
+  for (const kind of ["Lean.guardMsgsCmd", "Lean.guardPanicCmd"]) {
+    reject(withItem(kind))
+    reject({ ...command, kind })
+  }
+  const helper = { ...unselected, name: "N.h", userName: "N.h", auxiliary: true, sorry: true }
+  reject({ ...command, declarations: [...command.declarations, helper] })
+})
+
 test("an aligned theorem does not hide a theorem without a selection", () => {
   const other = { ...command.declarations[0], name: "N.u", userName: "N.u" }
   const { rows } = decode({

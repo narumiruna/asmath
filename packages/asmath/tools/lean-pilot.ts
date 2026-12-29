@@ -20,14 +20,23 @@ function location({ start }: Range) {
   return `${start.line}:${start.character}`
 }
 
-function checkedTheorem(cmd: Command, c: Command["declarations"][number]) {
+// Cross-check the summary against the placeholders and guards recorded by Inventory.lean.
+const incompleteSyntax = new Set([
+  "Lean.Parser.Term.sorry",
+  "Lean.Parser.Tactic.tacticSorry",
+  "Lean.Parser.Tactic.tacticAdmit",
+  "Lean.guardMsgsCmd",
+  "Lean.guardPanicCmd",
+])
+
+function checkedCommand(cmd: Command) {
   return (
     cmd.sorry === false &&
     cmd.failed === false &&
     cmd.guarded === false &&
-    c.auxiliary === false &&
-    c.sorry === false &&
-    c.proof === true
+    !incompleteSyntax.has(cmd.kind) &&
+    !cmd.items.some((item) => incompleteSyntax.has(item.kind)) &&
+    cmd.declarations.every((c) => c.sorry === false)
   )
 }
 
@@ -64,6 +73,9 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const issues: string[] = []
   const unlocated: { commandIndex: number; fullName: string }[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
+    const checked = checkedCommand(cmd)
+    const checkedTheorem = (c: Command["declarations"][number]) =>
+      checked && c.auxiliary === false && c.proof === true
     const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
     // Mathlib's `lemma` is a command macro, including inside `open … in`.
     const syntax =
@@ -89,7 +101,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
           selections.get(location(range))?.length !== 1
         ) {
           issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
-        } else if (!checkedTheorem(cmd, c) || outer.owner.sorry !== false) {
+        } else if (!checkedTheorem(c)) {
           issues.push(`${commandIndex}/${c.name}: incomplete or unchecked projection`)
         } else if (!byName.has(c.name)) {
           issues.push(`${commandIndex}/${c.name}: missing projection output`)
@@ -115,7 +127,7 @@ export function alignTheorems(commands: Command[], rows: Rows) {
       if (outer?.owner !== c) return fail("wrong declaration identifier")
       if (items.filter((it) => c.selection && encloses(it, c.selection)).length !== 1)
         return fail("ambiguous source")
-      if (!checkedTheorem(cmd, c)) return fail("incomplete or unchecked source")
+      if (!checkedTheorem(c)) return fail("incomplete or unchecked source")
       const matches = byName.get(c.name)
       if (!matches) return fail("missing output")
       if (matches.length !== 1) return fail("duplicate output")
