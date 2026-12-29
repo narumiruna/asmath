@@ -89,15 +89,48 @@ test("theorem alignment keeps the inventory denominator and rejects ambiguous an
 
 test("a missing theorem item is reported with or without a matching IR row", () => {
   const nested = {
-    kind: "Lean.Parser.Term.letDecl",
     start: { line: 0, character: 16 },
     end: { line: 0, character: 24 },
   }
-  for (const items of [[], [nested]]) {
+  for (const items of [
+    [],
+    [{ ...nested, kind: "Lean.Parser.Term.letDecl" }],
+    [{ ...nested, kind: "Lean.Parser.Command.example" }],
+    [{ ...nested, kind: "Lean.Parser.Command.definition" }],
+    [{ ...nested, kind: "Lean.Parser.Command.structure" }],
+    [{ ...range, kind: "Lean.Parser.Command.unknown" }],
+  ]) {
     for (const rows of [decode().rows, []]) {
       const report = alignTheorems([{ ...command, items }], rows)
-      assert.ok(report.issues.some((issue) => issue.includes(name)))
-      assert.ok(report.theorems.every((t) => "reason" in t))
+      assert.ok(
+        report.issues.some((issue) => issue.includes(name)),
+        items[0]?.kind,
+      )
+      assert.ok(report.theorems.every((theorem) => "reason" in theorem))
     }
+  }
+})
+
+test("one aligned theorem does not account for another selection outside its syntax", () => {
+  const second = {
+    ...command.declarations[0],
+    name: "N.u",
+    userName: "N.u",
+    selection: { start: { line: 0, character: 20 }, end: { line: 0, character: 21 } },
+  }
+  const mixed = {
+    ...command,
+    items: [{ ...command.items[0], end: { line: 0, character: 16 } }],
+    declarations: [...command.declarations, second],
+  }
+  const [firstRow] = decode().rows
+  const secondRow = {
+    selection: second.selection,
+    conclusion: { ...firstRow.conclusion, name: second.name },
+  }
+  for (const rows of [[firstRow], [firstRow, secondRow]]) {
+    const report = alignTheorems([mixed], rows)
+    assert.ok(report.theorems.some((theorem) => theorem.id.fullName === name && "ir" in theorem))
+    assert.ok(report.issues.some((issue) => issue.includes(second.name)))
   }
 })

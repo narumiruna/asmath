@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { extractFile, renderConclusion, renderProof } from "../src/ir.ts"
 import { modifiedModules, pin, source, verify } from "./corpus.ts"
-import { type Inventory, inventory } from "./inventory.ts"
+import { type Inventory, inventory, isDeclarationItem } from "./inventory.ts"
 
 type Rows = ReturnType<typeof extractFile>["rows"]
 type Command = Inventory["commands"][number]
@@ -27,13 +27,13 @@ export function alignTheorems(commands: Command[], rows: Rows) {
   const issues: string[] = []
   const theorems = commands.flatMap((cmd, commandIndex) => {
     const constants = cmd.declarations.filter((c) => c.kind === "theorem" && !c.auxiliary)
-    // Nested terms can survive even when the declaration's own range is missing.
-    if (
-      cmd.kind === "Lean.Parser.Command.declaration" &&
-      !cmd.items.some((item) => item.kind.startsWith("Lean.Parser.Command."))
-    ) {
-      for (const c of constants)
-        issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
+    if (cmd.kind === "Lean.Parser.Command.declaration") {
+      // Nested examples can survive when the outer declaration loses its range.
+      const syntax = cmd.items.filter((item) => isDeclarationItem(item) && encloses(cmd, item))
+      for (const c of constants) {
+        if (!syntax.some((item) => !c.selection || encloses(item, c.selection)))
+          issues.push(`${commandIndex}/${c.name}: missing declaration syntax`)
+      }
     }
     // Mathlib's `lemma` is a command macro, not a Lean declaration item.
     const items =

@@ -74,6 +74,12 @@ function nameMatches(row: Row, userName: string) {
   )
 }
 
+export function isDeclarationItem(item: Item) {
+  return /\.(?:theorem|lemma|definition|abbrev|instance|inductive|classInductive|opaque|structure|class|axiom)$/.test(
+    item.kind,
+  )
+}
+
 function kindMatches(row: Row, syntax: Item, constant?: Constant) {
   const { kind, position } = row
   // Lean parses both keywords as structure. Only accept class when the name
@@ -139,12 +145,7 @@ export function align(commands: Command[], rows: Row[]) {
         return []
       }
       const syntax = cmd.items.find(
-        (item) =>
-          c.selection &&
-          contains(item, c.selection.start) &&
-          /\.(?:theorem|lemma|definition|abbrev|instance|inductive|classInductive|opaque|structure|class|axiom)$/.test(
-            item.kind,
-          ),
+        (item) => c.selection && contains(item, c.selection.start) && isDeclarationItem(item),
       )
       const candidates = inside.filter((i) => {
         const row = rows[i]
