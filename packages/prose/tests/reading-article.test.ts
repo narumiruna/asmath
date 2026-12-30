@@ -397,6 +397,31 @@ test("readings require standard syntax and arithmetic instances", supported, asy
   assert(!uses(checked).includes("is a decimal digit"))
 })
 
+test("checked premises resolve local and opened type names", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "namespace Demo",
+    "abbrev Set (_ : Type) := Nat",
+    "/-- Prose: $`n` is a decimal digit. -/",
+    "def IsDigit (n : Nat) : Prop := n ≤ 9",
+    "variable (x : Set Nat)",
+    "#check IsDigit x",
+    "end Demo",
+    "open Demo (Set)",
+    "variable (y : Set Nat)",
+    "#check Demo.IsDigit y",
+  ].join("\n")
+  const checks = (md: string) => md.split("## Expression").slice(1)
+  const readings = checks(await render(code))
+  const baseline = checks(await render(withoutTemplates(code)))
+  for (const [i, name] of ["x", "y"].entries()) {
+    assert(baseline[i].includes(`${name} : \\text{Set} \\mathbb{N}`))
+    assert(readings[i].includes(`${name} : \\text{Set}(\\mathbb{N})`))
+    assert(readings[i].includes(`$${name}$ is a decimal digit.`))
+    assert(!readings[i].includes("\\subseteq"))
+  }
+})
+
 test("a local type cannot acquire a specialized predicate domain", supported, async (t) => {
   const render = await manuscript(t)
   const code = [

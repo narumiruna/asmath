@@ -336,7 +336,9 @@ export function context(d: Declaration, hover?: string | null) {
       if (local) scope.used.add(binding)
     }
   }
-  const header = parts(d.signature)
+  // A #check term has no binders. Keep the original declaration as the key
+  // for resolving names in the section variables and their types.
+  const header = d.kind === "expr" ? [] : parts(d.signature)
   const end = header.findIndex((x) => x === ":" || x === "extends")
   const local = header.slice(0, end < 0 ? header.length : end)
   const checked = hover?.match(/^```lean\s+([^\s{]+?)(?:\.\{[^}]*\})?\s+([\s\S]*?)\n```/)

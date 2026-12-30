@@ -480,7 +480,7 @@ function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
 function checkedExpression(d: Declaration, reading: Phrase): Block[] {
   // Derive the preamble from supplied terms, not named-argument labels.
   // Check it against all of Lean's dependencies before replacing the formula.
-  const { scope, needed } = context({ ...d, signature: "" })
+  const { scope, needed } = context(d)
   const { missing } = reading
   const expressions = [...reading.values.values()].map((arg) => expression(arg, scope))
   const content = { kind: "claim", conclusion: expressions[0] } as const
