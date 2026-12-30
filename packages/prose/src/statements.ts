@@ -443,13 +443,37 @@ function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
     if (names.has(tex) && names.get(tex) !== part) throw Error("Ambiguous printed name")
     names.set(tex, part)
   }
-  const bound = new Set(bindings.map((b) => b.name))
-  for (const name of bound) reserve(name)
+  const bound = new Map(bindings.map((b) => [b.name, b]))
+  for (const name of bound.keys()) reserve(name)
   for (const p of phrases) {
     if (!p) continue
-    if (p.dependencies.some((name) => !bound.has(name))) throw Error("Missing reading dependency")
+    for (const dep of p.dependencies) {
+      if (typeof dep === "string") {
+        if (!bound.has(dep)) throw Error("Missing reading dependency")
+        continue
+      }
+      const param = bound.get(dep.parameter)
+      const matches = bindings.filter(
+        (b) =>
+          b.instance &&
+          b.type?.kind === "apply" &&
+          builtin(b.type.head, dep.className) &&
+          b.type.args.length === 1 &&
+          param &&
+          refers(b.type.args[0], param),
+      )
+      if (matches.length !== 1) throw Error("Missing or ambiguous reading instance")
+    }
     for (const arg of p.values.values()) arg.forEach(reserve)
+    if (p.missing) {
+      // A local value can shadow a global type even with the *same* spelling.
+      if (names.has(symbol(p.missing.domain))) throw Error("Ambiguous predicate domain")
+      reserve(p.missing.domain)
+    }
   }
+  const types = new Set<string>()
+  for (const b of bindings) if (b.type) reserveNames(b.type, types)
+  for (const name of types) reserve(name)
   return names
 }
 
@@ -469,7 +493,6 @@ function checkedExpression(d: Declaration, reading: Phrase): Block[] {
       ? symbol(missing.domain)
       : readingOperand([missing.domain])
     if (!domain) throw Error("Unsupported predicate domain")
-    taken.set(domain, missing.domain)
     let name = missing.name
     if (taken.has(symbol(name))) name = fresh("x'", new Set(taken.keys()))
     const values = new Map(reading.values)

@@ -5,11 +5,12 @@ import type { Declaration } from "./source.ts"
 
 type Range = { start: Position; end: Position }
 type Target = { selection: Range; name: string; parameters: string[]; predicate: boolean }
+type Dependency = string | { className: string; parameter: string }
 type Application = {
   owner: Position
   role: "body" | "check" | "hypothesis" | "conclusion"
   binders: string[]
-  dependencies: string[]
+  dependencies: Dependency[]
   range: Range
   target: Range
   args: { name: string; range: Range; nat?: string }[]
@@ -21,7 +22,7 @@ export type Phrase = {
   template: ReadingPart[]
   predicate: boolean
   values: Map<string, Part[]>
-  dependencies: string[]
+  dependencies: Dependency[]
   missing?: { name: string; domain: string }
 }
 export type Readings = {

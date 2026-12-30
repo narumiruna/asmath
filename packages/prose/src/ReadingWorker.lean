@@ -195,15 +195,22 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
       args := args.push (argument slot.name range stx)
   guard (p == pos.size && used == named.size)
   let some range := m.lspRangeOfStx? s | failure
-  -- Dependencies include implicit arguments and proofs inserted by indexing.
-  -- An inferred class instance is not a slot; a proof-valued instance still
-  -- requires its hypothesis to be present in the article.
+  -- Include dependencies of types, not just values. In particular, a local
+  -- instance can depend on a parameter absent from every explicit argument.
   let mut deps := #[]
-  for id in (collectFVars {} e).fvarIds do
+  for id in (← (collectFVars {} e).addDependencies).fvarIds do
     let decl ← id.getDecl
-    if decl.binderInfo.isInstImplicit && !(← isProp decl.type) then continue
-    guard (!decl.userName.hasMacroScopes && !deps.contains decl.userName.toString)
-    deps := deps.push decl.userName.toString
+    let dep ← if decl.userName.hasMacroScopes then do
+      -- An anonymous [C α] has no source name. Require the class and its
+      -- parameter in the preamble; decline more complex anonymous instances.
+      guard decl.binderInfo.isInstImplicit
+      let .app (.const cls _) (.fvar param) := (← instantiateMVars decl.type).consumeMData | failure
+      guard cls.isAtomic
+      pure <| Json.mkObj [("className", toJson cls.toString),
+        ("parameter", toJson (← param.getDecl).userName.toString)]
+    else pure (toJson decl.userName.toString)
+    guard (!deps.contains dep)
+    deps := deps.push dep
   let fields := [("owner", toJson owner), ("role", toJson site.role), ("binders", toJson site.binders),
     ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args),
     ("dependencies", toJson deps)]

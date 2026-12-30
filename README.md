@@ -87,13 +87,15 @@ theorem digit_bound (k : Nat) (h : IsDigit k) : k ≤ 9 := h.2
 
 Paper says “We say that $k$ is a decimal digit if and only if $k$ lies in the closed interval $[0, 9]$.” Change only “is a decimal digit” to “is a base ten digit.” Check the file again. Both the definition and the theorem's assumption change. Remove the second reading and the theorem uses the formula $\text{IsDigit}(k)$ again.
 
-Use one final paragraph on a single line starting with `Prose: `. In plain text, use Verso inline math for:
+Use one final paragraph on a single line starting with `Prose: `. Extra spaces after the colon are ignored. In plain text, use Verso inline math for:
 
 - An explicit parameter, such as `` $`k` ``. Include every explicit parameter at least once. You can repeat and reorder them. Leave implicit and instance parameters out.
 - An interval, such as `` $`[lo, hi)` ``. Choose either bracket or parenthesis at each end. Do not escape the brackets.
 - A set operation, either `` $`A ∩ B` `` or `` $`A ∪ B` ``. Both operands must be parameters.
 
-Use simple names and plain prose. Arguments can include variables, natural numbers, vector indexing, parentheses, natural number arithmetic and binary set operations. Paper checks the operation against Lean's result. Nested function calls, ambiguous printed names, unsupported domains and hidden dependencies missing from the statement keep ordinary Paper output. Missing or unknown slots, duplicate readings, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
+Use simple names and plain prose. Arguments can include variables, natural numbers, vector indexing, parentheses, natural number arithmetic and binary set operations. Paper checks each operation against Lean's result. It keeps the ordinary output for nested function calls, ambiguous printed names and unsupported predicate domains. It also falls back if the statement would omit an assumption, including a local instance or a parameter it depends on.
+
+Missing or unknown slots, duplicate readings, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
 
 Paper uses only direct applications of earlier definitions in the same checked file. It can read a whole definition body, a hypothesis, a conclusion or a `#check` expression. For example, `#check InRange (x := k + 1) (hi := 9) (lo := 0)` keeps $k + 1$ together. Only `#check` can introduce a missing final input: the predicate must have a simple domain, only explicit parameters without defaults, and positional arguments for all but the last parameter.
 

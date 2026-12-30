@@ -232,6 +232,70 @@ test("an implicit proof or index bound cannot disappear from a reading", support
   assert(checked[1].includes("i < k") && checked[2].includes("i < k"))
 })
 
+test("a reading cannot discard an instance or the parameters of its type", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "abbrev NoIndex (_ : Nat) := Fin 0",
+    "/-- Prose: the default index below $`n`. -/",
+    "def demoDefaultIndex (n : Nat) [inst : Inhabited (Fin n)] : Fin n := default",
+    "#check demoDefaultIndex 1",
+    "section",
+    "variable (k : Nat) [j : Inhabited (Fin k)]",
+    "#check demoDefaultIndex k",
+    "end",
+    "section",
+    "variable (k : Nat) [j : Inhabited (NoIndex k)]",
+    "#check demoDefaultIndex (inst := j) 0",
+    "#check demoDefaultIndex 0",
+    "end",
+    "variable (k : Nat) [Inhabited (NoIndex k)]",
+    "#check demoDefaultIndex 0",
+  ].join("\n")
+  const checks = (md: string) => md.split("## Expression").slice(1)
+  const [safe, named, ...unsafe] = checks(await render(code))
+  assert(safe.includes("the default index below $1$."))
+  assert(named.includes("Suppose that $\\text{Inhabited}(\\text{Fin}(k))$."))
+  assert(named.includes("the default index below $k$."))
+  assert.equal(unsafe.length, 3)
+  assert.deepEqual(unsafe, checks(await render(withoutTemplates(code))).slice(2))
+  assert(unsafe[0].includes("Inhabited") && unsafe[0].includes("NoIndex"))
+  assert(unsafe[0].includes("k \\in \\mathbb{N}"))
+})
+
+test("partial domains must be distinct from printed inputs", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "inductive A_1 where | mark",
+    "/-- Prose: $`x` accepts $`n`. -/",
+    "def Accepts (n : Nat) (x : A_1) : Prop := n = 0 ∧ x = A_1.mark",
+    "#check Accepts 0",
+    "section",
+    "variable (A₁ : Nat)",
+    "#check Accepts A₁",
+    "#check Accepts (A₁ + 1)",
+    "end",
+    "variable (A_1 : Nat)",
+    "#check Accepts A_1",
+  ].join("\n")
+  const checks = (md: string) => md.split("## Expression").slice(1)
+  const [safe, ...ambiguous] = checks(await render(code))
+  assert(safe.includes("The predicate on $A_{1}$ holds for $x$"))
+  assert.equal(ambiguous.length, 3)
+  assert.deepEqual(ambiguous, checks(await render(withoutTemplates(code))).slice(1))
+})
+
+test("extra spaces after Prose: do not indent a Markdown reading", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose:     $`k` is a decimal digit. -/",
+    "def IsDigit (k : Nat) : Prop := k ≤ 9",
+    "#check IsDigit 7",
+  ].join("\n")
+  const md = await render(code)
+  assert(md.includes("We say that $k$ is a decimal digit"))
+  assert.equal(md.split("## Expression\n\n")[1], "$7$ is a decimal digit.\n")
+})
+
 test("readings require standard syntax and arithmetic instances", supported, async (t) => {
   const render = await manuscript(t)
   const code = [
@@ -277,6 +341,10 @@ test(
       "def Meet (A B : α) [Inter α] := A ∩ B",
       "#check Meet (B := U) (A := S ∪ T)",
       "#check Meet S (B := T ∪ U)",
+      "section",
+      "variable [Inter α]",
+      "#check Meet S (B := T ∪ U)",
+      "end",
       ...["[a, b]", "(a, b]", "[a, b)", "(a, b)"].flatMap((interval, i) => [
         `/-- Prose: the interval $\`${interval}\`. -/`,
         `def I${i} (a b : Nat) := (a, b)`,
@@ -289,6 +357,8 @@ test(
     const md = await render(code)
     assert(md.includes("the intersection $(S \\cup T) \\cap U$."))
     assert(md.includes("the intersection $S \\cap (T \\cup U)$."))
+    const ambiguous = md.split("## Expression")[3].split("##")[0]
+    assert(ambiguous.includes("\\text{Meet}") && !ambiguous.includes("the intersection"))
     for (const pair of ["[2, 5]", "(2, 5]", "[2, 5)", "(2, 5)"])
       assert(md.includes(`the interval $${pair}$.`))
     assert(!md.includes("Prose:") && !/(^|[^\\])<b>/.test(md))

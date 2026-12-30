@@ -14,6 +14,7 @@ test("the final paragraph supplies the reading, not the preceding documentation"
   const digit = "Prose: $`k` is a decimal digit."
   const expected = [{ kind: "slot", name: "k" }, " is a decimal digit."]
   assert.deepEqual(parseReading(digit, ["k"]), expected)
+  assert.deepEqual(parseReading("Prose:     $`k` is a decimal digit.", ["k"]), expected)
   assert.deepEqual(parseReading(`See \`Nat\`.\r\n \t\r\n  ${digit}`, ["k"]), expected)
 })
 
