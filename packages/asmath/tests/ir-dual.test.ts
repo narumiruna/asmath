@@ -193,6 +193,82 @@ test("MinMax links duals to source declarations, not internal proofs", { skip },
   assert.ok(article.includes("Suppose a < b. Then a < max(b, c)."))
   assert.ok(article.includes("By the hypothesis, min(b, c) ≤ b < a."))
 
+  // The generated minima reverse the comparisons, not the element binder order.
+  const le = (a: number, b: number) => ({
+    kind: "comparison",
+    order: 1,
+    relation: "le",
+    args: [a, b],
+  })
+  for (const [suffix, from, to, maxStatement, maxProof, minStatement, minProof] of [
+    [
+      "",
+      [2, 3],
+      [4, 5],
+      "Suppose a ≤ c and b ≤ d. Then max(a, b) ≤ max(c, d).",
+      "We have a ≤ c ≤ max(c, d) and b ≤ d ≤ max(c, d). Thus max(c, d) is an upper bound for a and b, so max(a, b) ≤ max(c, d).",
+      "Suppose c ≤ a and d ≤ b. Then min(c, d) ≤ min(a, b).",
+      "We have min(c, d) ≤ c ≤ a and min(c, d) ≤ d ≤ b. Thus min(c, d) is a lower bound for a and b, so min(c, d) ≤ min(a, b).",
+    ],
+    [
+      "_left",
+      [4, 2],
+      [4, 3],
+      "Suppose a ≤ b. Then max(c, a) ≤ max(c, b).",
+      "We have c ≤ max(c, b) and a ≤ b ≤ max(c, b). Thus max(c, b) is an upper bound for c and a, so max(c, a) ≤ max(c, b).",
+      "Suppose b ≤ a. Then min(c, b) ≤ min(c, a).",
+      "We have min(c, b) ≤ c and min(c, b) ≤ b ≤ a. Thus min(c, b) is a lower bound for c and a, so min(c, b) ≤ min(c, a).",
+    ],
+    [
+      "_right",
+      [2, 4],
+      [3, 4],
+      "Suppose a ≤ b. Then max(a, c) ≤ max(b, c).",
+      "We have a ≤ b ≤ max(b, c) and c ≤ max(b, c). Thus max(b, c) is an upper bound for a and c, so max(a, c) ≤ max(b, c).",
+      "Suppose b ≤ a. Then min(b, c) ≤ min(a, c).",
+      "We have min(b, c) ≤ b ≤ a and min(b, c) ≤ c. Thus min(b, c) is a lower bound for a and c, so min(b, c) ≤ min(a, c).",
+    ],
+  ] as const) {
+    const source = `max_le_max${suffix}`
+    const target = `min_le_min${suffix}`
+    assert.equal(links.get(source), target)
+    const elements = suffix ? ["a", "b", "c"] : ["a", "b", "c", "d"]
+    const list = suffix ? "a, b, and c" : "a, b, c, and d"
+    const maxPremises = suffix ? [le(2, 3)] : [le(2, 4), le(3, 5)]
+    const minPremises = suffix ? [le(3, 2)] : [le(4, 2), le(5, 3)]
+    const both = [2, 4, 3, 5, 6, 7]
+    const maxIds = suffix ? [2, 3, 5, 4] : both
+    const minIds = suffix ? [2, 3, 4, 5] : both
+    for (const [entries, name, op, lemma, statement, proof] of [
+      [report.theorems, source, "max", `sup_le_sup${suffix}`, maxStatement, maxProof],
+      [generated, target, "min", `inf_le_inf${suffix}`, minStatement, minProof],
+    ] as const) {
+      const entry = entries.find(({ id }) => id.fullName === name)
+      assert.ok(entry && "ir" in entry, name)
+      const max = op === "max"
+      const terms = max ? [from, to] : [to, from]
+      const premises = max ? maxPremises : minPremises
+      const ids = max ? maxIds : minIds
+      assert.deepEqual(entry.ir, {
+        name,
+        kind: "extremumMonotonicity",
+        binders: [
+          { kind: "type" },
+          { kind: "linearOrder", domain: 0 },
+          ...elements.map((name) => ({ kind: "element", domain: 0, name })),
+          ...premises,
+        ],
+        args: terms.map((operands) => ({ op, order: 1, operands })),
+        proof: { rule: "latticeMonotonicity", lemma, arguments: ids },
+      })
+      const conclusion = `Let ${list} belong to a linearly ordered set. ${statement}`
+      assert.equal(entry.statement, conclusion, name)
+      assert.equal(entry.proof, proof, name)
+      const section = `## Theorem \`${name}\`\n\n${conclusion}\n\n**Proof.** ${proof}`
+      assert.ok(article.includes(section), name)
+    }
+  }
+
   const helpers = commands.flatMap((c) => c.declarations).filter((d) => d.internal)
   const other = new Set(report.other.map((r) => r.conclusion.name))
   const unlocated = new Set(report.unlocated.map((r) => r.fullName))

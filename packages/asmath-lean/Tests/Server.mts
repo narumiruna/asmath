@@ -63,6 +63,10 @@ type Reply = {
 }
 type Publication = { uri: string; version: number; diagnostics: { severity?: number }[] }
 
+function expectedCall(op: "max" | "min", left: unknown, right: unknown) {
+  return { op, order: 1, operands: [left, right] }
+}
+
 async function live() {
   const start = performance.now()
   const mounts = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
@@ -226,9 +230,22 @@ async function live() {
       const statement = renderConclusion(c) ?? null
       const proof = renderProof(c) ?? null
       if (doc.expectedOp) {
-        if (c.kind === "orderIdempotence") assert.equal(c.args[0].op, doc.expectedOp)
+        if (typeof doc.expectedOp === "object") {
+          assert.equal(c.kind, "extremumComparison")
+          assert.deepEqual(c.args, [expectedCall("min", 2, 3), expectedCall("max", 2, 3)])
+          assert.equal(c.proof?.via ?? null, doc.expectedOp.comparisonVia)
+        } else if (c.kind === "extremumDistribution") {
+          const outer = doc.expectedOp
+          const inner = outer === "max" ? "min" : "max"
+          assert.deepEqual(c.args, [
+            expectedCall(outer, 2, expectedCall(inner, 3, 4)),
+            expectedCall(inner, expectedCall(outer, 2, 3), expectedCall(outer, 2, 4)),
+          ])
+        } else if (c.kind === "orderIdempotence") assert.equal(c.args[0].op, doc.expectedOp)
         else if (c.kind === "orderBound") assert.equal(c.binders[5].op, doc.expectedOp)
-        else {
+        else if (c.kind === "extremumMonotonicity") {
+          for (const term of c.args) assert.equal(term.op, doc.expectedOp)
+        } else {
           assert.equal(c.kind, "extremumBound")
           const term = c.args.find((arg) => typeof arg === "object")
           assert.equal(term?.op, doc.expectedOp)
