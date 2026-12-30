@@ -46,10 +46,12 @@ export async function hasProof(d: Declaration, client: LeanClient, version: numb
   // For a prefix, the end can still identify the enclosing expression.
   const hover = await client.hoverInfo(unresolved ? start : result.range.end, version)
   if (hover?.range && same(hover.range.start, start) && same(hover.range.end, end)) {
-    if (unresolved) return hover.contents.value === "```lean\nProp\n```"
-    if (/^```lean\s+Prop\s+```/.test(hover.contents.value)) return true
+    const value = hover.contents.value
+    if (/^```lean\s+Prop\s+```/.test(value)) return true
+    if (unresolved && /^```lean\s+Type(?: [^\n]+)?\s+```/.test(value)) return false
   }
-  return !unresolved && expectedProof(d)
+  // A partial hover (for example, the first parenthesis) cannot classify the result.
+  return expectedProof(d)
 }
 
 type Idempotence = { op: "min" | "max"; type: string; paragraphs: Block[] }
