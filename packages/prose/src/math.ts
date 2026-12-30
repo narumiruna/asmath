@@ -174,6 +174,10 @@ function identifier(s: string): string {
   return `\\text{${safe}}`
 }
 
+export function hasSpecialSymbol(name: string) {
+  return symbols.has(name)
+}
+
 // Reading slots are already delimited by Lean. Render only simple operands,
 // without the spelling-based function rewrites in the general formula renderer.
 export function readingOperand(xs: Part[]): string | undefined {

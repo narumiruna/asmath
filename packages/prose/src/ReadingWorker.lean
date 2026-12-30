@@ -120,12 +120,40 @@ private def target? (env : Environment) (d : Syntax) (selection : Lsp.Range) (n 
   guard (!result.isForall)
   return ⟨selection, slots, result.isProp⟩
 
-private def argument (name : Name) (range : Lsp.Range) (e : Expr) : MetaM Json := do
+-- Keep notation only if its elaboration agrees with the printed operation,
+-- including the instance and the order of both operands.
+private partial def printable (stx : Syntax) (input : Expr) : MetaM Bool := do
+  let s := Parser.Term.dropParens stx
+  let e := input.consumeMData
+  if s.isIdent then
+    if let .fvar id := e then return (← id.getDecl).userName == s.getId
+    return s.getId.isAtomic && e.isConstOf s.getId
+  if let some n := s.isNatLit? then
+    return e.equal (mkNatLit n) || e.equal (mkRawNatLit n)
+  let args := e.getAppArgs
+  if s.isOfKind `«term__[_]» then
+    unless e.isAppOfArity ``GetElem.getElem 8 &&
+        args[4]!.isAppOfArity ``Vector.instGetElemNatLt 2 do return false
+    return (← printable s[0] args[5]!) && (← printable s[2] args[6]!)
+  unless e.isApp && e.appFn!.isApp && s.getNumArgs == 3 do return false
+  let a := e.appFn!.appArg!
+  let b := e.appArg!
+  let ok := match s.getKind with
+    | `«term_+_» => e.equal (mkNatAdd a b)
+    | `«term_*_» => e.equal (mkNatMul a b)
+    | `«term_-_» => e.equal (mkNatSub a b)
+    | `«term_/_» => e.equal (mkNatDiv a b)
+    | `«term_∪_» => e.isAppOfArity ``Union.union 4
+    | `«term_∩_» => e.isAppOfArity ``Inter.inter 4
+    | _ => false
+  unless ok do return false
+  return (← printable s[0] a) && (← printable s[2] b)
+
+private def argument (name : Name) (range : Lsp.Range) (stx : Syntax) : Json :=
   let fields := [("name", toJson name.toString), ("range", toJson range)]
-  if let some n ← getNatValue? e then
-    if e.consumeMData.equal (mkNatLit n) || e.consumeMData.isRawNatLit then
-      return Json.mkObj (("nat", toJson (toString n)) :: fields)
-  return Json.mkObj fields
+  if let some n := (Parser.Term.dropParens stx).isNatLit? then
+    Json.mkObj (("nat", toJson (toString n)) :: fields)
+  else Json.mkObj fields
 
 private abbrev Targets := Std.HashMap Name Target
 
@@ -162,17 +190,23 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
     let some a := record? idx stx | failure
     guard (a.ctx.parentDecl? == r.ctx.parentDecl? && a.expr.equal arg)
     if slot.mode == .default then
-      -- The reading renderer supports operands and operators, not nested calls.
-      guard (stx.find? (·.isOfKind ``Parser.Term.app) |>.isNone)
-      -- A compound argument may itself contain an inserted cast.
-      for n in arg.getUsedConstants do
-        guard (n != ``Nat.cast && n != ``Int.cast && (← getCoeFnInfo? n).isNone)
+      guard (← printable stx arg)
       let some range := m.lspRangeOfStx? stx | failure
-      args := args.push (← argument slot.name range arg)
+      args := args.push (argument slot.name range stx)
   guard (p == pos.size && used == named.size)
   let some range := m.lspRangeOfStx? s | failure
+  -- Dependencies include implicit arguments and proofs inserted by indexing.
+  -- An inferred class instance is not a slot; a proof-valued instance still
+  -- requires its hypothesis to be present in the article.
+  let mut deps := #[]
+  for id in (collectFVars {} e).fvarIds do
+    let decl ← id.getDecl
+    if decl.binderInfo.isInstImplicit && !(← isProp decl.type) then continue
+    guard (!decl.userName.hasMacroScopes && !deps.contains decl.userName.toString)
+    deps := deps.push decl.userName.toString
   let fields := [("owner", toJson owner), ("role", toJson site.role), ("binders", toJson site.binders),
-    ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args)]
+    ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args),
+    ("dependencies", toJson deps)]
   if actual.size == target.slots.size then
     let result ← whnf inferred
     guard (!result.isForall && result.isProp == target.predicate)

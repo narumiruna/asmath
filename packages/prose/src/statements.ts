@@ -443,14 +443,19 @@ function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
     if (names.has(tex) && names.get(tex) !== part) throw Error("Ambiguous printed name")
     names.set(tex, part)
   }
-  for (const b of bindings) reserve(b.name)
-  for (const p of phrases) if (p) for (const arg of p.values.values()) arg.forEach(reserve)
+  const bound = new Set(bindings.map((b) => b.name))
+  for (const name of bound) reserve(name)
+  for (const p of phrases) {
+    if (!p) continue
+    if (p.dependencies.some((name) => !bound.has(name))) throw Error("Missing reading dependency")
+    for (const arg of p.values.values()) arg.forEach(reserve)
+  }
   return names
 }
 
 function checkedExpression(d: Declaration, reading: Phrase): Block[] {
-  // Only the supplied terms introduce dependencies. In particular a section
-  // variable with the same name as a named-argument label is not an input.
+  // Derive the preamble from supplied terms, not named-argument labels.
+  // Check it against all of Lean's dependencies before replacing the formula.
   const { scope, needed } = context({ ...d, signature: "" })
   const { missing } = reading
   const expressions = [...reading.values.values()].map((arg) => expression(arg, scope))
@@ -459,6 +464,12 @@ function checkedExpression(d: Declaration, reading: Phrase): Block[] {
   const taken = displayedNames(stmt.bindings, [reading])
   const intro: Run[] = []
   if (missing) {
+    // Only core types have a known mathematical interpretation by name.
+    const domain = ["Nat", "Int"].includes(missing.domain)
+      ? symbol(missing.domain)
+      : readingOperand([missing.domain])
+    if (!domain) throw Error("Unsupported predicate domain")
+    taken.set(domain, missing.domain)
     let name = missing.name
     if (taken.has(symbol(name))) name = fresh("x'", new Set(taken.keys()))
     const values = new Map(reading.values)
@@ -466,7 +477,7 @@ function checkedExpression(d: Declaration, reading: Phrase): Block[] {
     reading = { ...reading, values }
     intro.push(
       "The predicate on ",
-      math(symbol(missing.domain)),
+      math(domain),
       " holds for ",
       math(symbol(name)),
       " exactly when ",

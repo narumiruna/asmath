@@ -93,7 +93,7 @@ Use one final paragraph on a single line starting with `Prose: `. In plain text,
 - An interval, such as `` $`[lo, hi)` ``. Choose either bracket or parenthesis at each end. Do not escape the brackets.
 - A set operation, either `` $`A ∩ B` `` or `` $`A ∪ B` ``. Both operands must be parameters.
 
-Use simple names and plain prose. Arguments can include variables, numbers, indexing, parentheses and simple arithmetic or set expressions. Nested function calls and ambiguous printed names keep ordinary Paper output. Missing or unknown slots, duplicate readings, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
+Use simple names and plain prose. Arguments can include variables, natural numbers, vector indexing, parentheses, natural number arithmetic and binary set operations. Paper checks the operation against Lean's result. Nested function calls, ambiguous printed names, unsupported domains and hidden dependencies missing from the statement keep ordinary Paper output. Missing or unknown slots, duplicate readings, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
 
 Paper uses only direct applications of earlier definitions in the same checked file. It can read a whole definition body, a hypothesis, a conclusion or a `#check` expression. For example, `#check InRange (x := k + 1) (hi := 9) (lo := 0)` keeps $k + 1$ together. Only `#check` can introduce a missing final input: the predicate must have a simple domain, only explicit parameters without defaults, and positional arguments for all but the last parameter.
 

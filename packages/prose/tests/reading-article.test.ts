@@ -212,6 +212,60 @@ test("a reducible alias of Prop is still a predicate result", supported, async (
   assert(md.includes("The condition $\\text{small}(k)$ means that $k$ is a decimal digit."))
 })
 
+test("an implicit proof or index bound cannot disappear from a reading", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose: the first index below $`n`. -/",
+    "def firstIndex (n : Nat) {h : 0 < n} : Fin n := ⟨0, h⟩",
+    "/-- Prose: $`x` lies in $`[lo, hi]`. -/",
+    "def InRange (lo hi x : Nat) : Prop := lo ≤ x ∧ x ≤ hi",
+    "variable (k : Nat) (hk : 0 < k)",
+    "#check firstIndex (h := hk) k",
+    "variable (i : Nat) (v : Vector Nat k) (h : i < k)",
+    "#check InRange 0 v[i]",
+    "#check InRange 0 v[i] 1",
+  ].join("\n")
+  const checks = (md: string) => md.split("## Expression").slice(1)
+  const checked = checks(await render(code))
+  assert.deepEqual(checked, checks(await render(withoutTemplates(code))))
+  assert(checked[0].includes("0 < k"))
+  assert(checked[1].includes("i < k") && checked[2].includes("i < k"))
+})
+
+test("readings require standard syntax and arithmetic instances", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose: $`k` is a decimal digit. -/",
+    "def IsDigit (k : Nat) : Prop := k ≤ 9",
+    "#check IsDigit (8 * 1)",
+    'local infixl:70 (priority := high) " * " => Nat.sub',
+    "theorem sample : IsDigit (100 * 100) := by unfold IsDigit; decide",
+    "#check IsDigit (100 * 100)",
+    "local instance (priority := high) : HAdd Nat Nat Nat := ⟨Nat.sub⟩",
+    "#check IsDigit (100 + 100)",
+    "#check IsDigit ((100 + 100) - 1)",
+  ].join("\n")
+  const uses = (md: string) => md.slice(md.indexOf("## Theorem"))
+  const checked = await render(code)
+  assert(checked.includes("$8 \\cdot 1$ is a decimal digit."))
+  assert.equal(uses(checked), uses(await render(withoutTemplates(code))))
+  assert(!uses(checked).includes("is a decimal digit"))
+})
+
+test("a local type cannot acquire a specialized predicate domain", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "inductive ENNReal where | mark",
+    "/-- Prose: $`x` accepts $`n`. -/",
+    "def Accepts (n : Nat) (x : ENNReal) : Prop := n = 0 ∧ x = ENNReal.mark",
+    "#check Accepts 0",
+  ].join("\n")
+  const checked = await render(code)
+  assert(checked.includes("Accepts"))
+  assert(!checked.includes("predicate on"))
+  assert.equal(checked, await render(withoutTemplates(code)))
+})
+
 test(
   "each interval and compound set operand stays in a single safe formula",
   supported,

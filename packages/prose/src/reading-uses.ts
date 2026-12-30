@@ -1,5 +1,5 @@
 import type { Position } from "./lean.ts"
-import { customOperator, type Part, parts, readingOperand } from "./math.ts"
+import { customOperator, hasSpecialSymbol, type Part, parts, readingOperand } from "./math.ts"
 import { parseReading, type ReadingPart } from "./readings.ts"
 import type { Declaration } from "./source.ts"
 
@@ -9,6 +9,7 @@ type Application = {
   owner: Position
   role: "body" | "check" | "hypothesis" | "conclusion"
   binders: string[]
+  dependencies: string[]
   range: Range
   target: Range
   args: { name: string; range: Range; nat?: string }[]
@@ -20,6 +21,7 @@ export type Phrase = {
   template: ReadingPart[]
   predicate: boolean
   values: Map<string, Part[]>
+  dependencies: string[]
   missing?: { name: string; domain: string }
 }
 export type Readings = {
@@ -54,12 +56,33 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
   const offset = (p: Position) => lines[p.line] + p.character
   const slice = (r: Range) => code.slice(offset(r.start), offset(r.end))
   const at = new Map<number, Declaration>()
+  const shadowed = new Map<string, number>()
   for (const entry of entries) {
+    const name = entry.name.split(".").pop()
+    if (name && hasSpecialSymbol(name) && !shadowed.has(name))
+      shadowed.set(name, offset(entry.position))
     // Unnamed commands have a keyword selection rather than an identifier.
     if (entry.end && (entry.kind === "expr" || entry.kind === "example")) {
       const keyword = entry.kind === "expr" ? "#check" : "example"
       at.set(offset(entry.end) - entry.code.length + entry.code.indexOf(keyword), entry)
     } else at.set(offset(entry.position), entry)
+  }
+  // Check surrounding types and formulas too. The ordinary formatter assigns
+  // conventional symbols to some names, even if a local declaration reuses one.
+  function ambiguous(d: Declaration) {
+    if (customOperator(d)) return true
+    const text = [d.signature, d.kind === "def" || d.kind === "abbrev" ? d.body : ""]
+    for (const item of d.context) {
+      if (/^variables?\b/.test(item)) text.push(item)
+      if (!/\b(?:notation|infix[lr]?|prefix|postfix|syntax|macro|elab)\b/.test(item)) continue
+      for (const [, op] of item.matchAll(/"\s*([+*/∩∪-])\s*"/g)) {
+        if (d.code.includes(op)) return true
+      }
+    }
+    if (!shadowed.size) return false
+    const start = offset(d.position)
+    const names = text.join(" ").match(/[\p{L}_][\p{L}\p{M}\p{N}_']*/gu) ?? []
+    return names.some((name) => (shadowed.get(name) ?? Infinity) <= start)
   }
   const namedSites = new Map<Declaration, Range[]>()
   const targets = new Map<number, { target: Target; template: ReadingPart[] }>()
@@ -76,13 +99,14 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     const start = offset(target.selection.start)
     const d = at.get(start)
     if (!d?.docstring || (d.kind !== "def" && d.kind !== "abbrev")) continue
-    if (slice(target.selection) !== d.name || customOperator(d)) continue
+    if (slice(target.selection) !== d.name || ambiguous(d)) continue
     const template = parseReading(d.docstring.raw.slice(3, -2).trim(), target.parameters)
     if (!template || !target.parameters.every((name) => readingOperand([name]))) continue
     targets.set(start, { target, template })
     uses(d).own = {
       template,
       predicate: target.predicate,
+      dependencies: [],
       values: new Map(target.parameters.map((name) => [name, [name]])),
     }
   }
@@ -91,7 +115,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     const source = targets.get(offset(app.target.start))
     const owner = offset(app.owner)
     const d = at.get(owner)
-    if (!source || !d?.end || customOperator(d)) continue
+    if (!source || !d?.end || ambiguous(d)) continue
     const { target, template } = source
     const start = offset(app.range.start)
     const end = offset(app.range.end)
@@ -112,7 +136,12 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       values.set(arg.name, value)
     }
     if (values.size !== app.args.length) continue
-    const phrase: Phrase = { template, predicate: target.predicate, values }
+    const phrase: Phrase = {
+      template,
+      predicate: target.predicate,
+      values,
+      dependencies: app.dependencies,
+    }
     if (app.missing) {
       if (
         app.role !== "check" ||
