@@ -1,6 +1,6 @@
 ---
-asmath: minor
-pi-asmath: minor
+"@narumitw/prose": minor
+pi-lean-prose: minor
 ---
 
-Use `/asmath` in Pi to preview Lean code, or use the `asmath` workspace directly without Pi.
+Use `/prose` in Pi to preview Lean code, or use the `@narumitw/prose` workspace directly without Pi.

@@ -12,5 +12,5 @@
 For example, to record a bug fix without opening a prompt:
 
 ```sh
-npm run changeset -- --patch asmath -m "Fix incorrect output for zero."
+npm run changeset -- --patch @narumitw/prose -m "Fix incorrect output for zero."
 ```

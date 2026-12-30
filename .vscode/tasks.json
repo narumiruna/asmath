@@ -2,10 +2,10 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Build AsMath",
+      "label": "Build Prose",
       "type": "process",
       "command": "npm",
-      "args": ["run", "build", "--workspace", "vscode-asmath"],
+      "args": ["run", "build", "--workspace", "vscode-lean-prose"],
       "problemMatcher": "$tsc",
       "group": "build"
     }

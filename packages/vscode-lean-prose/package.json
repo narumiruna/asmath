@@ -1,0 +1,64 @@
+{
+  "name": "vscode-lean-prose",
+  "displayName": "Prose — Live Math Preview for Lean",
+  "description": "Write Lean. Read mathematics. Preview definitions, theorems and proofs beside your editor.",
+  "publisher": "narumiruna",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN dist/LICENSE.txt",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/narumiruna/lean-prose.git",
+    "directory": "packages/vscode-lean-prose"
+  },
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "main": "./dist/extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "leanProse.openPreviewToSide",
+        "category": "Prose",
+        "title": "Open Preview to the Side",
+        "icon": "$(open-preview)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "leanProse.openPreviewToSide",
+          "when": "resourceExtname == .lean && isWorkspaceTrusted",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc && tsc -p tsconfig.webview.json && node scripts/build.mjs",
+    "test": "node --test tests/*.test.ts",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --no-dependencies --out lean-prose.vsix"
+  },
+  "dependencies": {
+    "@narumitw/prose": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.146.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "katex": "0.16.47"
+  }
+}

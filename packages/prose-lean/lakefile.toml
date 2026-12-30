@@ -1,0 +1,11 @@
+name = "prose-lean"
+defaultTargets = ["prose-order"]
+
+[[lean_lib]]
+name = "Prose"
+globs = ["Prose", "Prose.Server"]
+
+[[lean_exe]]
+name = "prose-order"
+root = "Main"
+supportInterpreter = true

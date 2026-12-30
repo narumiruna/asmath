@@ -1,8 +1,8 @@
 _default:
     @just --list
 
-# Build the AsMath VSIX and install it in VS Code.
+# Build the Prose VSIX and install it in VS Code.
 vscode:
     @test -x node_modules/.bin/vsce || npm ci
-    npm run package --workspace vscode-asmath
-    code --install-extension packages/vscode-asmath/asmath.vsix --force
+    npm run package --workspace vscode-lean-prose
+    code --install-extension packages/vscode-lean-prose/lean-prose.vsix --force

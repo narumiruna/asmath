@@ -1,0 +1,21 @@
+{
+  "name": "lean-prose",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/narumiruna/lean-prose.git",
+    "directory": "packages/prose-cli"
+  },
+  "bin": {
+    "prose": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@narumitw/prose": "^0.1.0"
+  }
+}
