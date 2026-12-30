@@ -14,6 +14,7 @@ import {
 // in `x ∈ {x | ...}` need not denote the same object.
 export type Binding = {
   name: string
+  originalName?: string
   type?: Expr
   explicit?: boolean
   instance?: boolean
@@ -420,6 +421,7 @@ export function context(d: Declaration, hover?: string | null) {
         : scope.names.get(key) === b
       if (!key || (current && !scope.free.has(key) && !scope.opaqueAliases.has(key))) continue
       if (scope.opaque.has(b)) throw Error("Cannot rename inside unsupported notation")
+      b.originalName = b.name
       b.name = fresh(key, names)
       names.add(b.name)
     }

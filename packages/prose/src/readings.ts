@@ -46,9 +46,12 @@ export function parseReading(
     return true
   }
 
+  const body = line.replace(/^Prose: +/, "")
+  if (/^(?:-|\d+[.)]) /.test(body)) return
+
   const parts: ReadingPart[] = []
   // Captures alternate with plain text. Stray delimiters fail the text check.
-  const spans = line.replace(/^Prose: +/, "").split(/\$`([^`]*)`/)
+  const spans = body.split(/\$`([^`]*)`/)
   for (const [i, text] of spans.entries()) {
     if (i % 2 === 0) {
       if (!/^[\p{L}\p{M}\p{N}\p{Pd} ,.;:!?'"“”‘’…()]*$/u.test(text)) return

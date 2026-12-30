@@ -103,6 +103,12 @@ test("a malformed or unsupported span rejects the whole reading", () => {
     assert.equal(parseReading(`Prose: $\`x\` equals ${span}.`, ["x"]), undefined, span)
 })
 
+test("list markers are not plain text, but negative and decimal numbers are", () => {
+  for (const prefix of ["- ", "   - ", "1. ", "10) "])
+    assert.equal(parseReading(`Prose: ${prefix}$\`x\`.`, ["x"]), undefined)
+  for (const prefix of ["-1", "1.5"]) assert(parseReading(`Prose: ${prefix} times $\`x\`.`, ["x"]))
+})
+
 test("only plain prose is permitted outside the math spans", () => {
   for (const markup of [
     "<em>small</em>",

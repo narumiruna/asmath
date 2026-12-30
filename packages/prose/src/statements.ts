@@ -412,7 +412,7 @@ function joined(items: Run[][]): Run[] {
 function list(intro: string, items: Run[][]): Block[] {
   return items.length ? [{ paragraph: [intro, ...joined(items), "."] }] : []
 }
-function phrase({ template, values }: Phrase): Run[] {
+function phrase({ template, values }: Pick<Phrase, "template" | "values">): Run[] {
   function slot(name: string, operand = false) {
     const value = values.get(name)
     if (!value) throw Error("Unbound reading slot")
@@ -618,17 +618,30 @@ function background(stmt: Statement, show: Format, readings?: Readings) {
 function definition(stmt: Statement, show: Format, readings?: Readings): Block[] {
   if (stmt.content.kind !== "definition") return []
   const { result, value } = stmt.content
-  const args = stmt.bindings.filter((b) => b.explicit).map((b) => symbol(b.name))
+  const parameters = stmt.bindings.filter((b) => b.explicit)
+  const args = parameters.map((b) => symbol(b.name))
   const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
   const declared = result ? typed(lhs, result, show) : lhs
   if (readings?.own || readings?.body) {
     const { own, body } = readings
     const rhs = body ? phrase(body) : [math(show(value))]
-    if (own?.predicate)
-      return [{ paragraph: ["We say that ", ...phrase(own), " if and only if ", ...rhs, "."] }]
+    let description: Run[] = []
+    if (own) {
+      // Match the original telescope but use the same fresh names as the formula.
+      const slots = own.target.parameters
+      if (
+        slots.length !== parameters.length ||
+        parameters.some((b, i) => (b.originalName ?? b.name) !== slots[i])
+      )
+        throw Error("Unmatched definition parameters")
+      const values = new Map(slots.map((name, i) => [name, [parameters[i].name]]))
+      const words = phrase({ template: own.template, values })
+      if (own.target.predicate)
+        return [{ paragraph: ["We say that ", ...words, " if and only if ", ...rhs, "."] }]
+      description = [", ", ...words, ","]
+    }
     if (builtin(result, "Prop") || body?.predicate)
       return [{ paragraph: ["The condition ", math(lhs), " means that ", ...rhs, "."] }]
-    const description: Run[] = own ? [", ", ...phrase(own), ","] : []
     return [{ paragraph: ["Define ", math(declared), ...description, " to be ", ...rhs, "."] }]
   }
   const minimum = minimizer(stmt)
@@ -922,7 +935,6 @@ export function statementBlocks(
     const show = formatter(stmt)
     if (readings)
       displayedNames(stmt.bindings, [
-        readings.own,
         readings.body,
         readings.conclusion,
         ...readings.hypotheses.values(),

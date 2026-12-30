@@ -196,6 +196,37 @@ test("fresh inputs avoid printed names and preamble dependencies", supported, as
   assert.equal(ambiguous, (await render(withoutTemplates(code))).split("## Expression").at(-1))
 })
 
+test(
+  "definition slots follow renamed parameters, not a global in an earlier type",
+  supported,
+  async (t) => {
+    const render = await manuscript(t)
+    const code = [
+      "def x : Nat := 0",
+      "/-- Prose: $`x` is positive. -/",
+      "def DemoIsPositive {h : x = 0} (x : Nat) : Prop := 0 < x",
+      "/-- Prose: $`x'` precedes $`x` and $`x` is positive. -/",
+      "abbrev DemoPair {h : x = 0} (x x' : Nat) : Prop := x' < x ∧ 0 < x",
+      "/-- Prose: the number $`x`. -/",
+      "def DemoValue {h : x = 0} (x : Nat) : Nat := x",
+    ].join("\n")
+    const md = await render(code)
+    const ordinary = await render(withoutTemplates(code))
+    const assumptions = (article: string) => article.match(/^(?:Let|Suppose) .+$/gm)
+    assert.deepEqual(assumptions(md), assumptions(ordinary))
+    assert.equal(md.match(/Suppose that \$x = 0\$\./g)?.length, 3)
+    assert(md.includes("We say that $x'$ is positive if and only if $0 < x'$."))
+    assert(
+      md.includes(
+        "$x'$ precedes $x''$ and $x''$ is positive if and only if $x' < x'' \\land 0 < x''$.",
+      ),
+    )
+    assert(
+      md.includes("Define $\\text{DemoValue}(x') \\in \\mathbb{N}$, the number $x'$, to be $x'$."),
+    )
+  },
+)
+
 test("a reducible alias of Prop is still a predicate result", supported, async (t) => {
   const render = await manuscript(t)
   const md = await render(
@@ -294,6 +325,18 @@ test("extra spaces after Prose: do not indent a Markdown reading", supported, as
   const md = await render(code)
   assert(md.includes("We say that $k$ is a decimal digit"))
   assert.equal(md.split("## Expression\n\n")[1], "$7$ is a decimal digit.\n")
+})
+
+test("a leading Markdown list marker disables the entire reading", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = ["-", "1.", "1)"]
+    .flatMap((marker, i) => [
+      `/-- Prose: ${marker} $\`k\` is a decimal digit. -/`,
+      `def IsDigit${i} (k : Nat) : Prop := k ≤ 9`,
+      `#check IsDigit${i} 7`,
+    ])
+    .join("\n")
+  assert.equal(await render(code), await render(withoutTemplates(code)))
 })
 
 test("readings require standard syntax and arithmetic instances", supported, async (t) => {

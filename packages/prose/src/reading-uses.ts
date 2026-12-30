@@ -25,8 +25,9 @@ export type Phrase = {
   dependencies: Dependency[]
   missing?: { name: string; domain: string }
 }
+type DefinitionReading = { target: Target; template: ReadingPart[] }
 export type Readings = {
-  own?: Phrase
+  own?: DefinitionReading
   body?: Phrase
   conclusion?: Phrase
   check?: Phrase
@@ -86,7 +87,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     return names.some((name) => (shadowed.get(name) ?? Infinity) <= start)
   }
   const namedSites = new Map<Declaration, Range[]>()
-  const targets = new Map<number, { target: Target; template: ReadingPart[] }>()
+  const targets = new Map<number, DefinitionReading>()
   function uses(d: Declaration) {
     let result = readings.get(d)
     if (!result) {
@@ -103,13 +104,9 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     if (slice(target.selection) !== d.name || ambiguous(d)) continue
     const template = parseReading(d.docstring.raw.slice(3, -2).trim(), target.parameters)
     if (!template || !target.parameters.every((name) => readingOperand([name]))) continue
-    targets.set(start, { target, template })
-    uses(d).own = {
-      template,
-      predicate: target.predicate,
-      dependencies: [],
-      values: new Map(target.parameters.map((name) => [name, [name]])),
-    }
+    const reading = { target, template }
+    targets.set(start, reading)
+    uses(d).own = reading
   }
 
   for (const app of facts.applications) {
