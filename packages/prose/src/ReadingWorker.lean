@@ -102,6 +102,7 @@ private def target? (env : Environment) (d : Syntax) (selection : Lsp.Range) (n 
   guard (extra == 0 || source.any (·.mode == .default))
   let mut slots : Array Slot := #[]
   let mut seen : NameSet := {}
+  let mut lctx : LocalContext := {}
   while let .forallE name dom body mode := t do
     guard (!dom.isOptParam && !dom.isAutoParam && !name.isAnonymous && !seen.contains name)
     seen := seen.insert name
@@ -110,9 +111,14 @@ private def target? (env : Environment) (d : Syntax) (selection : Lsp.Range) (n 
       let b ← source[slots.size - extra]?
       guard (b.mode == mode && (b.name == name || (b.name.isAnonymous && mode == .instImplicit)))
     slots := slots.push ⟨name, mode⟩
-    t := body
+    -- Open each binder so the kernel can reduce a dependent result alias.
+    let id : FVarId := ⟨name⟩
+    lctx := lctx.mkLocalDecl id name dom mode
+    t := body.instantiate1 (.fvar id)
   guard (slots.size == source.size + extra)
-  return ⟨selection, slots, t.isProp⟩
+  let result ← (Kernel.whnf env lctx t).toOption
+  guard (!result.isForall)
+  return ⟨selection, slots, result.isProp⟩
 
 private def argument (name : Name) (range : Lsp.Range) (e : Expr) : MetaM Json := do
   let fields := [("name", toJson name.toString), ("range", toJson range)]
@@ -156,6 +162,8 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
     let some a := record? idx stx | failure
     guard (a.ctx.parentDecl? == r.ctx.parentDecl? && a.expr.equal arg)
     if slot.mode == .default then
+      -- The reading renderer supports operands and operators, not nested calls.
+      guard (stx.find? (·.isOfKind ``Parser.Term.app) |>.isNone)
       -- A compound argument may itself contain an inserted cast.
       for n in arg.getUsedConstants do
         guard (n != ``Nat.cast && n != ``Int.cast && (← getCoeFnInfo? n).isNone)
@@ -166,14 +174,15 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
   let fields := [("owner", toJson owner), ("role", toJson site.role), ("binders", toJson site.binders),
     ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args)]
   if actual.size == target.slots.size then
-    guard (!inferred.isForall && inferred.isProp == target.predicate)
-    guard (site.role == "body" || site.role == "check" || inferred.isProp)
+    let result ← whnf inferred
+    guard (!result.isForall && result.isProp == target.predicate)
+    guard (site.role == "body" || site.role == "check" || result.isProp)
     return Json.mkObj fields
   guard (site.role == "check" && target.predicate && named.isEmpty &&
     target.slots.all (·.mode == .default) && p + 1 == target.slots.size)
   let .forallE _ domain body .default := inferred | failure
   let .const typeName _ := domain | failure
-  guard (body.isProp && typeName.isAtomic)
+  guard (typeName.isAtomic && !body.hasLooseBVars && (← whnf body).isProp)
   let some last := target.slots.back? | failure
   let missing := Json.mkObj [("name", toJson last.name.toString), ("domain", toJson typeName.toString)]
   return Json.mkObj (("missing", missing) :: fields)

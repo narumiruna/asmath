@@ -1,6 +1,5 @@
-import { fresh } from "./declarations.ts"
 import type { Position } from "./lean.ts"
-import { customOperator, type Part, parts } from "./math.ts"
+import { customOperator, type Part, parts, readingOperand } from "./math.ts"
 import { parseReading, type ReadingPart } from "./readings.ts"
 import type { Declaration } from "./source.ts"
 
@@ -42,7 +41,7 @@ function argument(text: string, nat?: string): Part[] | undefined {
     let tokens = parts(text)
     while (tokens.length === 1 && typeof tokens[0] !== "string" && tokens[0].open === "(")
       tokens = tokens[0].args
-    if (tokens.length) return tokens
+    if (readingOperand(tokens)) return tokens
   } catch {
     return
   }
@@ -79,7 +78,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     if (!d?.docstring || (d.kind !== "def" && d.kind !== "abbrev")) continue
     if (slice(target.selection) !== d.name || customOperator(d)) continue
     const template = parseReading(d.docstring.raw.slice(3, -2).trim(), target.parameters)
-    if (!template) continue
+    if (!template || !target.parameters.every((name) => readingOperand([name]))) continue
     targets.set(start, { target, template })
     uses(d).own = {
       template,
@@ -121,16 +120,11 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
         target.parameters.at(-1) !== app.missing.name
       )
         continue
-      const used = new Set(slice(app.range).match(/[\p{L}_][\p{L}\p{M}\p{N}_']*/gu))
-      const name = fresh(app.missing.name, used)
-      values.set(app.missing.name, [name])
-      phrase.missing = { name, domain: app.missing.domain }
+      if (values.has(app.missing.name)) continue
+      phrase.missing = app.missing
     }
-    if (
-      target.parameters.length !== values.size ||
-      target.parameters.some((name) => !values.has(name))
-    )
-      continue
+    const supplied = phrase.missing ? target.parameters.slice(0, -1) : target.parameters
+    if (supplied.length !== values.size || supplied.some((name) => !values.has(name))) continue
     const result = uses(d)
     if (app.role === "hypothesis") {
       for (const name of app.binders) result.hypotheses.set(name, phrase)

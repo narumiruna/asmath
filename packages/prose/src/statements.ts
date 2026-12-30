@@ -20,7 +20,7 @@ import {
   type Statement,
 } from "./declarations.ts"
 import { finiteResult, structuralStatement } from "./equations.ts"
-import { customOperator, type Part, parts, render } from "./math.ts"
+import { customOperator, type Part, parts, readingOperand, render } from "./math.ts"
 import type { Block } from "./paper.ts"
 import type { Phrase, Readings } from "./reading-uses.ts"
 import { type Declaration, hasInstanceCommands } from "./source.ts"
@@ -416,7 +416,8 @@ function phrase({ template, values }: Phrase): Run[] {
   function slot(name: string, operand = false) {
     const value = values.get(name)
     if (!value) throw Error("Unbound reading slot")
-    const tex = render(value)
+    const tex = readingOperand(value)
+    if (!tex) throw Error("Unsupported reading operand")
     return operand && value.length > 1 ? `(${tex})` : tex
   }
   const result = template.map((part) => {
@@ -431,24 +432,46 @@ function phrase({ template, values }: Phrase): Run[] {
   return result
 }
 
+// Distinct Lean spellings can be identical in print, e.g. x_1 and x₁.
+// Never introduce a reading that equates those names or captures a dependency.
+function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
+  const names = new Map<string, string>()
+  function reserve(part: Part) {
+    if (typeof part !== "string") return part.args.forEach(reserve)
+    if (!part) return
+    const tex = symbol(part)
+    if (names.has(tex) && names.get(tex) !== part) throw Error("Ambiguous printed name")
+    names.set(tex, part)
+  }
+  for (const b of bindings) reserve(b.name)
+  for (const p of phrases) if (p) for (const arg of p.values.values()) arg.forEach(reserve)
+  return names
+}
+
 function checkedExpression(d: Declaration, reading: Phrase): Block[] {
   // Only the supplied terms introduce dependencies. In particular a section
   // variable with the same name as a named-argument label is not an input.
   const { scope, needed } = context({ ...d, signature: "" })
   const { missing } = reading
-  const args = [...reading.values.values()].slice(0, missing ? -1 : undefined)
-  const expressions = args.map((arg) => expression(arg, scope))
+  const expressions = [...reading.values.values()].map((arg) => expression(arg, scope))
   const content = { kind: "claim", conclusion: expressions[0] } as const
   const stmt = { source: d, bindings: needed(content), content }
-  const intro: Run[] = missing
-    ? [
-        "The predicate on ",
-        math(symbol(missing.domain)),
-        " holds for ",
-        math(symbol(missing.name)),
-        " exactly when ",
-      ]
-    : []
+  const taken = displayedNames(stmt.bindings, [reading])
+  const intro: Run[] = []
+  if (missing) {
+    let name = missing.name
+    if (taken.has(symbol(name))) name = fresh("x'", new Set(taken.keys()))
+    const values = new Map(reading.values)
+    values.set(missing.name, [name])
+    reading = { ...reading, values }
+    intro.push(
+      "The predicate on ",
+      math(symbol(missing.domain)),
+      " holds for ",
+      math(symbol(name)),
+      " exactly when ",
+    )
+  }
   return [...background(stmt, formatter(stmt)), { paragraph: [...intro, ...phrase(reading), "."] }]
 }
 
@@ -569,7 +592,7 @@ function definition(stmt: Statement, show: Format, readings?: Readings): Block[]
     const rhs = body ? phrase(body) : [math(show(value))]
     if (own?.predicate)
       return [{ paragraph: ["We say that ", ...phrase(own), " if and only if ", ...rhs, "."] }]
-    if (builtin(result, "Prop") || (!result && body?.predicate))
+    if (builtin(result, "Prop") || body?.predicate)
       return [{ paragraph: ["The condition ", math(lhs), " means that ", ...rhs, "."] }]
     const description: Run[] = own ? [", ", ...phrase(own), ","] : []
     return [{ paragraph: ["Define ", math(declared), ...description, " to be ", ...rhs, "."] }]
@@ -863,6 +886,13 @@ export function statementBlocks(
       }
     }
     const show = formatter(stmt)
+    if (readings)
+      displayedNames(stmt.bindings, [
+        readings.own,
+        readings.body,
+        readings.conclusion,
+        ...readings.hypotheses.values(),
+      ])
     if (
       readings &&
       stmt.content.kind === "claim" &&

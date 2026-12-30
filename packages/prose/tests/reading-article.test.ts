@@ -155,6 +155,63 @@ test(
   },
 )
 
+test("readings never reinterpret nested functions by their spelling", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "def Real.sqrt (n : Nat) : Nat := n - n",
+    "def WithLp.toLp (n k : Nat) : Nat := n",
+    "/-- Prose: $`k` is a decimal digit. -/",
+    "def IsDigit (k : Nat) : Prop := k ≤ 9",
+    "theorem sample : IsDigit (Real.sqrt 100) := by unfold IsDigit Real.sqrt; decide",
+    "#check IsDigit (Real.sqrt 100)",
+    "#check IsDigit (WithLp.toLp 2 100)",
+    "#check IsDigit (1 + Real.sqrt 100)",
+  ].join("\n")
+  const checked = await render(code)
+  const uses = (md: string) => md.slice(md.indexOf("## Theorem"))
+  assert(checked.includes("is a decimal digit"))
+  assert.equal(uses(checked), uses(await render(withoutTemplates(code))))
+  assert(!uses(checked).includes("is a decimal digit"))
+})
+
+test("fresh inputs avoid printed names and preamble dependencies", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose: $`x_1` exceeds $`lo`. -/",
+    "def Above (lo x_1 : Nat) : Prop := lo < x_1",
+    "/-- Prose: $`x₁` exceeds $`lo`. -/",
+    "def Above' (lo x₁ : Nat) : Prop := lo < x₁",
+    "variable (x₁ x_1 x' : Nat) (v : Vector Nat (x₁ + 1))",
+    "#check Above x₁",
+    "#check Above' x_1",
+    "#check Above v[0]",
+    "#check Above (x₁ + x')",
+    "#check Above x₁ x_1",
+  ].join("\n")
+  const [, first, second, vector, primes, ambiguous] = (await render(code)).split("## Expression")
+  assert(first.includes("holds for $x'$ exactly when $x'$ exceeds $x_{1}$."))
+  assert.equal(first, second)
+  assert(vector.includes("holds for $x'$ exactly when $x'$ exceeds $v \\left[ 0 \\right]$."))
+  assert(primes.includes("holds for $x''$ exactly when $x''$ exceeds $x_{1} + x'$."))
+  assert.equal(ambiguous, (await render(withoutTemplates(code))).split("## Expression").at(-1))
+})
+
+test("a reducible alias of Prop is still a predicate result", supported, async (t) => {
+  const render = await manuscript(t)
+  const md = await render(
+    [
+      "abbrev Statement := Prop",
+      "/-- Prose: $`k` is a decimal digit. -/",
+      "def IsDigit (k : Nat) : Statement := k ≤ 9",
+      "theorem bound (k : Nat) (h : IsDigit k) : k ≤ 9 := h",
+      "def small (k : Nat) : Statement := IsDigit k",
+    ].join("\n"),
+  )
+  assert(md.includes("We say that $k$ is a decimal digit if and only if $k \\le 9$."))
+  assert(md.includes("Suppose that $k$ is a decimal digit."))
+  assert(md.includes("The condition $\\text{small}(k)$ means that $k$ is a decimal digit."))
+})
+
 test(
   "each interval and compound set operand stays in a single safe formula",
   supported,
