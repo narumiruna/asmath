@@ -108,7 +108,7 @@ export function heading(entry, number) {
 
 export function sources(entry) {
   const group = el("div", "", "sources")
-  group.append(details("Lean source", entry.code))
+  group.append(details("Lean source", entry.docstring?.source ?? entry.code))
   if (entry.hover) group.append(details("Inferred type", entry.hover))
   return group
 }
@@ -218,8 +218,9 @@ export function renderManuscript(section, entry, { blocks, reason }, showSteps) 
   }
   section.replaceChildren(el("b", "Proof."))
   renderBlocks(section, blocks, entry, showSteps)
-  // Check the whole paper body, including the declaration, for gaps or fallback markup.
-  const statementReady = entry.hasProof === undefined || entry.paragraphs?.length
+  // Use the original statement's readiness, even when an author reading replaces it.
+  const statementReady =
+    entry.statementReady ?? (entry.hasProof === undefined || entry.paragraphs?.length)
   if (reason) section.append(el("p", reason, "hint"))
   else if (statementReady && !(section.parentElement ?? section).querySelector(".gap, code, pre")) {
     section.append(el("span", "□", "qed"))

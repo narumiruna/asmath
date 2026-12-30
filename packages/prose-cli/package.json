@@ -12,6 +12,8 @@
   "files": [
     "bin/prose.js",
     "dist/cli.js",
+    "dist/reading-worker.sh",
+    "dist/ReadingWorker.lean",
     "dist/LICENSE.txt",
     "dist/vscode-jsonrpc-LICENSE.txt",
     "dist/vscode-jsonrpc-NOTICES.txt"

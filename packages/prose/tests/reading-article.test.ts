@@ -1,0 +1,243 @@
+import assert from "node:assert/strict"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test, { type TestContext } from "node:test"
+import { createDocument, type DocumentState } from "@narumitw/prose/document"
+import { fileToMarkdown } from "@narumitw/prose/markdown"
+import katex from "katex"
+import { LeanClient } from "../src/lean.ts"
+
+const fixture = (file: string) => readFile(join(import.meta.dirname, "fixtures", file), "utf8")
+const supported = { skip: process.platform === "win32" }
+
+async function manuscript(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "prose-reading-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, "Example.lean")
+  return async (code: string) => {
+    await writeFile(path, code)
+    return fileToMarkdown(path)
+  }
+}
+
+function withoutTemplates(code: string) {
+  return code.replace(/Prose: [^\n]*?(?= *-\/|\r?$)/gm, "")
+}
+
+test(
+  "the same two predicates with both, one, neither or a malformed reading",
+  supported,
+  async (t) => {
+    const code = await fixture("Prose.lean")
+    const render = await manuscript(t)
+    const both = await render(code)
+    assert(
+      both.includes(
+        "We say that $x$ lies in the closed interval $[\\text{lo}, \\text{hi}]$ if and only if $\\text{lo} \\le x \\land x \\le \\text{hi}$.",
+      ),
+    )
+    assert(
+      both.includes(
+        "We say that $k$ is a decimal digit if and only if $k$ lies in the closed interval $[0, 9]$.",
+      ),
+    )
+    assert(both.includes("Suppose that $k$ is a decimal digit.\n\nThen $k \\le 9$."))
+    assert(both.includes("$k + 1$ lies in the closed interval $[0, 9]$."))
+    const partial = both.split("## Expression").at(-1)
+    assert.equal(
+      partial?.trim(),
+      "The predicate on $\\mathbb{N}$ holds for $x$ exactly when $x$ lies in the closed interval $[0, 9]$.",
+    )
+    assert(!both.includes("Prose:"))
+    const single = await render(code.replace("Prose: $`k` is a decimal digit.", ""))
+    assert(
+      single.includes(
+        "The condition $\\text{IsDigit}(k)$ means that $k$ lies in the closed interval $[0, 9]$.",
+      ),
+    )
+    assert(single.includes("Suppose that $\\text{IsDigit}(k)$."))
+    assert(!single.includes("decimal digit"))
+    assert.equal(await render(code.replace("$`k` is a", () => "$`other` is a")), single)
+    const onlyDigit = await render(code.replace("[lo, hi]", "[lo, missing]"))
+    assert(
+      onlyDigit.includes(
+        "We say that $k$ is a decimal digit if and only if $\\text{InRange}(0, 9, k)$.",
+      ),
+    )
+    assert(onlyDigit.includes("Suppose that $k$ is a decimal digit."))
+    const neither = await render(withoutTemplates(code))
+    assert(!neither.includes("closed interval"))
+    assert(neither.includes("\\text{InRange}(0, 9, k)"))
+    assert(neither.includes("Suppose that $\\text{IsDigit}(k)$."))
+    assert.equal(
+      await render(code.replace("[lo, hi]", "[lo, lo]").replace("$`k` is", "it is")),
+      neither,
+    )
+    assert.equal(
+      both.split("**Proof.**")[1].split("##")[0],
+      neither.split("**Proof.**")[1].split("##")[0],
+    )
+  },
+)
+
+test(
+  "Lean owns named arguments, shadowing, constants, hidden inputs and partial predicates",
+  supported,
+  async (t) => {
+    const code = await fixture("ReadingCases.lean")
+    const render = await manuscript(t)
+    const articles = (text: string) =>
+      text
+        .trim()
+        .split(/^## /m)
+        .slice(1)
+        .map((s) => s.trim())
+    const rows = articles(await render(code))
+    const baseline = articles(await render(withoutTemplates(code)))
+    assert.equal(rows.length, baseline.length)
+    const checks = rows.filter((s) => s.startsWith("Expression"))
+    assert.equal(checks.length, 21)
+    assert.equal(checks[0], checks[1])
+    assert(checks[0].includes("$k + 1$ is at least $0$ and $k + 1$ is at most $9$."))
+    assert(rows[1].includes("is a decimal digit if and only if"))
+    assert(rows[2].includes("Suppose that $n$ is at least $0$ and $n$ is at most $9$."))
+    assert(rows[2].includes("Then $n$ is a decimal digit."))
+    assert(checks[4].includes("is at most $255$."))
+    assert(checks[5].includes("is at most $v \\left[ 0 \\right]$."))
+    assert(checks[6].includes("holds for $x'$ exactly when $x'$ is at least $x$"))
+    assert(checks[11].includes("$k$ is at most $9$."))
+    assert(checks[20].includes("$k$ lies in $(0, 9)$."))
+    assert(
+      rows.some((row) =>
+        row.includes("Define $\\text{answer} \\in \\mathbb{N}$ to be twice $21$."),
+      ),
+    )
+    const ordinary = baseline.filter((s) => s.startsWith("Expression"))
+    for (const i of [2, 3, 7, 8, 9, 10, 12, 13, 14, 15, 16, 18, 19])
+      assert.equal(checks[i], ordinary[i], `unrecognized or incomplete use ${i}`)
+    for (const name of ["Theorem `shadow`", "Definition `digitPredicate`", "Definition `HasText`"])
+      assert.equal(
+        rows.find((r) => r.startsWith(name)),
+        baseline.find((r) => r.startsWith(name)),
+      )
+  },
+)
+
+test(
+  "shadowing, holes, inserted defaults and unsupported numerals fall back safely",
+  supported,
+  async (t) => {
+    const code = [
+      "/-- Prose: $`k` is a decimal digit. -/",
+      "def IsDigit (k : Nat) : Prop := k ≤ 9",
+      "/-- Prose: $`x` is a sample. -/",
+      "def Sample (x : Float) : Prop := x = x",
+      "theorem dup (k : Nat) (h : IsDigit k) (h : 10 = 20) : False := by omega",
+      "theorem dup2 (k : Nat) (h : IsDigit k) (k : Nat) (h2 : 10 = 20) : IsDigit k := by omega",
+      "#check IsDigit (id (α := _) 3)",
+      "/-- Prose: $`n` has example $`s`. -/",
+      'def HasLength (n : Nat) (s : optParam String "") : Prop := s.length = n',
+      "#check HasLength 0",
+      "/-- Prose: $`n` agrees with $`x`. -/",
+      "def Auto (n : Nat) (x : Nat := by exact 5) : Prop := n = x",
+      "#check Auto 5",
+      "#check Sample 1e3",
+      "#check Sample (1.25e-9 + 3)",
+    ].join("\n")
+    const render = await manuscript(t)
+    const checked = await render(code)
+    const baseline = await render(withoutTemplates(code))
+    const remaining = (md: string) => md.slice(md.indexOf("## Theorem"))
+    assert(checked.includes("is a decimal digit") && checked.includes("is a sample"))
+    assert.equal(remaining(checked), remaining(baseline))
+    assert(checked.includes("10 = 20"))
+  },
+)
+
+test(
+  "each interval and compound set operand stays in a single safe formula",
+  supported,
+  async (t) => {
+    const render = await manuscript(t)
+    const code = [
+      "variable {α : Type} (S T U : α) [Union α] [Inter α]",
+      "/-- Prose: the intersection $`A ∩ B`. -/",
+      "def Meet (A B : α) [Inter α] := A ∩ B",
+      "#check Meet (B := U) (A := S ∪ T)",
+      "#check Meet S (B := T ∪ U)",
+      ...["[a, b]", "(a, b]", "[a, b)", "(a, b)"].flatMap((interval, i) => [
+        `/-- Prose: the interval $\`${interval}\`. -/`,
+        `def I${i} (a b : Nat) := (a, b)`,
+        `#check I${i} 2 5`,
+      ]),
+      '/-- The "input" <b>name</b>.\n\nProse: <b>$`s`</b>. -/',
+      'def bad (s : String := "") : String := s',
+      "#check bad",
+    ].join("\n")
+    const md = await render(code)
+    assert(md.includes("the intersection $(S \\cup T) \\cap U$."))
+    assert(md.includes("the intersection $S \\cap (T \\cup U)$."))
+    for (const pair of ["[2, 5]", "(2, 5]", "[2, 5)", "(2, 5)"])
+      assert(md.includes(`the interval $${pair}$.`))
+    assert(!md.includes("Prose:") && !/(^|[^\\])<b>/.test(md))
+    for (const [, , formula] of md.matchAll(/(\${1,2})([^$]+)\1/g))
+      katex.renderToString(formula, { strict: "error", trust: false })
+  },
+)
+
+test(
+  "readings follow the checked revision only, never a failed check or a different file",
+  supported,
+  async (t) => {
+    const code = await fixture("Prose.lean")
+    const reads = t.mock.method(LeanClient.prototype, "readings")
+    let ready = Promise.withResolvers<DocumentState>()
+    const doc = createDocument(process.cwd(), (s) => {
+      if (s.status !== "checking") ready.resolve(s)
+    })
+    t.after(() => doc.close())
+    const entry = async (version: number) =>
+      JSON.stringify((await doc.entry(version, 2))?.paragraphs)
+    async function check(text: string, name = "Example.lean") {
+      ready = Promise.withResolvers<DocumentState>()
+      doc.show({ name, code: text, path: join(process.cwd(), name) }, true)
+      const state = await ready.promise
+      assert.equal(state.status, "checked", state.error)
+      return state
+    }
+    doc.show({ name: "Example.lean", code })
+    assert.equal(doc.state.status, "preview")
+    assert.doesNotMatch(await entry(doc.state.version), /decimal digit/)
+    const a = await check(code)
+    assert.match(await entry(a.version), /decimal digit/)
+    const proof = await doc.paper(a.version, 2)
+    assert(proof?.blocks.length)
+    const pending = doc.entry(a.version, 2)
+    doc.show(
+      {
+        name: "Example.lean",
+        code: code.replace("decimal", "obsolete"),
+        path: join(process.cwd(), "Example.lean"),
+      },
+      true,
+    )
+    assert.equal(doc.state.changedIndex, 1)
+    assert.equal(await pending, undefined)
+    const b = await check(code.replace("decimal", "base ten"))
+    assert.equal(b.changedIndex, 1)
+    assert.match(await entry(b.version), /base ten digit/)
+    assert.deepEqual(await doc.paper(b.version, 2), proof)
+    const incomplete = await check(code.replace("h.2", "sorry"))
+    assert.match(await entry(incomplete.version), /decimal digit/)
+    assert.match((await doc.paper(incomplete.version, 2))?.reason ?? "", /incomplete/)
+    const broken = await check(code.replace("h.2", "notInScope"))
+    assert(broken.diagnostics.some((d) => d.severity === 1))
+    assert.doesNotMatch(await entry(broken.version), /decimal digit/)
+    const count = reads.mock.callCount()
+    const ordinary = await check(withoutTemplates(code), "Other.lean")
+    assert.doesNotMatch(await entry(ordinary.version), /decimal digit|base ten/)
+    assert.equal(reads.mock.callCount(), count)
+    assert.deepEqual(await doc.paper(ordinary.version, 2), proof)
+  },
+)

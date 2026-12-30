@@ -1,4 +1,4 @@
-import { copyFile } from "node:fs/promises"
+import { chmod, copyFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { build } from "esbuild"
@@ -17,7 +17,13 @@ await build({
 })
 
 const require = createRequire(import.meta.url)
-const core = createRequire(require.resolve("@narumitw/prose/markdown"))
+const document = require.resolve("@narumitw/prose/document")
+for (const name of ["reading-worker.sh", "ReadingWorker.lean"]) {
+  await copyFile(join(dirname(document), name), join("dist", name))
+}
+await chmod("dist/reading-worker.sh", 0o755)
+
+const core = createRequire(document)
 const rpc = dirname(core.resolve("vscode-jsonrpc/node.js"))
 await copyFile("../../LICENSE", "dist/LICENSE.txt")
 await copyFile(join(rpc, "License.txt"), "dist/vscode-jsonrpc-LICENSE.txt")

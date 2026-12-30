@@ -12,6 +12,8 @@ export type Declaration = {
   end?: Position
   context: string[]
   doc: string
+  // [start, end) covers only the comment. source continues through the declaration.
+  docstring?: { raw: string; start: number; end: number; source: string }
   signature: string
   body: string
   bodyStart?: Position
@@ -32,7 +34,7 @@ function maskLiterals(text: string) {
 // Keep offsets in UTF-16 code units, the coordinate system used by LSP.
 function maskComments(source: string) {
   const chars = source.split("")
-  const docs = new Map<number, string>()
+  const docs = new Map<number, number | undefined>()
   let comment = 0
   let depth = 0
   const skip = new RegExp(literal.source, "uy")
@@ -49,13 +51,26 @@ function maskComments(source: string) {
     } else if (depth && source.startsWith("-/", i)) {
       depth--
       if (!depth && source.startsWith("/--", comment)) {
-        docs.set(i + 2, source.slice(comment + 3, i).trim())
+        docs.set(i + 2, comment)
+      } else if (!depth && source.startsWith("/-!", comment)) {
+        // Module documentation is a separate command, not intervening whitespace.
+        docs.set(i + 2, undefined)
       }
       chars[i] = chars[i + 1] = " "
       i++
     } else if (depth && source[i] !== "\n") chars[i] = " "
   }
   return { clean: chars.join(""), docs }
+}
+
+// Even malformed candidates must stay out of fallback documentation.
+function ordinaryDoc(raw: string) {
+  return raw
+    .slice(3, -2)
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("Prose:"))
+    .join("\n")
+    .trim()
 }
 
 export function leanBlock(markdown: string): string | undefined {
@@ -255,6 +270,14 @@ function scopeWords(entry: string) {
 
 export function parseSource(source: string): Declaration[] {
   const { clean, docs } = maskComments(source)
+  function docstringAt(token: number, finish: number) {
+    // Walk back over whitespace and ordinary comments, but never another command.
+    let end = token
+    while (end && /\s/.test(clean[end - 1]) && !docs.has(end)) end--
+    const start = docs.get(end)
+    if (start !== undefined)
+      return { raw: source.slice(start, end), start, end, source: source.slice(start, finish) }
+  }
   const lines = [0]
   for (const nl of clean.matchAll(/\n/g)) lines.push(nl.index + 1)
   function position(offset: number) {
@@ -387,13 +410,14 @@ export function parseSource(source: string): Declaration[] {
     const parts = headerParts(header, record, kind.endsWith("inductive"))
     const finish = start + code.length
     const bodyStart = finish - parts.body.length
-    let docEnd = start
-    while (docEnd && /\s/.test(source[docEnd - 1])) docEnd--
+    const token = start + match[0].search(/\S/)
+    const docstring = check ? undefined : docstringAt(token, finish)
     const d: Declaration = {
       kind: check ? "expr" : kind,
       name,
       namespace,
-      doc: check ? "" : (docs.get(docEnd) ?? ""),
+      doc: docstring ? ordinaryDoc(docstring.raw) : "",
+      ...(docstring && { docstring }),
       context: visible,
       position: position(check ? start : finish - rest.length),
       end: position(finish),
@@ -403,7 +427,7 @@ export function parseSource(source: string): Declaration[] {
         !check && parts.conclusion
           ? position(finish - header.slice(parts.colon + 1).trimStart().length)
           : undefined,
-      code: source.slice(start, finish),
+      code: source.slice(docstring && docstring.end > start ? token : start, finish),
       body: record || check ? "" : parts.body,
       bodyStart: record || check ? undefined : position(bodyStart),
       steps: record || check ? [] : proofSteps(parts.body, bodyStart, position),

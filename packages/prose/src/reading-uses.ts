@@ -1,0 +1,158 @@
+import { fresh } from "./declarations.ts"
+import type { Position } from "./lean.ts"
+import { customOperator, type Part, parts } from "./math.ts"
+import { parseReading, type ReadingPart } from "./readings.ts"
+import type { Declaration } from "./source.ts"
+
+type Range = { start: Position; end: Position }
+type Target = { selection: Range; name: string; parameters: string[]; predicate: boolean }
+type Application = {
+  owner: Position
+  role: "body" | "check" | "hypothesis" | "conclusion"
+  binders: string[]
+  range: Range
+  target: Range
+  args: { name: string; range: Range; nat?: string }[]
+  missing?: { name: string; domain: string }
+}
+export type ReadingFacts = { declarations: Target[]; applications: Application[] }
+
+export type Phrase = {
+  template: ReadingPart[]
+  predicate: boolean
+  values: Map<string, Part[]>
+  missing?: { name: string; domain: string }
+}
+export type Readings = {
+  own?: Phrase
+  body?: Phrase
+  conclusion?: Phrase
+  check?: Phrase
+  hypotheses: Map<string, Phrase>
+  named: boolean
+}
+
+// Lean has already established the argument boundary. Only tokenize inside it
+// for typesetting, never to decide arity, parameter order or default insertion.
+function argument(text: string, nat?: string): Part[] | undefined {
+  if (nat !== undefined && /^\d+$/.test(nat)) return [nat]
+  if (!text || /[^\p{L}\p{M}\p{N}_'. ()[\]+\-*/∩∪\s]|\b0[bBoOxX]|--|\/-/u.test(text)) return
+  if (/\b\d+(?:_|(?:\.\d*)?[eE][+-]?\d)|\b(?:fun|let|if|then|else|by|match)\b/.test(text)) return
+  try {
+    let tokens = parts(text)
+    while (tokens.length === 1 && typeof tokens[0] !== "string" && tokens[0].open === "(")
+      tokens = tokens[0].args
+    if (tokens.length) return tokens
+  } catch {
+    return
+  }
+}
+
+export function bindReadings(code: string, entries: Declaration[], facts: ReadingFacts) {
+  const readings = new Map<Declaration, Readings>()
+  const lines = [0]
+  for (const nl of code.matchAll(/\n/g)) lines.push(nl.index + 1)
+  const offset = (p: Position) => lines[p.line] + p.character
+  const slice = (r: Range) => code.slice(offset(r.start), offset(r.end))
+  const at = new Map<number, Declaration>()
+  for (const entry of entries) {
+    // Unnamed commands have a keyword selection rather than an identifier.
+    if (entry.end && (entry.kind === "expr" || entry.kind === "example")) {
+      const keyword = entry.kind === "expr" ? "#check" : "example"
+      at.set(offset(entry.end) - entry.code.length + entry.code.indexOf(keyword), entry)
+    } else at.set(offset(entry.position), entry)
+  }
+  const namedSites = new Map<Declaration, Range[]>()
+  const targets = new Map<number, { target: Target; template: ReadingPart[] }>()
+  function uses(d: Declaration) {
+    let result = readings.get(d)
+    if (!result) {
+      result = { hypotheses: new Map(), named: false }
+      readings.set(d, result)
+    }
+    return result
+  }
+
+  for (const target of facts.declarations) {
+    const start = offset(target.selection.start)
+    const d = at.get(start)
+    if (!d?.docstring || (d.kind !== "def" && d.kind !== "abbrev")) continue
+    if (slice(target.selection) !== d.name || customOperator(d)) continue
+    const template = parseReading(d.docstring.raw.slice(3, -2).trim(), target.parameters)
+    if (!template) continue
+    targets.set(start, { target, template })
+    uses(d).own = {
+      template,
+      predicate: target.predicate,
+      values: new Map(target.parameters.map((name) => [name, [name]])),
+    }
+  }
+
+  for (const app of facts.applications) {
+    const source = targets.get(offset(app.target.start))
+    const owner = offset(app.owner)
+    const d = at.get(owner)
+    if (!source || !d?.end || customOperator(d)) continue
+    const { target, template } = source
+    const start = offset(app.range.start)
+    const end = offset(app.range.end)
+    if (
+      offset(app.target.end) !== offset(target.selection.end) ||
+      offset(app.target.end) >= owner ||
+      start < owner ||
+      end > offset(d.end) ||
+      start >= end ||
+      (app.role === "check") !== (d.kind === "expr")
+    )
+      continue
+    const values = new Map<string, Part[]>()
+    for (const arg of app.args) {
+      if (offset(arg.range.start) < start || offset(arg.range.end) > end) break
+      const value = argument(slice(arg.range), arg.nat)
+      if (!value || values.has(arg.name)) break
+      values.set(arg.name, value)
+    }
+    if (values.size !== app.args.length) continue
+    const phrase: Phrase = { template, predicate: target.predicate, values }
+    if (app.missing) {
+      if (
+        app.role !== "check" ||
+        !target.predicate ||
+        target.parameters.at(-1) !== app.missing.name
+      )
+        continue
+      const used = new Set(slice(app.range).match(/[\p{L}_][\p{L}\p{M}\p{N}_']*/gu))
+      const name = fresh(app.missing.name, used)
+      values.set(app.missing.name, [name])
+      phrase.missing = { name, domain: app.missing.domain }
+    }
+    if (
+      target.parameters.length !== values.size ||
+      target.parameters.some((name) => !values.has(name))
+    )
+      continue
+    const result = uses(d)
+    if (app.role === "hypothesis") {
+      for (const name of app.binders) result.hypotheses.set(name, phrase)
+    } else result[app.role] = phrase
+    if (slice(app.range).includes(":=")) {
+      const sites = namedSites.get(d) ?? []
+      sites.push(app.range)
+      namedSites.set(d, sites)
+    }
+  }
+  // A checked named application is not permission to interpret an unrelated
+  // assignment, such as a default in a different binder of the same theorem.
+  for (const [d, sites] of namedSites) {
+    if (!d.end || !d.bodyStart) continue
+    const start = offset(d.position)
+    const separator = code.lastIndexOf(":=", offset(d.bodyStart))
+    const stop = ["def", "abbrev"].includes(d.kind) ? offset(d.end) : separator
+    const usesOnly = [...code.slice(start, stop).matchAll(/:=/g)].every(({ index }) => {
+      const at = start + index
+      return at === separator || sites.some((r) => offset(r.start) <= at && at < offset(r.end))
+    })
+    if (usesOnly) uses(d).named = true
+  }
+  return readings
+}

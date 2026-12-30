@@ -1,6 +1,7 @@
 import {
   type Binding,
   builtin,
+  context,
   declaration,
   definesAtom,
   type Expr,
@@ -8,6 +9,7 @@ import {
   equalValues,
   exampleFunction,
   expandAlias,
+  expression,
   fresh,
   isCondition,
   minimizer,
@@ -20,6 +22,7 @@ import {
 import { finiteResult, structuralStatement } from "./equations.ts"
 import { customOperator, type Part, parts, render } from "./math.ts"
 import type { Block } from "./paper.ts"
+import type { Phrase, Readings } from "./reading-uses.ts"
 import { type Declaration, hasInstanceCommands } from "./source.ts"
 
 const tex = String.raw
@@ -409,11 +412,52 @@ function joined(items: Run[][]): Run[] {
 function list(intro: string, items: Run[][]): Block[] {
   return items.length ? [{ paragraph: [intro, ...joined(items), "."] }] : []
 }
-function background(stmt: Statement, show: Format) {
+function phrase({ template, values }: Phrase): Run[] {
+  function slot(name: string, operand = false) {
+    const value = values.get(name)
+    if (!value) throw Error("Unbound reading slot")
+    const tex = render(value)
+    return operand && value.length > 1 ? `(${tex})` : tex
+  }
+  const result = template.map((part) => {
+    if (typeof part === "string") return part
+    if (part.kind === "slot") return math(slot(part.name))
+    if (part.kind === "interval")
+      return math(`${part.left}${slot(part.lo)}, ${slot(part.hi)}${part.right}`)
+    return math(`${slot(part.left, true)} ${symbol(part.op)} ${slot(part.right, true)}`)
+  })
+  const last = result.at(-1)
+  if (typeof last === "string") result[result.length - 1] = last.replace(/\.$/, "")
+  return result
+}
+
+function checkedExpression(d: Declaration, reading: Phrase): Block[] {
+  // Only the supplied terms introduce dependencies. In particular a section
+  // variable with the same name as a named-argument label is not an input.
+  const { scope, needed } = context({ ...d, signature: "" })
+  const { missing } = reading
+  const args = [...reading.values.values()].slice(0, missing ? -1 : undefined)
+  const expressions = args.map((arg) => expression(arg, scope))
+  const content = { kind: "claim", conclusion: expressions[0] } as const
+  const stmt = { source: d, bindings: needed(content), content }
+  const intro: Run[] = missing
+    ? [
+        "The predicate on ",
+        math(symbol(missing.domain)),
+        " holds for ",
+        math(symbol(missing.name)),
+        " exactly when ",
+      ]
+    : []
+  return [...background(stmt, formatter(stmt)), { paragraph: [...intro, ...phrase(reading), "."] }]
+}
+
+function background(stmt: Statement, show: Format, readings?: Readings) {
   const objects: Run[][] = []
   const conditions: Run[][] = []
   const instances = stmt.bindings.filter((b) => b.instance)
   const described = new Set<Binding>()
+  const stated = new Set<Phrase>()
   for (const b of stmt.bindings) {
     if (!b.type) continue
     const type = b.type
@@ -424,6 +468,17 @@ function background(stmt: Statement, show: Format) {
     if (described.has(b)) continue
     if (b.notation) {
       objects.push([math(`${symbol(b.name)} := ${show(type)}`)])
+      continue
+    }
+    const premise = readings?.hypotheses.get(b.name)
+    if (premise) {
+      if (b.referenced || stmt.content.kind === "definition")
+        objects.push([math(symbol(b.name)), " be a proof that ", ...phrase(premise)])
+      else if (!stated.has(premise)) {
+        // Multiple binders may share the same occurrence of a hypothesis.
+        stated.add(premise)
+        conditions.push(phrase(premise))
+      }
       continue
     }
     const order = monotonicity(type)
@@ -503,9 +558,22 @@ function background(stmt: Statement, show: Format) {
   return [...list("Let ", objects), ...list("Suppose that ", conditions)]
 }
 
-function definition(stmt: Statement, show: Format): Block[] {
+function definition(stmt: Statement, show: Format, readings?: Readings): Block[] {
   if (stmt.content.kind !== "definition") return []
   const { result, value } = stmt.content
+  const args = stmt.bindings.filter((b) => b.explicit).map((b) => symbol(b.name))
+  const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
+  const declared = result ? typed(lhs, result, show) : lhs
+  if (readings?.own || readings?.body) {
+    const { own, body } = readings
+    const rhs = body ? phrase(body) : [math(show(value))]
+    if (own?.predicate)
+      return [{ paragraph: ["We say that ", ...phrase(own), " if and only if ", ...rhs, "."] }]
+    if (builtin(result, "Prop") || (!result && body?.predicate))
+      return [{ paragraph: ["The condition ", math(lhs), " means that ", ...rhs, "."] }]
+    const description: Run[] = own ? [", ", ...phrase(own), ","] : []
+    return [{ paragraph: ["Define ", math(declared), ...description, " to be ", ...rhs, "."] }]
+  }
   const minimum = minimizer(stmt)
   if (minimum) {
     const f = symbol(minimum.f.name)
@@ -528,8 +596,6 @@ function definition(stmt: Statement, show: Format): Block[] {
       { display: tex`\operatorname{dom}(${f}) := \{${x}\mid ${f}(${x})\ne +\infty\}.` },
     ]
   }
-  const args = stmt.bindings.filter((b) => b.explicit).map((b) => symbol(b.name))
-  const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
   if (value.kind === "binder" && value.op === "⨅" && result && builtin(result, "EReal")) {
     const rhs =
       value.body.kind === "binary" && value.body.op === ":" && builtin(value.body.right, "EReal")
@@ -543,7 +609,6 @@ function definition(stmt: Statement, show: Format): Block[] {
   const rhs = stmt.source.kind === "abbrev" ? expandAlias(stmt, value) : value
   if (builtin(result, "Prop"))
     return [paragraph`The condition ${lhs} means that`, { display: `${show(rhs)}.` }]
-  const declared = result ? typed(lhs, result, show) : lhs
   return [paragraph`Define ${declared} by`, { display: `${lhs} := ${show(rhs)}.` }]
 }
 
@@ -741,12 +806,21 @@ function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
 }
 
 /** Undefined retains the existing rendering for fragments outside this grammar. */
-export function statementBlocks(d: Declaration, hover?: string | null): Block[] | undefined {
+export function statementBlocks(
+  d: Declaration,
+  hover?: string | null,
+  readings?: Readings,
+): Block[] | undefined {
   try {
+    if (readings?.check) return checkedExpression(d, readings.check)
     // Preserve the specialized metric projection, cone and product-space notation
     // and the existing renderer for local assignments and unsupported clauses.
     const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
-    if (customOperator(d, hover) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text))
+    if (
+      customOperator(d, hover) ||
+      /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b/.test(text) ||
+      (text.includes(":=") && !readings?.named)
+    )
       return
     // The equations after a universally quantified claim are proof branches,
     // not defining equations. Read only the stated conclusion here.
@@ -789,15 +863,25 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
       }
     }
     const show = formatter(stmt)
+    if (
+      readings &&
+      stmt.content.kind === "claim" &&
+      (readings.conclusion || readings.hypotheses.size)
+    ) {
+      const conclusion = readings.conclusion
+        ? phrase(readings.conclusion)
+        : [math(show(stmt.content.conclusion))]
+      return [...background(stmt, show, readings), { paragraph: ["Then ", ...conclusion, "."] }]
+    }
     const body =
       stmt.content.kind === "definition"
-        ? definition(stmt, show)
+        ? definition(stmt, show, readings)
         : stmt.content.kind === "record"
           ? record(stmt, show)
           : stmt.content.kind === "claim"
             ? claim(stmt, show, stmt.content.conclusion)
             : structural(stmt, show)
-    if (body.length) return [...background(stmt, show), ...body]
+    if (body.length) return [...background(stmt, show, readings), ...body]
   } catch {
     return
   }

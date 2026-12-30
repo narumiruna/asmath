@@ -61,6 +61,44 @@ node packages/prose-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinM
 
 In Node.js, import `leanFileToMarkdown` from `@narumitw/prose/markdown` and call `await leanFileToMarkdown("Example.lean")`. Only theorems with source locations are included. **Conclusion only** may omit hypotheses. See the [CLI guide](packages/prose-cli/README.md#translate-theorems-with-lean) for limits and standalone files.
 
+## Author-defined readings
+
+Give a `def` or `abbrev` a reading in its docstring. For example, try the [complete example](packages/prose/tests/fixtures/Prose.lean) from the repository root:
+
+```sh
+node_modules/.bin/prose packages/prose/tests/fixtures/Prose.lean
+```
+
+```lean
+set_option doc.verso true
+
+/--
+Membership in a closed interval.
+
+Prose: $`x` lies in the closed interval $`[lo, hi]`.
+-/
+def InRange (lo hi x : Nat) : Prop := lo ≤ x ∧ x ≤ hi
+
+/-- Prose: $`k` is a decimal digit. -/
+def IsDigit (k : Nat) : Prop := InRange 0 9 k
+
+theorem digit_bound (k : Nat) (h : IsDigit k) : k ≤ 9 := h.2
+```
+
+Paper says “We say that $k$ is a decimal digit if and only if $k$ lies in the closed interval $[0, 9]$.” Change only “is a decimal digit” to “is a base ten digit.” Check the file again. Both the definition and the theorem's assumption change. Remove the second reading and the theorem uses the formula $\text{IsDigit}(k)$ again.
+
+Use one final paragraph on a single line starting with `Prose: `. In plain text, use Verso inline math for:
+
+- An explicit parameter, such as `` $`k` ``. Include every explicit parameter at least once. You can repeat and reorder them. Leave implicit and instance parameters out.
+- An interval, such as `` $`[lo, hi)` ``. Choose either bracket or parenthesis at each end. Do not escape the brackets.
+- A set operation, either `` $`A ∩ B` `` or `` $`A ∪ B` ``. Both operands must be parameters.
+
+Use simple names and plain prose. Missing or unknown slots, duplicate readings, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
+
+Paper uses only direct applications of earlier definitions in the same checked file. It can read a whole definition body, a hypothesis, a conclusion or a `#check` expression. For example, `#check InRange (x := k + 1) (hi := 9) (lo := 0)` keeps $k + 1$ together. Only `#check` can introduce a missing final input: the predicate must have a simple domain, only explicit parameters without defaults, and positional arguments for all but the last parameter.
+
+The CLI and previews use a bundled file worker with Lean's language server on POSIX systems, including WSL. It reads the same checked buffer as the diagnostics. It does not add imports, load a Prose plugin or run the file a second time. This path supports Lean 4.37.1 and 4.38.0-rc2. Other toolchains, native Windows, a preconfigured `LEAN_WORKER_PATH`, or a missing or non-executable worker use ordinary Paper output. Unchecked buffers, unsupported notation, default parameters, nested applications without a safe rendering and unconfirmed argument mappings also keep the ordinary formula, source or gap. The experimental `--lean` renderer does not use readings.
+
 ## Reading a mathematical article
 
 **Paper** keeps the order of the source. It introduces the objects and assumptions of a declaration, then states its definition, conclusion, components or conditions. It recognizes `def`, `abbrev`, `theorem`, `lemma`, `example`, `structure`, `class`, `inductive`, `class inductive`, `instance` and `opaque`, including individual members of `mutual` blocks. Recognition does not guarantee a translation. A later statement can reuse notation introduced by a definition in the same file. Section variables, namespace visibility and shadowing matter.

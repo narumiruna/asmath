@@ -95,7 +95,7 @@ export async function fileToMarkdown(input: string): Promise<string> {
         if (paragraphs.length) parts.push(...paragraphs.map(markdown))
         else parts.push("*Declaration unavailable.*")
       } else {
-        if (entry.doc) parts.push(entry.doc)
+        if (entry.doc) parts.push(plainText(entry.doc))
         if (assumptions.length) parts.push(`Let ${assumptions.map((a) => `$${a}$`).join(", ")}.`)
         if (display?.includes("K_{") && entry.signature.includes("secondOrderCone")) {
           parts.push(

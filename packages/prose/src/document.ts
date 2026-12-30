@@ -3,6 +3,7 @@ import { type Diagnostic, LeanClient } from "./lean.ts"
 import { formula, typeset } from "./math.ts"
 import { expectedProof, hasProof, idempotence, idempotenceProof } from "./obligation.ts"
 import { type Block, compose } from "./paper.ts"
+import { bindReadings, type Readings } from "./reading-uses.ts"
 import { asClaim, type Declaration, parseSource } from "./source.ts"
 import { statementBlocks } from "./statements.ts"
 import { traceProof } from "./trace.ts"
@@ -44,6 +45,7 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
   let timer: NodeJS.Timeout | undefined
   let current: DisplaySource = { name: "", code: "" }
   let entries: Declaration[] = []
+  let readings = new Map<Declaration, Readings>()
   let state: DocumentState = {
     version: 0,
     name: "",
@@ -56,13 +58,23 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
 
   async function analyze(version: number) {
     try {
-      lean ??= new LeanClient(cwd)
+      const annotated = entries.some(
+        (d) => (d.kind === "def" || d.kind === "abbrev") && d.docstring?.raw.includes("Prose:"),
+      )
+      if (!lean || lean.observeReadings !== annotated) {
+        lean?.close()
+        lean = new LeanClient(cwd, annotated)
+      }
       const diagnostics = await lean.check(
         current.path ?? join(cwd, "Prose.lean"),
         current.code,
         version,
       )
       if (version !== state.version) return
+      if (annotated && !diagnostics.some((d) => d.severity === 1)) {
+        const facts = lean.readings(version)
+        if (facts) readings = bindReadings(current.code, entries, facts)
+      }
       state = { ...state, diagnostics, status: "checked" }
     } catch (error) {
       if (version !== state.version) return
@@ -89,13 +101,19 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     const previous = current.path === path && current.name === name ? entries : undefined
     current = { name, code, path, watching, error }
     entries = parseSource(code)
+    readings.clear()
     const counts = new Map<string, number>()
     const numbers = entries.map(({ kind }) => {
       const number = (counts.get(kind) ?? 0) + 1
       counts.set(kind, number)
       return number
     })
-    const changedIndex = previous ? entries.findIndex((d, i) => d.code !== previous[i]?.code) : -1
+    const changedIndex = previous
+      ? entries.findIndex(
+          (d, i) =>
+            d.code !== previous[i]?.code || d.docstring?.raw !== previous[i]?.docstring?.raw,
+        )
+      : -1
     const version = state.version + 1
     state = {
       version,
@@ -140,10 +158,14 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     const { hover, proof, law } = await inspect(d, version)
     if (version !== state.version) return
     const claim = proof && !expectedProof(d) ? asClaim(d) : d
-    const paragraphs = law?.paragraphs ?? statementBlocks(claim, hover)
+    const original = law?.paragraphs ?? statementBlocks(claim, hover)
+    const gap = original?.some((block) => "missing" in block)
+    const reading = law || gap ? undefined : readings.get(d)
+    const paragraphs = (reading && statementBlocks(claim, hover, reading)) ?? original
     return {
       ...d,
       hasProof: proof,
+      statementReady: !!original?.length && !gap,
       ...typeset(claim, hover),
       ...(paragraphs && { paragraphs }),
       hover: hover
@@ -246,6 +268,7 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
       clearTimeout(timer)
       state = { ...state, version: state.version + 1 }
       entries = []
+      readings.clear()
       lean?.close()
     },
   }

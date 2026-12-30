@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
+import { accessSync, constants } from "node:fs"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { createMessageConnection } from "vscode-jsonrpc/node.js"
+import type { ReadingFacts } from "./reading-uses.ts"
 
 /** Zero-based line and UTF-16 character offset. */
 export type Position = { line: number; character: number }
@@ -18,7 +21,21 @@ type Snapshot = {
   diagnostics: Diagnostic[]
   checked: boolean
   queryFailed?: boolean
+  readings?: ReadingFacts
   requests: Map<string, Promise<unknown>>
+}
+
+// Never replace a project's worker override or look for a worker in the project.
+function readingWorker() {
+  if (process.platform === "win32" || process.env.LEAN_WORKER_PATH !== undefined) return
+  const launcher = join(import.meta.dirname, "reading-worker.sh")
+  try {
+    accessSync(launcher, constants.X_OK)
+    accessSync(join(import.meta.dirname, "ReadingWorker.lean"), constants.R_OK)
+    return launcher
+  } catch {
+    return
+  }
 }
 
 /** One Lean server and at most one open document. */
@@ -30,9 +47,14 @@ export class LeanClient {
   private openUri?: string
   private current?: Snapshot
 
-  constructor(cwd: string) {
+  readonly observeReadings: boolean
+
+  constructor(cwd: string, observeReadings = false) {
+    this.observeReadings = observeReadings
+    const launcher = observeReadings && readingWorker()
     const child = spawn("lean", ["--server"], {
       cwd,
+      ...(launcher && { env: { ...process.env, LEAN_WORKER_PATH: launcher } }),
       stdio: ["pipe", "pipe", "ignore"],
     })
     const rpc = createMessageConnection(child.stdout, child.stdin)
@@ -54,6 +76,16 @@ export class LeanClient {
         message,
       }))
     })
+    if (launcher) {
+      rpc.onNotification(
+        "$/prose/readings",
+        (p: { facts: ReadingFacts; uri: string; version: number }) => {
+          const doc = this.current
+          if (doc && !doc.checked && p.uri === doc.uri && p.version === doc.version)
+            doc.readings = p.facts
+        },
+      )
+    }
     rpc.listen()
     this.ready = this.timed(
       once(child, "spawn").then(async () => {
@@ -99,6 +131,11 @@ export class LeanClient {
     if (doc !== this.current) throw new Error("Lean check superseded")
     doc.checked = true
     return doc.diagnostics
+  }
+
+  readings(version: number) {
+    const doc = this.current
+    return doc?.checked && doc.version === version ? doc.readings : undefined
   }
 
   private async update(uri: string, text: string, version: number) {

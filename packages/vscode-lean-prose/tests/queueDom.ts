@@ -12,47 +12,43 @@ class Element extends EventTarget {
   disabled = false
   scrollTop = 0
   selectedIndex = 0
-  children: Element[] = []
+  private nodes: (Element | string)[] = []
   parentNode?: Element
   onclick?: () => void
   onchange?: () => void
-  private text = ""
   constructor(tag: string) {
     super()
     this.tag = tag
   }
+  get children() {
+    return this.nodes.filter((node) => typeof node !== "string")
+  }
   get textContent(): string {
-    return this.text + this.children.map((child) => child.textContent).join("")
+    return this.nodes.map((node) => (typeof node === "string" ? node : node.textContent)).join("")
   }
   set textContent(text: string) {
     this.replaceChildren(text)
   }
   append(...items: (Element | string)[]) {
-    for (const item of items) {
-      if (typeof item === "string") this.text += item
-      else {
-        item.parentNode = this
-        this.children.push(item)
-      }
-    }
+    for (const item of items) if (typeof item !== "string") item.parentNode = this
+    this.nodes.push(...items)
   }
   prepend(item: Element) {
-    this.children.unshift(item)
+    this.nodes.unshift(item)
   }
   add(item: Element) {
     this.append(item)
   }
   replaceChildren(...items: (Element | string)[]) {
-    this.children = []
-    this.text = ""
+    this.nodes = []
     this.append(...items)
   }
   replaceWith(item: Element) {
-    const nodes = this.parentNode?.children
+    const nodes = this.parentNode?.nodes
     if (nodes) nodes[nodes.indexOf(this)] = item
   }
   remove() {
-    const nodes = this.parentNode?.children
+    const nodes = this.parentNode?.nodes
     if (nodes) nodes.splice(nodes.indexOf(this), 1)
   }
   get childElementCount() {

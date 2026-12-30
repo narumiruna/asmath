@@ -56,7 +56,7 @@ prose Example.lean > Example.md
 
 The default Paper article uses LaTeX between `$` delimiters for inline math and `$$` delimiters for display math. Translation gaps and incomplete proofs are marked in the article. Exit code 0 means the command ran successfully, not that every argument was translated.
 
-See [Reading a mathematical article](../../README.md#reading-a-mathematical-article) for Paper's translation limits.
+For checked definitions, use a final docstring paragraph such as ``Prose: $`k` is a decimal digit.``. See [author-defined readings](../../README.md#author-defined-readings) for the full example and supported syntax. On POSIX systems with Lean 4.37.1 or 4.38.0-rc2, the installed CLI includes the file worker. No Prose import or plugin is needed. On other systems or with a custom Lean worker, ordinary [Paper](../../README.md#reading-a-mathematical-article) output remains available. Lean does not verify the English.
 
 ## Translate theorems with Lean
 
