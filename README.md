@@ -319,6 +319,7 @@ out of 60 targets** and lists 25 untranslated theorems. The
 
 - `min_cases` and `max_cases` put equality in the first case. Lean independently
   checks an alternative proof, not a reconstruction of the source automation.
+  Citing another theorem's internal proof helper leaves only the statement.
 - `min_right_comm` and `max_right_comm` regroup three inputs, swap the last
   two, then undo the regrouping.
 - `Monotone.map_min` and `Monotone.map_max` preserve minima and maxima.

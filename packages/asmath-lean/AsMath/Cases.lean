@@ -26,12 +26,14 @@ private def splitBranches? (term : Expr) : Option (Expr × Expr) := do
 
 -- Only unfold the local proof helper applied to this declaration's own binders.
 -- A reference to a different proof of the same disjunction is not this evidence.
-private def selectionProof (e : Extremum) (a b body goal : Expr) (vars : Array Expr) :
+private def selectionProof (thm : TheoremVal) (e : Extremum) (a b goal : Expr) (vars : Array Expr) :
     MetaM Bool := do
+  let body := (thm.value.beta vars).consumeMData
   let some n := body.getAppFn.constName? | return false
   let env ← getEnv
-  unless (privateToUserName n).isInternal && (env.getModuleIdxFor? n).isNone &&
-      body.getAppArgs == vars do return false
+  let helper := privateToUserName n
+  unless helper.isInternal && helper.getPrefix == privateToUserName thm.name &&
+      (env.getModuleIdxFor? n).isNone && body.getAppArgs == vars do return false
   let some term ← theoremBody? body | return false
   let_expr Classical.byContradiction prop intro := term | return false
   let_expr Lean.Grind.intro_with_eq _ _ _ _ refute := intro | return false
@@ -109,7 +111,7 @@ def extremumCases? (thm : TheoremVal) (incomplete : Bool) : MetaM (Option Json) 
     let cases := Json.arr #[branch a "le" p q, branch b "lt" q p]
     let row := [("name", toJson thm.name.toString), ("kind", toJson "extremumCases"),
       ("binders", Json.arr binders), ("args", Json.arr #[term, cases])]
-    if incomplete || !(← selectionProof e a b (thm.value.beta vars).consumeMData goal vars) then
+    if incomplete || !(← selectionProof thm e a b goal vars) then
       return some (Json.mkObj row)
     let proof? ← checkSplit e a b p q goal vars
     return some (Json.mkObj (match proof? with | some proof => ("proof", proof) :: row | none => row))

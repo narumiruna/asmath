@@ -150,8 +150,11 @@ test("renamed laws require the original proof path, orders and hypotheses", { sk
       check(`${mode}${suffix}`, mapLaw(op, mode, true))
     }
   }
+  check("citeNestedSplit.source", split("min", true))
   for (const [id, reference, incomplete = false] of [
     ["citeSplit", "splitLow"],
+    ["citeSplitHelper", "splitHigh"],
+    ["citeNestedSplit", "citeNestedSplit.source"],
     ["unusedLaw", "splitLow"],
     ["citeMove", "moveLow"],
     ["backwardsMove", "moveLow"],

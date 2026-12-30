@@ -33,6 +33,16 @@ theorem reverseHigh (h : Antitone g) : g (max x y) = min (g x) (g y) := by
 theorem citeSplit (y x : α) : min x y = x ∧ x ≤ y ∨ min x y = y ∧ y < x :=
   min_cases x y
 
+theorem citeSplitHelper (y x : α) : max x y = x ∧ y ≤ x ∨ max x y = y ∧ x < y :=
+  splitHigh._proof_1_1 y x
+
+-- The citing theorem's name is a prefix of the actual helper owner's name.
+theorem citeNestedSplit.source (y x : α) : min x y = x ∧ x ≤ y ∨ min x y = y ∧ y < x := by
+  grind
+
+theorem citeNestedSplit (y x : α) : min x y = x ∧ x ≤ y ∨ min x y = y ∧ y < x :=
+  citeNestedSplit.source._proof_1_1 y x
+
 theorem unusedLaw (y x : α) : min x y = x ∧ x ≤ y ∨ min x y = y ∧ y < x := by
   have _unused := min_def x y
   exact min_cases x y
