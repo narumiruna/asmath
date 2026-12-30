@@ -387,8 +387,11 @@ changes the explanation, rejects stale or incomplete evidence, and records
 30 warm edits. For extrema and the two real error bounds, the test changes
 the proof so only the statement remains, then restores the explanation.
 It also checks generated duals and a change of intermediate element in a
-comparison. It closes the server before running the offline comparisons.
-The JSON timings end at the rendered strings, not at a visible UI update.
+comparison. When a generated dual shares a selection with an internal proof,
+the server requires a unique non-internal theorem and checks that its proof
+references the helper under its own name. The helper is not a request target.
+The server closes before the offline comparisons. The JSON timings end at
+the rendered strings, not at a visible UI update.
 
 ## Replay trusted Lean sources
 

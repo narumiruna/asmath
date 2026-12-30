@@ -214,6 +214,12 @@ async function live() {
         )
         await assert.rejects(request({ ...doc, name: "Wrong" }), { code: -32602 })
       }
+      if (name === "Choose.dualChoice" && expect === "checkedSplit") {
+        await assert.rejects(request({ ...doc, name: `${name}._proof_1_1` }), {
+          code: -32602,
+          message: "Wrong theorem",
+        })
+      }
       const query = performance.now()
       const pending = receive(doc, request(doc))
       const info = { module, version, sha256, name, checkMs: checked - before, stale: late.length }
@@ -321,6 +327,10 @@ for (const [i, doc] of inputs.entries()) {
   const matches = offline.rows.filter((row) => row.conclusion.name === doc.name)
   assert.equal(matches.length, 1)
   const [match] = matches
+  if (doc.name === "Choose.dualChoice" && doc.expect === "checkedSplit") {
+    const helper = offline.rows.find((r) => r.conclusion.name === `${doc.name}._proof_1_1`)
+    assert.deepEqual(helper?.selection, doc.selection)
+  }
   assert.deepEqual(match.selection, doc.selection)
   assert.equal(match.incomplete, doc.expect === "incomplete")
   if (doc.expect === "incomplete") {
