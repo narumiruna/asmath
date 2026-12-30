@@ -39,7 +39,7 @@ For an editor integration without HTTP, import `createDocument` from `@narumitw/
 
 ## Print a mathematical article
 
-With Node.js 22.19 or later and Lean 4 on your `PATH`, run `npm ci` and `npm link --workspace lean-prose` from the repository root. Then run either command in a trusted Lean project with its imports built:
+With Node.js 22.19 or later and Lean 4 on your `PATH`, use the [local tarball with Bun](packages/prose-cli/README.md#install-a-local-tarball-with-bun), or run `npm ci` and `npm link --workspace lean-prose` from the repository root. Check for an existing `prose` command before installing. Then run either command in a trusted Lean project with its imports built:
 
 ```sh
 prose Example.lean
@@ -50,7 +50,7 @@ Lean can execute code. Only check files and projects you trust. The [CLI guide](
 
 ### Translate theorems with Lean
 
-Use `prose --lean <file.lean>` for English with Unicode symbols instead of the default Paper article with LaTeX. This mode needs `lake` on your `PATH` and the Lean version in [lean-toolchain](packages/prose-lean/lean-toolchain) (`v4.38.0-rc2`). Use a trusted project with its imports built under that version.
+Use `prose --lean <file.lean>` from the source checkout for English with Unicode symbols instead of the default Paper article with LaTeX. The portable tarball includes Paper only. This mode needs `lake` on your `PATH` and the Lean version in [lean-toolchain](packages/prose-lean/lean-toolchain) (`v4.38.0-rc2`). Use a trusted project with its imports built under that version.
 
 After `npm ci`, run this example from the Prose root without linking the CLI:
 
@@ -109,7 +109,7 @@ For an existing Husky checkout, run `git config --local --unset core.hooksPath` 
 
 ## Workspaces
 
-Run commands from the repository root. npm workspaces share a single `package-lock.json`. `npm run build` type-checks all workspaces and bundles the VS Code extension. Node.js and Pi load the TypeScript sources directly.
+Run commands from the repository root. npm workspaces share a single `package-lock.json`. `npm run build` type-checks all workspaces and bundles the CLI and VS Code extension. The CLI in a checkout and the Pi extension load the TypeScript sources directly.
 
 `npm test` runs all workspace tests. To test one workspace:
 

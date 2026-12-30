@@ -22,7 +22,7 @@ The first release does not infer English from arbitrary identifiers, translate e
 
 ### Reader and author experience
 
-The command is `prose Example.lean`. The proposed npm package is `lean-prose`, not `prose`. The target workflow is:
+The command is `prose Example.lean`. The CLI package is `lean-prose`, not `prose`. The [local tarball](../../packages/prose-cli/README.md#install-a-local-tarball-with-bun) supports the default article. The target workflow after publication is:
 
 ```sh
 bun add -g lean-prose
@@ -122,5 +122,5 @@ If a reading is invalid or Lean cannot confirm the argument mapping, show the sa
 
 - **Resolution:** The CLI and previews need declaration and argument information for the exact file revision. Until it is available, previews use the fallback in P7, not results from an earlier revision.
 - **Compatibility:** Should the new release also recognize `Read as:` and the `asmath` command during migration?
-- **Distribution:** Should `lean-prose` expose the library and CLI together? The [unrelated npm package `prose`](https://www.npmjs.com/package/prose) also installs a `prose` command. How should installation guidance handle an existing executable?
+- **Distribution:** The CLI bundles the default renderer; the library remains a separate workspace. Check for an existing `prose` command before installing because the [unrelated npm package `prose`](https://www.npmjs.com/package/prose) also installs one.
 - **Imported definitions:** A later proposal could combine imported docstrings with a project dictionary (_Lexicon_) for libraries that authors cannot edit. Before expansion, decide how to match signatures, handle changes in dependencies, and resolve conflicting readings. A test case should use two imported definitions with the same short name and apply a dictionary entry to only one, without modifying either library.
