@@ -4,7 +4,24 @@ Run `prose Example.lean` to read one Lean file as an English mathematical articl
 
 ## Quick start
 
-Install Node.js 22.19 or later, npm and Lean 4. Check `command -v prose` before linking. The unrelated npm package `prose` also provides that command. If it is already in use, skip `npm link` and run `node_modules/.bin/prose` from the repository root instead.
+The npm package name is `lean-prose`. It is not published yet. The unrelated npm package `prose` installs a command with the same name. Check `command -v prose` first. If another installation owns that command, do not overwrite it. Use the checkout directly instead.
+
+### Install a local tarball with Bun
+
+Use Node.js 22.19 or later, npm, Bun and Lean 4. From the repository root, run:
+
+```sh
+npm ci
+out=$(mktemp -d)
+npm pack --workspace lean-prose --pack-destination "$out"
+bun add -g "$out"/lean-prose-*.tgz
+```
+
+Make sure Bun's global bin directory, `node` and `lean` are on your `PATH`. The installed command runs with Node.js. It includes the Paper renderer and does not need the checkout or a separately installed core package. For the optional native extractor, use the checkout instead.
+
+### Run from the checkout
+
+Install Node.js 22.19 or later, npm and Lean 4. If you prefer not to link the command, skip `npm link` and run `node_modules/.bin/prose` from the repository root.
 
 From the Prose repository root, install the workspaces and link the command:
 
@@ -14,6 +31,8 @@ npm link --workspace lean-prose
 ```
 
 Keep this checkout in place. The link points to its CLI, which imports the local [Prose core](../prose). Make sure the npm global bin directory and `lean` are on your `PATH`.
+
+### Read a file
 
 **Use only trusted files and projects.** Lean can execute code. Build the modules your file imports before running the command.
 
@@ -41,7 +60,7 @@ See [Reading a mathematical article](../../README.md#reading-a-mathematical-arti
 
 ## Translate theorems with Lean
 
-Run `prose --lean <file.lean>` to print English with Unicode symbols instead of LaTeX. Use only trusted files and projects. Put `lake` on your `PATH` and install the Lean version in [lean-toolchain](../prose-lean/lean-toolchain) (`v4.38.0-rc2`). Build the project's imports with that same version.
+From the source checkout, run `prose --lean <file.lean>` to print English with Unicode symbols instead of LaTeX. Use only trusted files and projects. Put `lake` on your `PATH` and install the Lean version in [lean-toolchain](../prose-lean/lean-toolchain) (`v4.38.0-rc2`). Build the project's imports with that same version.
 
 After `npm ci`, build the native extractor from the Prose root. You can run the CLI directly without `npm link`:
 
