@@ -49,8 +49,7 @@ def Extremum.elementBinders? (e : Extremum) (elements : Array Expr) : MetaM (Opt
   return some binders
 
 def fromLinearOrder (env : Environment) (n : Name) : Bool :=
-  (env.getModuleIdxFor? n).any fun i =>
-    env.allImportedModuleNames[i.toNat]! == `Mathlib.Order.Defs.LinearOrder
+  importedFrom env n `Mathlib.Order.Defs.LinearOrder
 
 -- The instance may come through the lattice hierarchy. Compare it with the
 -- projection of this binder, not with the result of a new instance search.

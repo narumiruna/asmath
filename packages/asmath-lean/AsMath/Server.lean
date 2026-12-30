@@ -41,7 +41,16 @@ private def handleProof (p : ProofRequest) : RequestM (RequestTask Json) := do
       let selection := (Lsp.DeclInfo.ofDeclarationRanges loc).selectionRange
       if selection == p.selection then return found.push (thm, selection)
       return found
-    let #[(thm, selection)] := candidates | throw (.invalidParams "Expected one local theorem")
+    -- A generated dual can share its binder with its own private proof helper.
+    -- Do not use the requested name to break a tie between source declarations.
+    let visible := if candidates.size == 1 then candidates
+      else candidates.filter fun (t, _) => !(privateToUserName t.name).isInternal
+    let #[(thm, selection)] := visible | throw (.invalidParams "Expected one local theorem")
+    for (other, _) in candidates do
+      if other.name == thm.name then continue
+      unless (privateToUserName thm.name).isPrefixOf (privateToUserName other.name) &&
+          thm.value.getUsedConstants.contains other.name do
+        throw (.invalidParams "Ambiguous theorem selection")
     unless thm.name.toString == p.name do throw (.invalidParams "Wrong theorem")
     let result ← snap.runCoreM m (AsMath.analyze thm).run'
     checkCurrent

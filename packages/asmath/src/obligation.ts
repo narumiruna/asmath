@@ -34,21 +34,23 @@ export async function hasProof(d: Declaration, client: LeanClient, version: numb
     return expectedProof(d)
   const end = offset(start, text, text.length)
   const result = await client.termGoal(start, version)
-  if (result && same(result.range.start, start) && same(result.range.end, end)) {
+  if (!result) return expectedProof(d)
+  let unresolved = false
+  if (same(result.range.start, start) && same(result.range.end, end)) {
     const type = result.goal.split("⊢ ").at(-1)?.trim()
     if (type === "Prop") return true
     if (type === "Type" || type?.startsWith("Type ")) return false
+    unresolved = /^Sort \?u\.\d+$/.test(type ?? "")
   }
-  if (result) {
-    const hover = await client.hoverInfo(result.range.end, version)
-    if (
-      hover?.range &&
-      same(hover.range.start, start) &&
-      same(hover.range.end, end) &&
-      /^```lean\s+Prop\s+```/.test(hover.contents.value)
-    )
-      return true
+  // Lean can leave a whole ∀ at Sort ?u. Its exclusive end is outside the term.
+  // For a prefix, the end can still identify the enclosing expression.
+  const hover = await client.hoverInfo(unresolved ? start : result.range.end, version)
+  if (hover?.range && same(hover.range.start, start) && same(hover.range.end, end)) {
+    const value = hover.contents.value
+    if (/^```lean\s+Prop\s+```/.test(value)) return true
+    if (unresolved && /^```lean\s+Type(?: [^\n]+)?\s+```/.test(value)) return false
   }
+  // A partial hover (for example, the first parenthesis) cannot classify the result.
   return expectedProof(d)
 }
 

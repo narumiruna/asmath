@@ -46,6 +46,7 @@ private structure Item where
   «end» : Lsp.Position
   -- Only examples have this field; null means Lean did not provide a checked type.
   proof? : Option (Option Bool) := none
+  instanceKeyword? : Option Lsp.Range := none
   deriving ToJson
 
 private structure Dual where
@@ -70,7 +71,13 @@ private def guards := [``Lean.guardMsgsCmd, ``Lean.guardPanicCmd]
 private def item? (map : FileMap) (stx : Syntax) : Option Item := do
   let range ← map.lspRangeOfStx? stx
   let proof? := if stx.isOfKind ``Parser.Command.example then some none else none
-  return ⟨stx.getKind.toString, range.start, range.end, proof?⟩
+  -- A mutual command can contain several local instances with different keywords.
+  let instanceKeyword? := do
+    guard (stx.isOfKind ``Parser.Command.instance)
+    let ref := Elab.getDeclarationSelectionRef stx
+    guard (ref.isToken "instance")
+    map.lspRangeOfStx? ref
+  return ⟨stx.getKind.toString, range.start, range.end, proof?, instanceKeyword?⟩
 
 -- Keep declaration syntax even when elaboration fails or the environment discards an example.
 -- Nested binders are evidence for their parent, not additional environment constants.
@@ -151,10 +158,13 @@ private def moduleName (file : System.FilePath) : IO Name := do
     throw (IO.userError s!"cannot resolve module for {file}")
   return parts.foldl Name.mkStr .anonymous
 
-private def inventory (file input : String) : IO Json := do
+private def inventory (file input : String) (opts : Options) : IO Json := do
   let ctx := Parser.mkInputContext input file
   let mainModuleName ← moduleName file
-  let opts := Elab.async.set {} true
+  let opts := Elab.async.setIfNotSet opts true
+  -- This script also runs on Lean 4.37, which has no restrictMetaIfRequested.
+  if opts.getBool `meta.restrict false then
+    throw (IO.userError "Inventory cannot enforce meta.restrict")
   -- As in Lean's frontend, initialize imported syntax and elaborators before processing commands.
   unsafe enableInitializersExecution
   let snap ← Language.Lean.process (fun h => return .ok {
@@ -206,7 +216,14 @@ private def inventory (file input : String) : IO Json := do
 
 def main (args : List String) : IO Unit := do
   let result ← try
-    let [file] := args | throw (IO.userError "expected one source path")
-    inventory file (← (← IO.getStdin).readToEnd)
+    let (file, opts) ← match args with
+      | [file] => pure (file, {})
+      | ["--options", json, file] => do
+        let parsed : Except String LeanOptions := Json.parse json >>= fromJson?
+        match parsed with
+        | .ok opts => pure (file, opts.toOptions)
+        | .error e => throw (IO.userError s!"invalid options: {e}")
+      | _ => throw (IO.userError "expected [--options JSON] FILE")
+    inventory file (← (← IO.getStdin).readToEnd) opts
   catch e => pure (Json.mkObj [("commands", .arr #[]), ("errors", toJson #[e.toString])])
   IO.println s!"ASMATH_INVENTORY:{result.compress}"

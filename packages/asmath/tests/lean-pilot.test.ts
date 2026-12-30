@@ -433,6 +433,24 @@ test("two theorem commands cannot claim the same identifier under different name
   assert.ok(report.issues.length)
 })
 
+test("an anonymous instance must select its own keyword even if both frontends agree", () => {
+  const keyword = { start, end: { line: 0, character: 16 } }
+  const { rows } = decode()
+  function check(identifier: typeof selection) {
+    const instance = {
+      ...command,
+      identifier,
+      items: [{ ...range, kind: "Lean.Parser.Command.instance", instanceKeyword: keyword }],
+      declarations: [{ ...command.declarations[0], instance: true, selection: identifier }],
+    }
+    return alignTheorems([instance], [{ ...rows[0], selection: identifier }])
+  }
+  assert.deepEqual(check(keyword).issues, [])
+  const shifted = check({ start: range.start, end: start })
+  assert.ok(shifted.issues.some((issue) => issue.includes("wrong declaration identifier")))
+  assert.ok(shifted.theorems.every((theorem) => !("ir" in theorem)))
+})
+
 test("a wrapped theorem requires an exact match with its parsed identifier", () => {
   const wrapped = { ...command, kind: "Lean.Parser.Command.in" }
   const { rows } = decode()

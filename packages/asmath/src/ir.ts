@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { extractorPath } from "./extractor.ts"
+import { type FileOptions, fileOptions } from "./file-options.ts"
 import { type Arithmetic, decodeArithmetic, renderArithmetic } from "./ir-arithmetic.ts"
 import {
   boundProof,
@@ -15,6 +16,7 @@ import {
   extremumStatement,
   type OrderBound,
 } from "./ir-bound.ts"
+import { casesProof, casesStatement, decodeCases, type ExtremumCases } from "./ir-cases.ts"
 import {
   comparisonProof,
   comparisonStatement,
@@ -28,11 +30,18 @@ import {
   type ExtremumDistribution,
 } from "./ir-distribution.ts"
 import {
+  decodeErrorBound,
+  type ErrorBound,
+  errorBoundProof,
+  errorBoundStatement,
+} from "./ir-error-bound.ts"
+import {
   decodeIdempotence,
   idempotenceProof,
   idempotenceStatement,
   type OrderIdempotence,
 } from "./ir-idempotence.ts"
+import { decodeMap, type ExtremumMap, mapProof, mapStatement } from "./ir-map.ts"
 import {
   decodeMinimum,
   type MinimumEquality,
@@ -45,6 +54,12 @@ import {
   monotonicityProof,
   monotonicityStatement,
 } from "./ir-monotonicity.ts"
+import {
+  decodeRearrangement,
+  type ExtremumRearrangement,
+  rearrangementProof,
+  rearrangementStatement,
+} from "./ir-rearrangement.ts"
 import {
   expression,
   type Hypothesis,
@@ -73,6 +88,10 @@ type Conclusion = { name: string } & (
   | ExtremumMonotonicity
   | ExtremumComparison
   | ExtremumDistribution
+  | ExtremumCases
+  | ExtremumRearrangement
+  | ExtremumMap
+  | ErrorBound
   | { kind: (typeof kinds)[number]; args: [string, string] }
   | { kind: "le"; args: Pair; proof?: Proof }
   | { kind: "unsupported"; args: [] }
@@ -156,6 +175,10 @@ function conclusions(rows: unknown): Conclusion[] {
     if (kind === "extremumMonotonicity") return decodeMonotonicity(row)
     if (kind === "extremumComparison") return decodeComparison(row)
     if (kind === "extremumDistribution") return decodeDistribution(row)
+    if (kind === "extremumCases") return decodeCases(row)
+    if (kind === "extremumRearrangement") return decodeRearrangement(row)
+    if (kind === "extremumMap") return decodeMap(row)
+    if (kind === "errorBound") return decodeErrorBound(row)
     assert(typeof name === "string" && Array.isArray(args))
     if (proof !== undefined) {
       assert.equal(kind, "le")
@@ -179,11 +202,15 @@ export function decodeConclusions(json: string): Conclusion[] {
 }
 
 // Both the Lake project and the source must be trusted.
-function run(input: string, project: string, ...args: string[]) {
+function builtExtractor() {
   const exe = extractorPath(resolve(import.meta.dirname, "../../asmath-lean"))
   if (!existsSync(exe)) {
     throw Error("Build the Lean extractor first: (cd packages/asmath-lean && lake build)")
   }
+  return exe
+}
+
+function run(exe: string, input: string, project: string, ...args: string[]) {
   return execFileSync("lake", ["env", exe, ...args], {
     cwd: project,
     input,
@@ -195,7 +222,7 @@ function run(input: string, project: string, ...args: string[]) {
 }
 
 export function extractConclusions(input: string, project: string) {
-  return decodeConclusions(run(input, project))
+  return decodeConclusions(run(builtExtractor(), input, project))
 }
 
 function position(p: Position) {
@@ -237,25 +264,43 @@ function runFile(
   input: string,
   file: string,
   project: string,
-  expectedModule: string | undefined,
-  ...args: string[]
+  {
+    expectedModule,
+    setup,
+    theoremsOnly,
+  }: {
+    expectedModule?: string
+    setup?: FileOptions
+    theoremsOnly?: boolean
+  },
 ) {
   const path = resolve(project, file)
   const request = createHash("sha256").update(input).digest("hex")
   const start = performance.now()
-  const json = run(input, project, ...args, path, request)
+  const exe = builtExtractor()
+  const options = setup ?? fileOptions(path, project)
+  if (options.module && expectedModule)
+    assert.equal(options.module, expectedModule, "Wrong source module")
+  const args = theoremsOnly ? ["--theorems"] : []
+  const json = run(exe, input, project, ...options.args, ...args, path, request)
   const received = performance.now()
-  const result = decodeFile(json, path, request, expectedModule)
+  const result = decodeFile(json, path, request, expectedModule ?? options.module)
   return { ...result, request, elapsedMs: received - start, decodeMs: performance.now() - received }
 }
 
-export function extractFile(input: string, file: string, project: string, expectedModule?: string) {
-  return runFile(input, file, project, expectedModule)
+export function extractFile(
+  input: string,
+  file: string,
+  project: string,
+  expectedModule?: string,
+  setup?: FileOptions,
+) {
+  return runFile(input, file, project, { expectedModule, setup })
 }
 
 export function extractTheorems(input: string, file: string, project: string) {
   try {
-    return runFile(input, file, project, undefined, "--theorems").rows
+    return runFile(input, file, project, { theoremsOnly: true }).rows
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       throw Error("Could not start Lake. Check that lake is on your PATH.", { cause: error })
@@ -276,6 +321,10 @@ export function renderConclusion(row: Conclusion) {
   if (row.kind === "extremumMonotonicity") return monotonicityStatement(row)
   if (row.kind === "extremumComparison") return comparisonStatement(row)
   if (row.kind === "extremumDistribution") return distributionStatement(row)
+  if (row.kind === "extremumCases") return casesStatement(row)
+  if (row.kind === "extremumRearrangement") return rearrangementStatement(row)
+  if (row.kind === "extremumMap") return mapStatement(row)
+  if (row.kind === "errorBound") return errorBoundStatement(row)
   if (row.kind === "unsupported") return undefined
   if (row.kind === "le") return inequality(row.args)
   const [left, right] = row.args
@@ -299,6 +348,10 @@ export function renderProof(row: Conclusion) {
   if (row.kind === "extremumMonotonicity") return monotonicityProof(row)
   if (row.kind === "extremumComparison") return comparisonProof(row)
   if (row.kind === "extremumDistribution") return distributionProof(row)
+  if (row.kind === "extremumCases") return casesProof(row)
+  if (row.kind === "extremumRearrangement") return rearrangementProof(row)
+  if (row.kind === "extremumMap") return mapProof(row)
+  if (row.kind === "errorBound") return errorBoundProof(row)
   if (row.kind !== "le" || !row.proof) return undefined
   if (row.proof.rule === "assumption")
     return `The inequality ${renderConclusion(row)} is a hypothesis.`
