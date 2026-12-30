@@ -95,6 +95,8 @@ Use one final paragraph on a single line starting with `Prose: `. Extra spaces a
 
 Use simple names and plain prose. Arguments can include variables, natural numbers, vector indexing, parentheses, natural number arithmetic and binary set operations. Paper checks each operation against Lean's result. It keeps the ordinary output for nested function calls, ambiguous printed names and unsupported predicate domains. It also falls back if the statement would omit an assumption, including a local instance or a parameter it depends on.
 
+A named argument for an explicit parameter works even if another application in the statement has no reading. For example, a theorem can keep a named premise as a formula and use a reading for its conclusion. If you supply an implicit or instance parameter by name, Paper keeps the ordinary formula instead. Such an argument has no slot and can change the meaning of the application.
+
 When Paper renames a parameter to distinguish it from a global name, the reading and formula use the same new name. Missing or unknown slots, duplicate readings, leading Markdown list markers, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
 
 Paper uses only direct applications of earlier definitions in the same checked file. It can read a whole definition body, a hypothesis, a conclusion or a `#check` expression. For example, `#check InRange (x := k + 1) (hi := 9) (lo := 0)` keeps $k + 1$ together. Only `#check` can introduce a missing final input: the predicate must have a simple domain, only explicit parameters without defaults, and positional arguments for all but the last parameter.

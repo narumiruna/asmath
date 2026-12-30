@@ -178,21 +178,22 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
   let mut used := 0
   for arg in actual, i in [:actual.size] do
     let some slot := target.slots[i]? | failure
+    -- Only explicit slots can consume named arguments. A supplied implicit or
+    -- instance fails the count check below, even if it is a closed term.
+    if slot.mode != .default then continue
     let input ← if let some a := named.find? (·.name == slot.name) then do
         used := used + 1
         pure a.val
       else do
-        if slot.mode != .default then continue
         let some a := pos[p]? | failure
         p := p + 1
         pure a
     let .stx stx := input | failure
     let some a := record? idx stx | failure
     guard (a.ctx.parentDecl? == r.ctx.parentDecl? && a.expr.equal arg)
-    if slot.mode == .default then
-      guard (← printable stx arg)
-      let some range := m.lspRangeOfStx? stx | failure
-      args := args.push (argument slot.name range stx)
+    guard (← printable stx arg)
+    let some range := m.lspRangeOfStx? stx | failure
+    args := args.push (argument slot.name range stx)
   guard (p == pos.size && used == named.size)
   let some range := m.lspRangeOfStx? s | failure
   -- Include dependencies of types, not just values. In particular, a local

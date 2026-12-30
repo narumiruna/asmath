@@ -124,6 +124,44 @@ test(
   },
 )
 
+test("a named premise and a conclusion use their readings independently", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = await fixture("ReadingCases.lean")
+  const theorem = (md: string) => md.split("## Theorem `digit_of_bounds`")[1].split("## ")[0]
+  const onlyDigit = code.replace(/^\/-- Prose: .*? -\//m, "")
+  const md = theorem(await render(onlyDigit))
+  assert(md.includes("Suppose that $\\text{InRange}(0, 9, n)$."))
+  assert(md.includes("Then $n$ is a decimal digit."))
+  assert(!md.includes("at least"))
+  assert.equal(theorem(await render(code.replace("$`hi`", () => "$`unknown`"))), md)
+  const onlyRange = theorem(await render(code.replace("Prose: $`n` is a decimal digit.", "")))
+  assert(onlyRange.includes("Suppose that $n$ is at least $0$ and $n$ is at most $9$."))
+  assert(!onlyRange.includes("decimal digit"))
+  const extra = code.replace("digit_of_bounds (n : Nat)", "digit_of_bounds (n : Nat := 0)")
+  assert.equal(theorem(await render(extra)), theorem(await render(withoutTemplates(extra))))
+})
+
+test("explicit overrides of hidden inputs retain the formula", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose: $`a` is at most $`b`. -/",
+    "def DemoAtMost {α : Type} [ordLE : LE α] (a b : α) : Prop := a ≤ b",
+    "def demoReverseLE : LE Nat := ⟨fun a b => b ≤ a⟩",
+    "/-- Prose: $`n` is admissible. -/",
+    "def WithCondition {P : Prop} (n : Nat) : Prop := n = 0 ∧ P",
+    "#check DemoAtMost 10 1",
+    "#check DemoAtMost (ordLE := demoReverseLE) 10 1",
+    "#check WithCondition (P := True) 0",
+    "#check WithCondition (P := False) 0",
+  ].join("\n")
+  const checks = (md: string) => md.split("## Expression").slice(1)
+  const [inferred, ...overrides] = checks(await render(code))
+  assert(inferred.includes("$10$ is at most $1$."))
+  assert.deepEqual(overrides, checks(await render(withoutTemplates(code))).slice(1))
+  assert(overrides[0].includes("demoReverseLE"))
+  assert(overrides[1].includes("True") && overrides[2].includes("False"))
+})
+
 test(
   "shadowing, holes, inserted defaults and unsupported numerals fall back safely",
   supported,

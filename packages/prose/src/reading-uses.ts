@@ -87,7 +87,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     return names.some((name) => (shadowed.get(name) ?? Infinity) <= start)
   }
   const namedSites = new Map<Declaration, Range[]>()
-  const targets = new Map<number, DefinitionReading>()
+  const targets = new Map<number, { target: Target; template?: ReadingPart[] }>()
   function uses(d: Declaration) {
     let result = readings.get(d)
     if (!result) {
@@ -100,13 +100,14 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
   for (const target of facts.declarations) {
     const start = offset(target.selection.start)
     const d = at.get(start)
-    if (!d?.docstring || (d.kind !== "def" && d.kind !== "abbrev")) continue
+    if (!d || (d.kind !== "def" && d.kind !== "abbrev")) continue
     if (slice(target.selection) !== d.name || ambiguous(d)) continue
-    const template = parseReading(d.docstring.raw.slice(3, -2).trim(), target.parameters)
-    if (!template || !target.parameters.every((name) => readingOperand([name]))) continue
-    const reading = { target, template }
-    targets.set(start, reading)
-    uses(d).own = reading
+    const template =
+      d.docstring && target.parameters.every((name) => readingOperand([name]))
+        ? parseReading(d.docstring.raw.slice(3, -2).trim(), target.parameters)
+        : undefined
+    targets.set(start, { target, template })
+    if (template) uses(d).own = { target, template }
   }
 
   for (const app of facts.applications) {
@@ -126,6 +127,8 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       (app.role === "check") !== (d.kind === "expr")
     )
       continue
+    const named = slice(app.range).includes(":=")
+    if (!template && !named) continue
     const values = new Map<string, Part[]>()
     for (const arg of app.args) {
       if (offset(arg.range.start) < start || offset(arg.range.end) > end) break
@@ -134,12 +137,6 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       values.set(arg.name, value)
     }
     if (values.size !== app.args.length) continue
-    const phrase: Phrase = {
-      template,
-      predicate: target.predicate,
-      values,
-      dependencies: app.dependencies,
-    }
     if (app.missing) {
       if (
         app.role !== "check" ||
@@ -148,24 +145,34 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       )
         continue
       if (values.has(app.missing.name)) continue
-      phrase.missing = app.missing
     }
-    const supplied = phrase.missing ? target.parameters.slice(0, -1) : target.parameters
+    const supplied = app.missing ? target.parameters.slice(0, -1) : target.parameters
     if (supplied.length !== values.size || supplied.some((name) => !values.has(name))) continue
-    const result = uses(d)
-    if (app.role === "hypothesis") {
-      for (const name of app.binders) result.hypotheses.set(name, phrase)
-    } else result[app.role] = phrase
-    if (slice(app.range).includes(":=")) {
+    // A verified named argument is not a default, even when its definition
+    // has no reading. Other sites in the statement can still use theirs.
+    if (named) {
       const sites = namedSites.get(d) ?? []
       sites.push(app.range)
       namedSites.set(d, sites)
     }
+    if (!template) continue
+    const phrase: Phrase = {
+      template,
+      predicate: target.predicate,
+      values,
+      dependencies: app.dependencies,
+      missing: app.missing,
+    }
+    const result = uses(d)
+    if (app.role === "hypothesis") {
+      for (const name of app.binders) result.hypotheses.set(name, phrase)
+    } else result[app.role] = phrase
   }
   // A checked named application is not permission to interpret an unrelated
   // assignment, such as a default in a different binder of the same theorem.
   for (const [d, sites] of namedSites) {
-    if (!d.end || !d.bodyStart) continue
+    const reading = readings.get(d)
+    if (!reading || !d.end || !d.bodyStart) continue
     const start = offset(d.position)
     const separator = code.lastIndexOf(":=", offset(d.bodyStart))
     const stop = ["def", "abbrev"].includes(d.kind) ? offset(d.end) : separator
@@ -173,7 +180,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       const at = start + index
       return at === separator || sites.some((r) => offset(r.start) <= at && at < offset(r.end))
     })
-    if (usesOnly) uses(d).named = true
+    if (usesOnly) reading.named = true
   }
   return readings
 }

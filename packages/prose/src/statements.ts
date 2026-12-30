@@ -514,7 +514,7 @@ function background(stmt: Statement, show: Format, readings?: Readings) {
   const conditions: Run[][] = []
   const instances = stmt.bindings.filter((b) => b.instance)
   const described = new Set<Binding>()
-  const stated = new Set<Phrase>()
+  const stated = new Set<Phrase | Expr>()
   for (const b of stmt.bindings) {
     if (!b.type) continue
     const type = b.type
@@ -550,7 +550,10 @@ function background(stmt: Statement, show: Format, readings?: Readings) {
           order.increasing ? " is nondecreasing on " : " is nonincreasing on ",
           math(show(order.domain)),
         ])
-      else conditions.push([math(show(type))])
+      else if (!readings || !stated.has(type)) {
+        stated.add(type)
+        conditions.push([math(show(type))])
+      }
       continue
     }
     if (universe(type)) {
