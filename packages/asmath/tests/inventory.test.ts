@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { inventory as readInventory } from "../tools/inventory.ts"
+import { parseSource } from "../src/source.ts"
+import { align, inventory as readInventory } from "../tools/inventory.ts"
 
 function inventory(input: string) {
   return readInventory(input, "Tests/Virtual.lean")
@@ -45,6 +46,76 @@ end X`
   assert.equal(draft.declarations[0].proof, true)
   assert.equal(local.declarations[0].instance, true)
   assert.equal(local.declarations[0].proof, false)
+})
+
+test("Lean selects the instance keyword through modifiers, attributes, priorities and wrappers", () => {
+  const source = `import Init
+namespace Probe
+instance : Inhabited Nat := ⟨1⟩
+local instance : Nonempty Nat := ⟨2⟩
+scoped instance : Inhabited String := ⟨""⟩
+@[inline] local /- instance 🐈 -/ instance (priority := low) : Inhabited Int := ⟨3⟩
+local instance abcdefgh : Nonempty Bool := ⟨true⟩
+set_option pp.all true in
+open Classical in
+local
+  instance : Nonempty String := ⟨""⟩
+end Probe`
+  const { commands, errors } = inventory(source)
+  assert.deepEqual(errors, [])
+  const rows = parseSource(source)
+  const { pairs, issues } = align(commands, rows)
+  assert.deepEqual(issues, [])
+  assert.deepEqual(
+    pairs.flat().map(({ row, proof }) => [row, proof]),
+    [
+      [0, false],
+      [1, true],
+      [2, false],
+      [3, false],
+      [4, true],
+      [5, true],
+    ],
+  )
+  const instances = commands.filter((cmd) => cmd.declarations.length)
+  for (const [i, cmd] of instances.entries()) {
+    const { line } = rows[i].position
+    const character = source.split("\n")[line].lastIndexOf(rows[i].name || "instance")
+    const range = { start: { line, character }, end: { line, character: character + 8 } }
+    assert.deepEqual(cmd.identifier, range)
+    assert.deepEqual(cmd.declarations[0].selection, range)
+    assert.deepEqual(cmd.items[0].instanceKeyword, rows[i].name ? undefined : range)
+  }
+  const named = instances[4]
+  assert.equal(named.declarations[0].name, "Probe.abcdefgh")
+  // Even an unnamed row after this eight-character selection cannot turn a name into a keyword.
+  assert.ok(named.identifier)
+  const forged = { ...rows[4], name: "", position: named.identifier.end }
+  assert.equal(align([named], [forged]).pairs[0][0].row, null)
+})
+
+test("mutual anonymous instances own separate keywords without a command identifier", () => {
+  const source = `import Init
+mutual
+  local instance : Inhabited Bool := ⟨true⟩
+  local instance : Nonempty Nat := ⟨Nat.zero⟩
+end`
+  const { commands, errors } = inventory(source)
+  assert.deepEqual(errors, [])
+  const [, mutual] = commands
+  assert.equal(mutual.identifier, undefined)
+  const { pairs, issues } = align(commands, parseSource(source))
+  assert.deepEqual(issues, [])
+  assert.deepEqual(
+    mutual.items.map((item) => item.instanceKeyword),
+    [2, 3].map((line) => ({ start: { line, character: 8 }, end: { line, character: 16 } })),
+  )
+  assert.equal(pairs[1].length, 2)
+  for (const [i, item] of mutual.items.entries()) {
+    const pair = pairs[1].find((p) => p.row === i)
+    assert.deepEqual(pair?.range, item.instanceKeyword)
+    assert.equal(pair?.proof, i === 1)
+  }
 })
 
 test("Lean selects the inner theorem name through single and nested command wrappers", () => {

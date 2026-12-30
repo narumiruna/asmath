@@ -76,17 +76,26 @@ export async function articles(doc: Document, state: DocumentState, errors: stri
   return rows
 }
 
-async function replay(m: Manifest, file: SourceFile) {
+export async function replay(m: Manifest, file: SourceFile) {
   const start = performance.now()
   const errors: string[] = []
   const path = join(m.root, file.path)
   const code = source(m, file)
-  let independent: Inventory = { commands: [], errors: [], imports: [] }
+  let independent: Inventory
   try {
     independent = inventory(code, path, m.project)
     errors.push(...independent.errors)
   } catch (e) {
-    errors.push(`inventory: ${String(e)}`)
+    // Failed setup must not start a second Lean session with different settings.
+    return {
+      errors: [`inventory: ${String(e)}`],
+      issues: [],
+      commands: [],
+      imports: [],
+      pairs: [],
+      rows: [],
+      ms: performance.now() - start,
+    }
   }
   const ready = Promise.withResolvers<DocumentState>()
   const doc = createDocument(m.project, (state) => {

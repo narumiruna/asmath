@@ -231,7 +231,15 @@ function command(
     sorry: false,
     guarded: false,
     failed: false,
-    items: [{ ...range, kind: `Lean.Parser.Command.${syntax}`, proof: true }],
+    ...(keyword && { identifier: structuredClone({ start, end }) }),
+    items: [
+      {
+        ...range,
+        kind: `Lean.Parser.Command.${syntax}`,
+        proof: true,
+        ...(keyword && { instanceKeyword: structuredClone({ start, end }) }),
+      },
+    ],
     declarations: name
       ? [
           {
@@ -354,6 +362,71 @@ test("only class-width source evidence can reconcile class with structure syntax
   const actual = command(structure)
   actual.declarations[0].kind = "inductive"
   assert.ok(align([actual], [{ ...structure, kind: "class" }]).issues.includes("wrong kind: 0/C"))
+})
+
+test("an anonymous instance needs keyword evidence from exactly one syntax item", () => {
+  const [row] = parseSource("instance : P := by trivial")
+  const cmd = command(row, "instP")
+  const [item] = cmd.items
+  const missing = { ...item }
+  delete missing.instanceKeyword
+  for (const items of [[missing], [item, { ...item }]]) {
+    const report = align([{ ...cmd, items }], [row])
+    assert.equal(report.pairs[0][0].row, null)
+    assert.deepEqual(report.issues, ["missing: 0/instP", "unexpected row: 0"])
+  }
+  const duplicate = align([cmd], [row, row])
+  assert.equal(duplicate.pairs[0][0].row, null)
+  assert.ok(duplicate.issues.includes("duplicate: 0/instP"))
+})
+
+test("an anonymous instance rejects forged positions even when the identifier agrees", () => {
+  const source = "local /- instance 🐈 -/ instance (priority := low) : P := by trivial"
+  const [row] = parseSource(source)
+  const cmd = command(row, "instP")
+  const [decl] = cmd.declarations
+  const [item] = cmd.items
+  const span = (character: number, end = character + 8) => ({
+    start: { line: 0, character },
+    end: { line: 0, character: end },
+  })
+  const keyword = span(source.lastIndexOf("instance"))
+  item.instanceKeyword = keyword
+  cmd.identifier = keyword
+  decl.selection = keyword
+  const rejected = () => assert.equal(align([cmd], [row]).pairs[0][0].row, null)
+  decl.selection = span(0)
+  rejected()
+  decl.selection = keyword
+  assert.deepEqual(align([cmd], [row]).issues, [])
+  decl.instance = false
+  rejected()
+  decl.instance = true
+  for (const forged of [
+    span(0),
+    span(source.indexOf("instance")),
+    span(source.indexOf("priority")),
+    span(keyword.start.character, keyword.end.character - 1),
+    span(keyword.start.character, Number.NaN),
+  ]) {
+    cmd.identifier = forged
+    decl.selection = keyword
+    rejected()
+    decl.selection = forged
+    rejected()
+  }
+  for (const invalid of [
+    span(-1),
+    span(0, 7),
+    span(0, Number.NaN),
+    span(Number.POSITIVE_INFINITY),
+    span(row.position.character - 1),
+  ]) {
+    item.instanceKeyword = invalid
+    cmd.identifier = invalid
+    decl.selection = invalid
+    rejected()
+  }
 })
 
 test("an anonymous instance needs one unique keyword selection, not an attribute or a prefix", () => {

@@ -50,7 +50,11 @@ node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/Min
 
 In this example, look for `max_le_max_left` and its generated dual, `min_le_min_left`. The article explains why increasing the second argument cannot decrease the maximum or minimum. It uses an upper bound for the maximum and a lower bound for the minimum.
 
-For `max_min_distrib_left`, the proof compares the two inputs to the inner minimum. It shows that both sides of the equation agree in either order, including when the inputs are equal.
+At Mathlib `a75e65f`, the article gives statements and proofs for **35 of 60** targets and lists 25 untranslated theorems. [Ten new explanations](../../README.md#minima-and-maxima-in-mathlib) cover cases, regrouping and functions that preserve or reverse order.
+
+For example, `Antitone.map_max` explains why `f(max(a, b)) = min(f(a), f(b))`: if `a ≤ b`, then `f(b) ≤ f(a)`, so both sides equal `f(b)`. The proof also checks the other order. The two `AntitoneOn` laws remain untranslated.
+
+In a prepared Optimlib checkout (`8f7764c`), run `asmath --lean Optimlib/Analysis/Convergence.lean` for two [conditional real error bounds](../../README.md#real-error-bounds-in-optimlib): one by division and one by geometric decay. This does not cover the whole file. The default command and live previews still use Paper.
 
 For a standalone file, AsMath runs in the file's directory. If Elan would select another version there, specify the toolchain:
 
@@ -58,7 +62,9 @@ For a standalone file, AsMath runs in the file's directory. If Elan would select
 ELAN_TOOLCHAIN=leanprover/lean4:v4.38.0-rc2 asmath --lean Example.lean
 ```
 
-AsMath runs the native extractor once under `lake env` in the same project as the default command. It passes the file path and sends the source text on standard input. It does not load a plugin, open a browser or fall back to Paper.
+After checking the project file's path, AsMath runs [Lake's `setup-file` lookup](../../README.md#offline-file-options) in the owning project. It uses the file's server options, not all build flags. Failed lookups, malformed settings and requests for `meta.restrict`, plugins or dynamic libraries are errors. Standalone files skip this lookup. **This is not a sandbox:** Lake can execute project code and fetch dependencies.
+
+AsMath runs the native extractor once under `lake env` in the same directory as the default command. It passes the file path and sends the source text, including imports, on standard input. It does not open a browser or fall back to Paper.
 
 The article covers only theorem constants with source locations, including generated duals and theorem-valued instances. It excludes definitions, examples, projections and names Lean marks as internal. Lean treats a name component starting with `_` as internal, even in user code. Private theorems keep their full names.
 

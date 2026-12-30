@@ -28,7 +28,7 @@ export async function projectTree(dir: string): Promise<TreeEntry[]> {
   )
 }
 
-function lakeProject(dir: string) {
+export function lakeProject(dir: string) {
   return existsSync(join(dir, "lakefile.lean")) || existsSync(join(dir, "lakefile.toml"))
 }
 

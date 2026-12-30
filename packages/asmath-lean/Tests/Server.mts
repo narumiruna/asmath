@@ -229,11 +229,33 @@ async function live() {
       assert.equal(("proof" in c && c.proof?.rule) || c.kind, expect)
       const statement = renderConclusion(c) ?? null
       const proof = renderProof(c) ?? null
+      if (name.startsWith("Tolerance.")) {
+        assert.equal(c.kind, "errorBound")
+        assert.equal(c.binders.length, name === "Tolerance.divide" ? 8 : 11)
+        assert(statement)
+        assert.equal(proof !== null, expect !== c.kind)
+      }
       if (doc.expectedOp) {
         if (typeof doc.expectedOp === "object") {
           assert.equal(c.kind, "extremumComparison")
           assert.deepEqual(c.args, [expectedCall("min", 2, 3), expectedCall("max", 2, 3)])
           assert.equal(c.proof?.via ?? null, doc.expectedOp.comparisonVia)
+        } else if (doc.expectedMap) {
+          assert.equal(c.kind, "extremumMap")
+          const onSet = doc.expectedMap === "monotoneOn"
+          const opposite = doc.expectedOp === "max" ? "min" : "max"
+          assert.equal(c.binders.length, onSet ? 11 : 8)
+          assert.equal(c.binders[onSet ? 8 : 7]?.kind, onSet ? "monotone" : doc.expectedMap)
+          assert.equal(c.args[0].arg.op, doc.expectedOp)
+          assert.equal(c.args[1].op, doc.expectedMap === "antitone" ? opposite : doc.expectedOp)
+        } else if (c.kind === "extremumCases") {
+          assert.deepEqual(c.args[0], expectedCall(doc.expectedOp, 2, 3))
+        } else if (c.kind === "extremumRearrangement") {
+          const op = doc.expectedOp
+          assert.deepEqual(c.args, [
+            expectedCall(op, expectedCall(op, 2, 3), 4),
+            expectedCall(op, expectedCall(op, 2, 4), 3),
+          ])
         } else if (c.kind === "extremumDistribution") {
           const outer = doc.expectedOp
           const inner = outer === "max" ? "min" : "max"

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+import { fileOptions } from "../src/file-options.ts"
 import type { Position } from "../src/lean.ts"
 import type { Declaration } from "../src/source.ts"
 
 type Range = { start: Position; end: Position }
-type Item = Range & { kind: string; proof?: boolean | null }
+type Item = Range & { kind: string; proof?: boolean | null; instanceKeyword?: Range }
 type Constant = {
   name: string
   userName: string
@@ -34,8 +36,13 @@ export type Inventory = {
   imports: string[]
 }
 
-export function inventory(input: string, file: string, project?: string): Inventory {
-  const args = ["--run", join(import.meta.dirname, "Inventory.lean"), file]
+export function inventory(
+  input: string,
+  file: string,
+  project?: string,
+  setup = fileOptions(file, project),
+): Inventory {
+  const args = ["--run", join(import.meta.dirname, "Inventory.lean"), ...setup.args, file]
   const output = execFileSync(
     project ? "lake" : "lean",
     project ? ["env", "lean", ...args] : args,
@@ -57,11 +64,28 @@ export function inventory(input: string, file: string, project?: string): Invent
       Array.isArray(result.errors) &&
       (result.errors.length || Array.isArray(result.imports)),
   )
+  if (setup.module && !result.errors.length)
+    assert.equal(result.module, setup.module, "Wrong inventory module")
   return result
 }
 
 function compare(a: Position, b: Position) {
   return a.line - b.line || a.character - b.character
+}
+
+export function selectsInstanceKeyword(item: Item, selection: Range) {
+  const { start, end } = selection
+  return (
+    item.kind === "Lean.Parser.Command.instance" &&
+    isDeepStrictEqual(selection, item.instanceKeyword) &&
+    Number.isSafeInteger(start.line) &&
+    start.line >= 0 &&
+    Number.isSafeInteger(start.character) &&
+    start.character >= 0 &&
+    Number.isSafeInteger(end.character) &&
+    end.line === start.line &&
+    end.character - start.character === "instance".length
+  )
 }
 
 function contains(range: Range, p: Position) {
@@ -152,9 +176,10 @@ export function align(commands: Command[], rows: Row[]) {
         issues.push(`unclassified: ${index}/${c.name}`)
         return []
       }
-      const syntax = cmd.items.find(
+      const owners = cmd.items.filter(
         (item) => c.selection && contains(item, c.selection.start) && isDeclarationItem(item),
       )
+      const [syntax] = owners
       const candidates = inside.filter((i) => {
         const row = rows[i]
         if (!c.selection) return false
@@ -165,10 +190,9 @@ export function align(commands: Command[], rows: Row[]) {
         return (
           c.instance &&
           row.kind === "instance" &&
-          syntax?.kind === "Lean.Parser.Command.instance" &&
-          compare(start, syntax.start) === 0 &&
-          end.line === start.line &&
-          end.character - start.character === "instance".length &&
+          owners.length === 1 &&
+          selectsInstanceKeyword(syntax, c.selection) &&
+          (!cmd.identifier || isDeepStrictEqual(c.selection, cmd.identifier)) &&
           compare(end, row.position) <= 0 &&
           contains(syntax, row.position)
         )

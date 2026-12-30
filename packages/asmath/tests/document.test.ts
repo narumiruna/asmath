@@ -116,6 +116,38 @@ instance : Witness where
   assert.equal(await doc.paper(v, 4), undefined)
 })
 
+test("a quantified local instance needs a proposition, not a type or predicate", async (t) => {
+  const ready = Promise.withResolvers<DocumentState>()
+  const doc = createDocument(process.cwd(), (state) => {
+    if (state.status !== "checking") ready.resolve(state)
+  })
+  t.after(() => doc.close())
+  const source = {
+    name: "Quantified",
+    code: `import Init
+local instance : ∀ n : Nat, Nonempty (Fin (n + 1)) := fun _ => ⟨0⟩
+local instance : ∀ n : Nat, Inhabited (Fin (n + 1)) := fun _ => ⟨0⟩
+example : ∀ _ : Nat, Prop := fun n => n = n`,
+  }
+  doc.show(source, true)
+  const v = doc.state.version
+  assert.equal((await doc.entry(v, 0))?.hasProof, false)
+  const state = await ready.promise
+  assert.equal(state.status, "checked", state.error)
+  assert.deepEqual(state.diagnostics, [])
+  assert.equal((await doc.entry(v, 0))?.hasProof, true)
+  const paper = await doc.paper(v, 0)
+  assert.deepEqual(paper?.blocks, [])
+  assert.match(paper?.reason ?? "", /not yet supported/)
+  for (const i of [1, 2]) {
+    assert.equal((await doc.entry(v, i))?.hasProof, false)
+    assert.equal(await doc.paper(v, i), undefined)
+  }
+  doc.show({ ...source, code: source.code.replace("Nonempty", "Inhabited") })
+  assert.equal(await doc.entry(v, 0), undefined)
+  assert.equal(await doc.paper(v, 0), undefined)
+})
+
 test("unavailable Lean keeps the current statement and never supplies a proof", async (t) => {
   const failure = Promise.withResolvers<DocumentState>()
   const doc = createDocument(join(import.meta.filename, "missing"), (state) => {

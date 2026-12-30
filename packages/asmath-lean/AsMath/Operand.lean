@@ -3,6 +3,10 @@ import AsMath.IR
 open Lean Meta
 namespace AsMath
 
+-- Missing imports are normal when checking only part of Mathlib.
+def importedFrom (env : Environment) (decl origin : Name) : Bool :=
+  (env.getModuleIdxFor? decl).any fun i => env.allImportedModuleNames[i.toNat]! == origin
+
 def binderName? (v : Expr) : MetaM (Option String) := do
   let some n := (← getLCtx).getRoundtrippingUserName? v.fvarId! | return none
   let name := n.toString

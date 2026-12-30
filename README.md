@@ -138,18 +138,49 @@ workspace. It reads trusted Lean source from stdin and returns JSON for named th
 conclusions and selected proof steps. TypeScript renders the supported cases.
 Only `asmath --lean` uses this extractor in the CLI. Live previews do not use it.
 
+### Offline file options
+
+Use only trusted files in prepared projects. After authorization and path
+checks, `asmath --lean`, the replay inventory and the Lean pilot look up
+settings in the Lake project that owns the file, including for dependencies. With
+`ABSOLUTE` set to the full source path, the lookup is:
+
+```sh
+lake --no-build --no-cache setup-file "$ABSOLUTE" '{"imports":[],"isModule":false}'
+```
+
+The empty header is only for the lookup. Both Lean frontends (inventory and
+extractor) use the file's **server options**, not all build flags. They read
+the actual imports and scoped options from the supplied source. A failed
+lookup, malformed settings or a request for plugins or dynamic libraries stops
+the check. Standalone files and pathless stdin skip the lookup. **This is not
+a sandbox:** Lake can run project configuration and fetch missing dependencies.
+Offline checks reject requests for `meta.restrict`. The inventory also runs
+on Lean 4.37.1 and cannot enforce this restriction across both versions.
+
+### Run the extractor tests
+
 From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
 Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,
 `Mathlib.Order.Disjoint`, `Mathlib.Order.MinMax`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
 `Mathlib.Algebra.Order.Ring.Nat`, `Mathlib.Tactic.GCongr`,
-`Mathlib.Basic.Real.Basic` and `Mathlib.Topology.Order.LocalExtr` in that checkout first.
+`Mathlib.Basic.Real.Basic`, `Mathlib.Topology.Order.LocalExtr` and
+`Mathlib.Analysis.SpecialFunctions.Pow.Real` in that checkout first.
 Replace the checkout path as needed:
 
 ```sh
+export LEAN_NUM_THREADS=2
 asmath_root="$PWD"
 (cd packages/asmath-lean && lake build)
+(cd packages/asmath/tests && node --test --test-concurrency=1 \
+  inventory.test.ts lean-pilot.test.ts replay.test.ts)
 (cd ~/src/mathlib4 && node --test --test-concurrency=1 "$asmath_root"/packages/asmath/tests/ir*.test.ts)
 ```
+
+The first test command checks inventory, alignment and replay. The second
+includes `ir-options.test.ts` (both frontends), `ir-extremum-laws.test.ts`
+(the MinMax article and edited examples) and `ir-error-real.test.ts`
+(real bounds in a Mathlib fixture, not the Optimlib file).
 
 The integration tests print [sample conclusions](packages/asmath-lean/Tests/Order.lean)
 and [proof explanations](packages/asmath-lean/Tests/Proof.lean). They skip outside
@@ -217,8 +248,10 @@ node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.l
 The pilot requires the inventory and the extractor to resolve the same module.
 It pairs explicit `theorem`, `lemma` and theorem-valued `instance` declarations
 with extractor results by source blob, command, full name and UTF-16 selection.
-The selection must match the parsed name (or the `instance` keyword for an
-anonymous instance), even inside `open … in` or `set_option … in`.
+The selection must match the parsed name, even inside `open … in` or
+`set_option … in`. For an anonymous instance, the inventory uses the parsed
+`instance` keyword, not a preceding attribute or modifier such as `local` or
+`scoped`.
 Two theorems cannot claim the same identifier. Lean identifies the parent
 structure of each projection so the pilot can list projections separately.
 If a projection matches `theorem` or `lemma` syntax, the pilot reports the
@@ -231,6 +264,8 @@ and selections outside the declaration body. The inventory must confirm that
 each matched theorem or projection is a proof and that its source is complete.
 Missing status flags or flags that contradict a placeholder, guard or unfinished
 declaration are errors. Tool and alignment errors give a nonzero exit status.
+
+#### Minima and maxima in Mathlib
 
 To inspect generated duals, run this example from the AsMath root:
 
@@ -278,17 +313,54 @@ Lean checks both cases of the comparison. For example, if `b ≤ c`, then
 If `c ≤ b`, both equal `max(a, c)`. For `min(a, b) ≤ max(a, b)`, the article
 uses the intermediate element from the proof, which can be either `a` or `b`.
 
-`unsupported` and `null` are translation gaps, not collection failures. In one
-local run with two Lean threads, the Optimlib example took 6.9 seconds including
-the independent inventory. It explained one of ten theorems. The MinMax example
-explains 25 of 60 targets at Mathlib `a75e65f`: two idempotence laws, twelve
-bounds, six monotonicity results, four distributive laws and the comparison
-of the two extrema. Neither test changes live previews.
+At Mathlib `a75e65f`, the MinMax article gives **35 statements with proofs
+out of 60 targets** and lists 25 untranslated theorems. The
+[ten new laws](packages/asmath-lean/Tests/ExtremumLaws.lean) come in pairs:
 
-The underlying `extractFile(input, file, project, expectedModule?)` uses the
-project's module identity but elaborates the supplied text, including unsaved
-edits. The optional fourth argument checks the returned module against the
-expected name. The file response (schema 2) includes the file and input
+- `min_cases` and `max_cases` put equality in the first case. Lean independently
+  checks an alternative proof, not a reconstruction of the source automation.
+- `min_right_comm` and `max_right_comm` regroup three inputs, swap the last
+  two, then undo the regrouping.
+- `Monotone.map_min` and `Monotone.map_max` preserve minima and maxima.
+  The two `MonotoneOn` laws require both inputs to lie in the given set.
+  The two `Antitone` laws reverse the order, exchanging minima and maxima.
+  The corresponding `AntitoneOn` laws remain untranslated.
+
+#### Real error bounds in Optimlib
+
+To inspect the [two conditional bounds](packages/asmath-lean/Tests/ErrorBounds.lean)
+in Optimlib `8f7764c`, build the file's imports first, then run:
+
+```sh
+node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Analysis/Convergence.lean
+```
+
+Both conclude `r ≤ ε` for real numbers with `ε > 0` and a natural number `k`:
+
+- `le_epsilon_of_le_div` assumes `k > 0`, `r ≤ C / k` and `C / ε ≤ k`.
+  Multiplying by positive `ε` and dividing by positive `k` gives `C / k ≤ ε`.
+  No sign assumption on `C` is needed.
+- `le_epsilon_of_le_geometric` assumes `0 < q < 1`, `C > 0`, `r ≤ q^k · C`
+  and `ln(ε / C) / ln(q) ≤ k`. Multiplying by the negative natural logarithm
+  `ln(q)` reverses the inequality, giving `q^k ≤ ε / C` after exponentiation.
+  Here `k` can be zero.
+
+These are two statements with proofs, not a translation of the whole file.
+In one local run, the two `--lean` commands ran in parallel and took 1.5 s
+for MinMax and 1.7 s for Convergence (Node.js 26.15.1, two Lean threads per
+process, imports already built). The pilot also runs a separate inventory.
+
+#### Partial results and file checks
+
+Changed hypotheses can leave a theorem unsupported. A different or incomplete
+proof can leave only the statement. In the pilot, `unsupported` and `null`
+mark translation gaps, not collection failures.
+
+The underlying `extractFile(input, file, project, expectedModule?, setup?)`
+uses the project's module identity but elaborates the supplied text, including
+unsaved edits. The pilot passes the inventory's module name for comparison
+and shares one [options lookup](#offline-file-options) between the frontends.
+The file response (schema 2) includes the file and input
 identifier. Each row has an `incomplete` flag. A local definition that depends
 on `sorry` sets this flag on theorems that use it. The extractor can retain
 their conclusions, but the pilot reports an issue instead of counting them as
@@ -312,12 +384,11 @@ asmath_root="$PWD"
 The server runs with read-only project files and no network. The test changes
 in-memory text, not the files on disk. It checks that changing only the proof
 changes the explanation, rejects stale or incomplete evidence, and records
-30 warm edits. For idempotence, bounds, monotonicity and distribution, it
-checks a generated minimum law, changes the proof so only the statement
-remains, then restores the original explanation. It also checks that the
-comparison proof follows a change of intermediate element. It closes the
-server before running the offline comparisons. The JSON timings end at the
-rendered strings, not at a visible UI update.
+30 warm edits. For extrema and the two real error bounds, the test changes
+the proof so only the statement remains, then restores the explanation.
+It also checks generated duals and a change of intermediate element in a
+comparison. It closes the server before running the offline comparisons.
+The JSON timings end at the rendered strings, not at a visible UI update.
 
 ## Replay trusted Lean sources
 
@@ -351,6 +422,11 @@ Each result file records a source path, Lean commands and constants, article row
 To compare the historical 221-file survey with newer Git revisions, use `node packages/asmath/tools/reconcile.ts ASSETS OPTIMLIB OPTIMLIB_SHA MATHLIB MATHLIB_SHA`. Supply the original `final0.jsonl`, `final1.jsonl`, `unsupported.json` and `summary.json` in `ASSETS`, the two repository roots and full commit IDs. Both repositories must contain the historical Git objects. The JSON output records candidate matches, not verified fixes. To compare two full replay manifests for one library, import `compareVersions` from `packages/asmath/tools/reconcile.ts` and pass the older manifest first. It compares Git revisions, the toolchain, Lake manifest digest and available Lean and Node.js versions. It lists new and deleted files, changes at the same path, and moves of unique, unchanged blobs. It does not compare build metadata, search paths or local AsMath file digests. It does not carry translation results across revisions.
 
 ## Paper rules
+
+For a local instance with a quantified result, Paper checks whether the whole
+result is a proposition. If Lean returns an unresolved sort, Paper checks the
+type at the start of the same expression and document version. Recognizing a
+proof obligation does not mean the proof can be explained.
 
 Edit [paper.json](packages/asmath/src/paper.json) to change a fixed sentence or add a rule that uses an existing match. For example, this excerpt describes a closing tactic and a theorem used by `exact`:
 

@@ -1,9 +1,15 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { fileOptions } from "../src/file-options.ts"
 import { extractFile, renderConclusion, renderProof } from "../src/ir.ts"
 import { modifiedModules, pin, source, verify } from "./corpus.ts"
-import { type Inventory, inventory, isDeclarationItem } from "./inventory.ts"
+import {
+  type Inventory,
+  inventory,
+  isDeclarationItem,
+  selectsInstanceKeyword,
+} from "./inventory.ts"
 
 type Rows = ReturnType<typeof extractFile>["rows"]
 type Command = Inventory["commands"][number]
@@ -51,6 +57,7 @@ function outerDeclaration(cmd: Command, syntax: Command["items"]) {
   const items = syntax.filter((i) => encloses(cmd, i) && encloses(i, identifier))
   if (items.length !== 1) return
   const [item] = items
+  if (item.instanceKeyword !== undefined && !selectsInstanceKeyword(item, identifier)) return
   const structure = item.kind === "Lean.Parser.Command.structure"
   const owners = cmd.declarations.filter((c) => {
     if (
@@ -239,7 +246,8 @@ function pilot(root: string, paths: string[]) {
     let commands: Command[] = []
     let stage = "inventory"
     try {
-      const independent = inventory(code, path, manifest.project)
+      const setup = fileOptions(path, manifest.project)
+      const independent = inventory(code, path, manifest.project, setup)
       commands = independent.commands
       for (const name of independent.imports ?? []) imports.add(name)
       if (independent.errors.length) throw new Error(independent.errors.join("\n"))
@@ -251,6 +259,7 @@ function pilot(root: string, paths: string[]) {
         path,
         manifest.project,
         expected,
+        setup,
       )
       const start = performance.now()
       const aligned = alignTheorems(commands, rows)
