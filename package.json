@@ -1,5 +1,5 @@
 {
-  "name": "asmath-root",
+  "name": "lean-prose-root",
   "private": true,
   "workspaces": [
     "packages/*"

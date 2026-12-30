@@ -2,12 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run AsMath",
+      "name": "Run Prose",
       "type": "extensionHost",
       "request": "launch",
-      "args": ["--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-asmath"],
-      "outFiles": ["${workspaceFolder}/packages/vscode-asmath/dist/**/*.cjs"],
-      "preLaunchTask": "Build AsMath"
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-lean-prose"],
+      "outFiles": ["${workspaceFolder}/packages/vscode-lean-prose/dist/**/*.cjs"],
+      "preLaunchTask": "Build Prose"
     }
   ]
 }

@@ -1,21 +1,29 @@
-# AsMath
+# Prose
 
 **Write Lean. Read mathematics.** Read Lean statements and proofs in a terminal, in VS Code or in a local browser without model calls.
 
-- [`asmath`](packages/asmath) reads Lean source, queries the Lean language server, renders mathematical articles, and serves the preview. It does not require Pi.
-- [`asmath-cli`](packages/asmath-cli/README.md) provides the `asmath Example.lean` command. It prints the article as Markdown and exits.
-- [`vscode-asmath`](packages/vscode-asmath) shows a live preview beside the Lean editor. Open a `.lean` file in a trusted workspace and run **AsMath: Open Preview to the Side**. See the [VS Code guide](packages/vscode-asmath/README.md) for setup.
-- [`pi-asmath`](packages/pi-asmath) connects the preview to Pi commands, messages, and edits. See the [Pi guide](packages/pi-asmath/README.md) for setup and commands.
+- [`@narumitw/prose`](packages/prose) reads Lean source, queries the Lean language server, renders mathematical articles, and serves the preview. It does not require Pi.
+- [`lean-prose`](packages/prose-cli/README.md) provides the `prose Example.lean` command. It prints the article as Markdown and exits.
+- [`vscode-lean-prose`](packages/vscode-lean-prose) shows a live preview beside the Lean editor. Open a `.lean` file in a trusted workspace and run **Prose: Open Preview to the Side**. See the [VS Code guide](packages/vscode-lean-prose/README.md) for setup.
+- [`pi-lean-prose`](packages/pi-lean-prose) connects the preview to Pi commands, messages, and edits. See the [Pi guide](packages/pi-lean-prose/README.md) for setup and commands.
 
 To build and install the VS Code extension from source, run `just vscode` at the repository root. You need Node.js 26, npm, [just](https://just.systems/) and the VS Code `code` command on your `PATH`.
 
-Before using Pi or the standalone browser preview, run `npm ci` at the repository root. In a trusted Pi session here, run `/reload` and then `/asmath`.
+Before using Pi or the standalone browser preview, run `npm ci` at the repository root. In a trusted Pi session here, run `/reload` and then `/prose`.
+
+## Migrating from AsMath
+
+Run `npm ci` again. Replace `asmath` imports with `@narumitw/prose`, keeping any subpath. Use `prose` instead of `asmath`, and `/prose` instead of `/asmath` in Pi. Links to the old CLI directory will no longer work. Check `command -v prose` before linking the new CLI: the unrelated npm package `prose` also installs that command.
+
+The VS Code extension ID changes from `narumiruna.vscode-asmath` to `narumiruna.vscode-lean-prose`. Disable the old extension before installing the new VSIX. Update keybindings to `leanProse.openPreviewToSide`. The native experiment now builds `prose-order` in `packages/prose-lean`.
+
+## Standalone browser preview
 
 To use the preview without Pi, run this example from the repository root with Node.js 22.19 or later:
 
 ```sh
 node --input-type=module <<'NODE'
-import { createPreview } from "asmath"
+import { createPreview } from "@narumitw/prose"
 
 const preview = createPreview(process.cwd())
 preview.update({ name: "Example", code: "example : 1 = 1 := by rfl" })
@@ -27,31 +35,31 @@ Open the printed URL and keep it private. Press Ctrl+C to stop the example. Only
 
 `open(path)` watches a project file and checks it on open and save. `open()` follows the latest snippet from `update(source)` or `updateFile(path)` without checking it. Call `check()` to check the current source once and `close()` to stop the server and watcher.
 
-For an editor integration without HTTP, import `createDocument` from `asmath/document`. Call `createDocument(cwd, onState)` and pass a trusted buffer to `show({ name, path, code }, true)`. `show` takes a snapshot of the buffer. Call it again after each edit. The callback receives a version and declaration labels. Query `entry(version, index)` for a statement. Once the status is `checked`, query `paper(version, index)` or `goals(version, index, step)`. Indices start at zero. Ignore results from superseded versions. Call `close()` when you finish.
+For an editor integration without HTTP, import `createDocument` from `@narumitw/prose/document`. Call `createDocument(cwd, onState)` and pass a trusted buffer to `show({ name, path, code }, true)`. `show` takes a snapshot of the buffer. Call it again after each edit. The callback receives a version and declaration labels. Query `entry(version, index)` for a statement. Once the status is `checked`, query `paper(version, index)` or `goals(version, index, step)`. Indices start at zero. Ignore results from superseded versions. Call `close()` when you finish.
 
 ## Print a mathematical article
 
-With Node.js 22.19 or later and Lean 4 on your `PATH`, run `npm ci` and `npm link --workspace asmath-cli` from the repository root. Then run either command in a trusted Lean project with its imports built:
+With Node.js 22.19 or later and Lean 4 on your `PATH`, run `npm ci` and `npm link --workspace lean-prose` from the repository root. Then run either command in a trusted Lean project with its imports built:
 
 ```sh
-asmath Example.lean
-asmath Example.lean > Example.md
+prose Example.lean
+prose Example.lean > Example.md
 ```
 
-Lean can execute code. Only check files and projects you trust. The [CLI guide](packages/asmath-cli/README.md) describes the output and exit codes. In Node.js, import `fileToMarkdown` from `asmath/markdown` and call `await fileToMarkdown("Example.lean")` to get the same text without starting a browser or file watcher.
+Lean can execute code. Only check files and projects you trust. The [CLI guide](packages/prose-cli/README.md) describes the output and exit codes. In Node.js, import `fileToMarkdown` from `@narumitw/prose/markdown` and call `await fileToMarkdown("Example.lean")` to get the same text without starting a browser or file watcher.
 
 ### Translate theorems with Lean
 
-Use `asmath --lean <file.lean>` for English with Unicode symbols instead of the default Paper article with LaTeX. This mode needs `lake` on your `PATH` and the Lean version in [lean-toolchain](packages/asmath-lean/lean-toolchain) (`v4.38.0-rc2`). Use a trusted project with its imports built under that version.
+Use `prose --lean <file.lean>` for English with Unicode symbols instead of the default Paper article with LaTeX. This mode needs `lake` on your `PATH` and the Lean version in [lean-toolchain](packages/prose-lean/lean-toolchain) (`v4.38.0-rc2`). Use a trusted project with its imports built under that version.
 
-After `npm ci`, run this example from the AsMath root without linking the CLI:
+After `npm ci`, run this example from the Prose root without linking the CLI:
 
 ```sh
-(cd packages/asmath-lean && lake build)
-node packages/asmath-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinMax.lean > MinMax.md
+(cd packages/prose-lean && lake build)
+node packages/prose-cli/src/index.ts --lean /path/to/mathlib4/Mathlib/Order/MinMax.lean > MinMax.md
 ```
 
-In Node.js, import `leanFileToMarkdown` from `asmath/markdown` and call `await leanFileToMarkdown("Example.lean")`. Only theorems with source locations are included. **Conclusion only** may omit hypotheses. See the [CLI guide](packages/asmath-cli/README.md#translate-theorems-with-lean) for limits and standalone files.
+In Node.js, import `leanFileToMarkdown` from `@narumitw/prose/markdown` and call `await leanFileToMarkdown("Example.lean")`. Only theorems with source locations are included. **Conclusion only** may omit hypotheses. See the [CLI guide](packages/prose-cli/README.md#translate-theorems-with-lean) for limits and standalone files.
 
 ## Reading a mathematical article
 
@@ -69,7 +77,7 @@ Paper keeps `Disjoint` and `Codisjoint` as predicates if it cannot tell whether 
 
 Paper distinguishes a space character in `f' ' ' s` from the set image in `f' '' s`. A custom `''` or `↓∩` can leave a gap instead of an incorrect image or subtype preimage.
 
-For example, [Minimizers.lean](packages/asmath/tests/fixtures/Minimizers.lean) defines the set of feasible points where a function attains its minimum. The theorem says that two such points attain the **same value**, not that they are the same point. The proof compares the values in each direction. The final example uses the nonnegativity of a real square to show that zero minimizes the square function on the real line. To try the file, open a copy in a trusted project with its Mathlib imports built.
+For example, [Minimizers.lean](packages/prose/tests/fixtures/Minimizers.lean) defines the set of feasible points where a function attains its minimum. The theorem says that two such points attain the **same value**, not that they are the same point. The proof compares the values in each direction. The final example uses the nonnegativity of a real square to show that zero minimizes the square function on the real line. To try the file, open a copy in a trusted project with its Mathlib imports built.
 
 Statements do not wait for Lean. After a check, the preview uses the goals, types and selected name information for **that revision** to explain supported arguments. A gap marks an unsupported step, not a Lean error. A failed check, missing trace or incomplete argument does not earn a completion mark. The preview is a rule-based reading aid, not a check of the English translation. Custom syntax, implicit parameters, imported aliases, some record fields and nested tactics can fall back to formulas, source text or a gap. Use **Proof Steps** or **Lean source** where available to see the original context.
 
@@ -106,19 +114,19 @@ Run commands from the repository root. npm workspaces share a single `package-lo
 `npm test` runs all workspace tests. To test one workspace:
 
 ```sh
-npm test --workspace asmath
-npm test --workspace asmath-cli
-npm test --workspace pi-asmath
-npm test --workspace vscode-asmath
+npm test --workspace @narumitw/prose
+npm test --workspace lean-prose
+npm test --workspace pi-lean-prose
+npm test --workspace vscode-lean-prose
 ```
 
-The external tests look for Optimlib and its Mathlib dependency in the working directory. From the AsMath root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep`, `Optimlib.Problem.Robust` and `OptimlibTest.PreimageTangent`. Optimlib `a86ad69` defines `supportFunction_le_coe_iff` in `Optimlib.Convex.SupportFunction`. The tests use that module when present and `Optimlib.Problem.Robust` on earlier checkouts. Replace the checkout path if needed:
+The external tests look for Optimlib and its Mathlib dependency in the working directory. From the Prose root, run them against a trusted checkout after building the imports of the tested files. These include `Optimlib.Cone.SecondOrder.Complementarity`, `Optimlib.Problem.Existence`, `Optimlib.Analysis.Descent`, `Optimlib.Algorithm.BranchAndBound`, `Optimlib.Analysis.RightExpansion`, `Optimlib.Algorithm.InteriorPoint.ShortStep`, `Optimlib.Problem.Robust` and `OptimlibTest.PreimageTangent`. Optimlib `a86ad69` defines `supportFunction_le_coe_iff` in `Optimlib.Convex.SupportFunction`. The tests use that module when present and `Optimlib.Problem.Robust` on earlier checkouts. Replace the checkout path if needed:
 
 ```sh
-asmath_root="$PWD"
+prose_root="$PWD"
 (cd ~/src/optimlib && node --test --test-concurrency=1 \
-  "$asmath_root/packages/asmath/tests/paper.test.ts" \
-  "$asmath_root/packages/asmath/tests/article.test.ts")
+  "$prose_root/packages/prose/tests/paper.test.ts" \
+  "$prose_root/packages/prose/tests/article.test.ts")
 ```
 
 Check the test output for skips. These tests cover the article above, selected order and optimization results, structural induction, dotted applications, second-order cone self-duality and projection. Ordinary workspace tests do not require these checkouts.
@@ -133,15 +141,15 @@ Each package extends [`tsconfig.base.json`](tsconfig.base.json).
 
 ## Try the Lean order experiment
 
-[`packages/asmath-lean`](packages/asmath-lean) is a standalone Lake project, not an npm
+[`packages/prose-lean`](packages/prose-lean) is a standalone Lake project, not an npm
 workspace. It reads trusted Lean source from stdin and returns JSON for named theorem
 conclusions and selected proof steps. TypeScript renders the supported cases.
-Only `asmath --lean` uses this extractor in the CLI. Live previews do not use it.
+Only `prose --lean` uses this extractor in the CLI. Live previews do not use it.
 
 ### Offline file options
 
 Use only trusted files in prepared projects. After authorization and path
-checks, `asmath --lean`, the replay inventory and the Lean pilot look up
+checks, `prose --lean`, the replay inventory and the Lean pilot look up
 settings in the Lake project that owns the file, including for dependencies. With
 `ABSOLUTE` set to the full source path, the lookup is:
 
@@ -160,7 +168,7 @@ on Lean 4.37.1 and cannot enforce this restriction across both versions.
 
 ### Run the extractor tests
 
-From the AsMath root, use Node.js 26 and a trusted Mathlib checkout with the same
+From the Prose root, use Node.js 26 and a trusted Mathlib checkout with the same
 Lean toolchain as the experiment. Build `Mathlib.Order.Bounds.Defs`,
 `Mathlib.Order.Disjoint`, `Mathlib.Order.MinMax`, `Mathlib.Data.Nat.Basic`, `Mathlib.Order.Basic`,
 `Mathlib.Algebra.Order.Ring.Nat`, `Mathlib.Tactic.GCongr`,
@@ -170,11 +178,11 @@ Replace the checkout path as needed:
 
 ```sh
 export LEAN_NUM_THREADS=2
-asmath_root="$PWD"
-(cd packages/asmath-lean && lake build)
-(cd packages/asmath/tests && node --test --test-concurrency=1 \
+prose_root="$PWD"
+(cd packages/prose-lean && lake build)
+(cd packages/prose/tests && node --test --test-concurrency=1 \
   inventory.test.ts lean-pilot.test.ts replay.test.ts)
-(cd ~/src/mathlib4 && node --test --test-concurrency=1 "$asmath_root"/packages/asmath/tests/ir*.test.ts)
+(cd ~/src/mathlib4 && node --test --test-concurrency=1 "$prose_root"/packages/prose/tests/ir*.test.ts)
 ```
 
 The first test command checks inventory, alignment and replay. The second
@@ -182,10 +190,10 @@ includes `ir-options.test.ts` (both frontends), `ir-extremum-laws.test.ts`
 (the MinMax article and edited examples) and `ir-error-real.test.ts`
 (real bounds in a Mathlib fixture, not the Optimlib file).
 
-The integration tests print [sample conclusions](packages/asmath-lean/Tests/Order.lean)
-and [proof explanations](packages/asmath-lean/Tests/Proof.lean). They skip outside
+The integration tests print [sample conclusions](packages/prose-lean/Tests/Order.lean)
+and [proof explanations](packages/prose-lean/Tests/Proof.lean). They skip outside
 a Mathlib checkout. For inequalities, Lean inspects the proof term. It reports
-a direct hypothesis or a tree of transitivity and [addition steps](packages/asmath-lean/Tests/Mixed.lean).
+a direct hypothesis or a tree of transitivity and [addition steps](packages/prose-lean/Tests/Mixed.lean).
 For natural numbers, the experiment distinguishes adding a common quantity on
 the left or right from adding two inequalities. It checks the order, addition
 and numeral instances, including on aliases of `Nat`. TypeScript checks that
@@ -193,10 +201,10 @@ each step connects its premises to its conclusion, then explains each intermedia
 inequality before using it. For example, `le_trans (le_trans ab bc) cd` derives
 `a ≤ c` first, while `le_trans ab (le_trans bc cd)` derives `b ≤ d` first.
 
-The [tactic examples](packages/asmath-lean/Tests/Tactics.lean) compare proofs of the
+The [tactic examples](packages/prose-lean/Tests/Tactics.lean) compare proofs of the
 same statement. The experiment uses the resolved lemmas, not the tactic names.
 For example, `gcongr` can prove a common summand unchanged by reflexivity.
-For selected [arithmetic certificates](packages/asmath-lean/Tests/Arithmetic.lean)
+For selected [arithmetic certificates](packages/prose-lean/Tests/Arithmetic.lean)
 from `omega`, the experiment follows the proof of contradiction to the inequalities
 it uses. Lean and TypeScript independently check the weighted sums and integer
 rounding steps. A contradiction requires all variables to cancel and a strictly
@@ -205,7 +213,7 @@ the tactic script. A certificate can use a proved inequality or establish a
 premise of a later step. In either case the explanation gives the intermediate
 result before using it.
 
-The experiment expands local `have` bindings and [theorem references](packages/asmath-lean/Tests/References.lean)
+The experiment expands local `have` bindings and [theorem references](packages/prose-lean/Tests/References.lean)
 when Lean supplies a proof body. It substitutes the actual arguments and keeps
 the name of each expanded theorem. In a Lean `module`, a regular import can hide
 the proof body. The tests compare this case with `import all` of the defining
@@ -229,7 +237,7 @@ that argument. An unrelated draft does not block a complete proof.
 
 ### Compare a file with Lean's declaration inventory
 
-For [real-valued minimizers](packages/asmath-lean/Tests/Minimum.lean), the extractor
+For [real-valued minimizers](packages/prose-lean/Tests/Minimum.lean), the extractor
 can now explain **why the values are equal**, not that the points are equal.
 Lean checks that the two hypotheses describe minimizers over the same set. It
 checks each use of minimality against the other point's membership and traces
@@ -237,12 +245,12 @@ both inequalities into antisymmetry. A proof that uses an equality hypothesis
 instead gets a different explanation. An unrecognized proof can still yield a
 statement. This experiment does not cover arbitrary optimization problems.
 
-After the build above, run this diagnostic from the AsMath root. Use a trusted
+After the build above, run this diagnostic from the Prose root. Use a trusted
 Optimlib checkout with its imports built. The example was tested at Optimlib
 `a86ad69` with Mathlib `a75e65f` and Lean `4.38.0-rc2`:
 
 ```sh
-node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.lean
+node packages/prose/tools/lean-pilot.ts ~/src/optimlib Optimlib/Problem/Basic.lean
 ```
 
 The pilot requires the inventory and the extractor to resolve the same module.
@@ -267,10 +275,10 @@ declaration are errors. Tool and alignment errors give a nonzero exit status.
 
 #### Minima and maxima in Mathlib
 
-To inspect generated duals, run this example from the AsMath root:
+To inspect generated duals, run this example from the Prose root:
 
 ```sh
-node packages/asmath/tools/lean-pilot.ts ~/src/mathlib4 Mathlib/Order/MinMax.lean
+node packages/prose/tools/lean-pilot.ts ~/src/mathlib4 Mathlib/Order/MinMax.lean
 ```
 
 For `@[to_dual]`, the inventory checks Lean's binder at the attribute and
@@ -281,33 +289,33 @@ At Mathlib `a75e65f`, this file has 31 source declarations, 29 generated duals
 and eight internal proofs. The extractor can process modules that do not import
 `Real`; it does not apply the minimizer rule there.
 
-For these [two order laws](packages/asmath-lean/Tests/Idempotence.lean), Lean
+For these [two order laws](packages/prose-lean/Tests/Idempotence.lean), Lean
 checks that the operation comes from the given linear order. It finds
 `max_self` in the first proof and `min_self` in the generated proof. It checks
 `max_def` and `min_def` separately to explain why both laws hold: each operation
 selects one of two arguments, and both arguments are the same element. A
 different proof of the same law can yield a statement without an explanation.
 
-For [bounds on a maximum or minimum](packages/asmath-lean/Tests/Bounds.lean),
+For [bounds on a maximum or minimum](packages/prose-lean/Tests/Bounds.lean),
 the experiment keeps the hypothesis and follows the actual argument used.
 For example, if `c ≤ min(a, b)`, then `c ≤ a` because
 `c ≤ min(a, b) ≤ a`. Lean checks the operation, order and both steps of the
 chain, even when the generated proof uses transitivity in reverse order.
 
-[Bounds on one argument](packages/asmath-lean/Tests/Extremum.lean) can also
+[Bounds on one argument](packages/prose-lean/Tests/Extremum.lean) can also
 give a bound on the extremum. From `a < b` we get `a < b ≤ max(b, c)`, not
 `a < b < max(b, c)`. For a non-strict bound proved by an imported lattice
 theorem, Lean independently checks the intermediate comparison. The
 explanation does not rely on access to the imported theorem's proof.
 
-For [monotonicity](packages/asmath-lean/Tests/Monotonicity.lean), Lean checks
+For [monotonicity](packages/prose-lean/Tests/Monotonicity.lean), Lean checks
 which arguments change and which stay fixed. For example, if `a ≤ b`, then
 `c ≤ max(c, b)` and `a ≤ b ≤ max(c, b)`. These two bounds give
 `max(c, a) ≤ max(c, b)`. For minima, the proof uses a common lower bound.
 Lean checks these bounds separately from the cited lattice theorem. A different
 proof of the same statement can still leave a proof gap.
 
-For the [distributive laws](packages/asmath-lean/Tests/OrderLaws.lean),
+For the [distributive laws](packages/prose-lean/Tests/OrderLaws.lean),
 Lean checks both cases of the comparison. For example, if `b ≤ c`, then
 `max(a, min(b, c))` and `min(max(a, b), max(a, c))` both equal `max(a, b)`.
 If `c ≤ b`, both equal `max(a, c)`. For `min(a, b) ≤ max(a, b)`, the article
@@ -315,7 +323,7 @@ uses the intermediate element from the proof, which can be either `a` or `b`.
 
 At Mathlib `a75e65f`, the MinMax article gives **35 statements with proofs
 out of 60 targets** and lists 25 untranslated theorems. The
-[ten new laws](packages/asmath-lean/Tests/ExtremumLaws.lean) come in pairs:
+[ten new laws](packages/prose-lean/Tests/ExtremumLaws.lean) come in pairs:
 
 - `min_cases` and `max_cases` put equality in the first case. Lean independently
   checks an alternative proof, not a reconstruction of the source automation.
@@ -329,11 +337,11 @@ out of 60 targets** and lists 25 untranslated theorems. The
 
 #### Real error bounds in Optimlib
 
-To inspect the [two conditional bounds](packages/asmath-lean/Tests/ErrorBounds.lean)
+To inspect the [two conditional bounds](packages/prose-lean/Tests/ErrorBounds.lean)
 in Optimlib `8f7764c`, build the file's imports first, then run:
 
 ```sh
-node packages/asmath/tools/lean-pilot.ts ~/src/optimlib Optimlib/Analysis/Convergence.lean
+node packages/prose/tools/lean-pilot.ts ~/src/optimlib Optimlib/Analysis/Convergence.lean
 ```
 
 Both conclude `r ≤ ε` for real numbers with `ε > 0` and a natural number `k`:
@@ -366,7 +374,7 @@ identifier. Each row has an `incomplete` flag. A local definition that depends
 on `sorry` sets this flag on theorems that use it. The extractor can retain
 their conclusions, but the pilot reports an issue instead of counting them as
 checked. A complete theorem with an unsupported proof has `incomplete: false`.
-Without arguments, `asmath-order` still reads stdin as `Input.lean` and prints a
+Without arguments, `prose-order` still reads stdin as `Input.lean` and prints a
 JSON array.
 
 ### Compare unsaved proofs with the offline extractor
@@ -377,9 +385,9 @@ Bubblewrap (`bwrap`), Elan, Lean `4.38.0-rc2`, and the built Mathlib checkout
 above. It does not install the plugin or enable it in any preview.
 
 ```sh
-asmath_root="$PWD"
-(cd packages/asmath-lean && lake build asmath-order AsMath:shared)
-(cd ~/src/mathlib4 && LEAN_NUM_THREADS=2 node "$asmath_root/packages/asmath-lean/Tests/Server.mts" --trusted)
+prose_root="$PWD"
+(cd packages/prose-lean && lake build prose-order Prose:shared)
+(cd ~/src/mathlib4 && LEAN_NUM_THREADS=2 node "$prose_root/packages/prose-lean/Tests/Server.mts" --trusted)
 ```
 
 The server runs with read-only project files and no network. The test changes
@@ -398,10 +406,10 @@ the rendered strings, not at a visible UI update.
 
 Use Node.js 26 and a trusted Lake project with its imports built under the default `.lake/build/lib/lean` path. Lean can execute project code. The offline tool compares Lean command ranges and environment changes with the document API and shared card renderer. It does not run during editing. Tests use selected files from Optimlib `a86ad69` and Mathlib `a75e65f` with Lean `4.38.0-rc2`. These are **sample results**, not full-library support.
 
-Run from the AsMath root. Choose a new output directory for each candidate. Explicit file paths are relative to the source repository and restrict the run to a diagnostic sample. Use `--project` only to sample a dependency of that Lake project.
+Run from the Prose root. Choose a new output directory for each candidate. Explicit file paths are relative to the source repository and restrict the run to a diagnostic sample. Use `--project` only to sample a dependency of that Lake project.
 
 ```sh
-replay=packages/asmath/tools/replay.ts
+replay=packages/prose/tools/replay.ts
 out=$(mktemp -d)
 node "$replay" ~/src/optimlib "$out/basic" Optimlib/Problem/Basic.lean
 node "$replay" ~/src/optimlib/.lake/packages/mathlib "$out/order" \
@@ -419,11 +427,11 @@ for repo in ~/src/optimlib ~/src/mathlib4; do
 done
 ```
 
-Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts, including Lean query failures, stay under `.pending` for retry. An unsupported translation alone does not trigger a retry. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and AsMath runtime files. It also fingerprints the experiment's Lean sources, build configuration, local Lean artifacts and executable when present. Building the extractor invalidates a replay started without it. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
+Use a local filesystem that supports hard links. Repeat the same command to resume a stopped shard or retry tool errors. A result becomes reusable only after input checks. Failed attempts, including Lean query failures, stay under `.pending` for retry. An unsupported translation alone does not trigger a retry. The manifest pins the source blobs, Git revisions, Lake configuration, effective Lean version, search paths, build metadata and Prose runtime files. It also fingerprints the experiment's Lean sources, build configuration, local Lean artifacts and executable when present. Building the extractor invalidates a replay started without it. Build metadata detects changes on the same machine. It does not prove that the initial build matched its sources. Do not reuse results after changing inputs or rebuilding dependencies. A changed input, invalidated run, incomplete merge or corrupt shard prevents a valid comparison.
 
 Each result file records a source path, Lean commands and constants, article rows, and pairing or rendering issues. Within a file, a pairing includes the command index, full Lean name or anonymous example ordinal, source selection, syntax kind and proof status. A link can have a range or kind mismatch. Inspect both the file and row diagnostics. A shard exit status of zero only means collection succeeded. A merged run exits nonzero for detected gaps, unmatched items or tool errors. Generated declarations and compiler helpers can require manual classification. Even a clean report leaves the articles **unreviewed**: neither rendering nor Lean checking establishes the accuracy of the English.
 
-To compare the historical 221-file survey with newer Git revisions, use `node packages/asmath/tools/reconcile.ts ASSETS OPTIMLIB OPTIMLIB_SHA MATHLIB MATHLIB_SHA`. Supply the original `final0.jsonl`, `final1.jsonl`, `unsupported.json` and `summary.json` in `ASSETS`, the two repository roots and full commit IDs. Both repositories must contain the historical Git objects. The JSON output records candidate matches, not verified fixes. To compare two full replay manifests for one library, import `compareVersions` from `packages/asmath/tools/reconcile.ts` and pass the older manifest first. It compares Git revisions, the toolchain, Lake manifest digest and available Lean and Node.js versions. It lists new and deleted files, changes at the same path, and moves of unique, unchanged blobs. It does not compare build metadata, search paths or local AsMath file digests. It does not carry translation results across revisions.
+To compare the historical 221-file survey with newer Git revisions, use `node packages/prose/tools/reconcile.ts ASSETS OPTIMLIB OPTIMLIB_SHA MATHLIB MATHLIB_SHA`. Supply the original `final0.jsonl`, `final1.jsonl`, `unsupported.json` and `summary.json` in `ASSETS`, the two repository roots and full commit IDs. Both repositories must contain the historical Git objects. The JSON output records candidate matches, not verified fixes. To compare two full replay manifests for one library, import `compareVersions` from `packages/prose/tools/reconcile.ts` and pass the older manifest first. It compares Git revisions, the toolchain, Lake manifest digest and available Lean and Node.js versions. It lists new and deleted files, changes at the same path, and moves of unique, unchanged blobs. It does not compare build metadata, search paths or local Prose file digests. It does not carry translation results across revisions.
 
 ## Paper rules
 
@@ -432,7 +440,7 @@ result is a proposition. If Lean returns an unresolved sort, Paper checks the
 type at the start of the same expression and document version. Recognizing a
 proof obligation does not mean the proof can be explained.
 
-Edit [paper.json](packages/asmath/src/paper.json) to change a fixed sentence or add a rule that uses an existing match. For example, this excerpt describes a closing tactic and a theorem used by `exact`:
+Edit [paper.json](packages/prose/src/paper.json) to change a fixed sentence or add a rule that uses an existing match. For example, this excerpt describes a closing tactic and a theorem used by `exact`:
 
 ```json
 {
@@ -443,9 +451,9 @@ Edit [paper.json](packages/asmath/src/paper.json) to change a fixed sentence or 
 
 Use nonempty plain text with at most one `{target}`. The renderer inserts the goal as a separate math fragment. `finish` matches a tactic only when the proof state calls for a conclusion. The `exact` commutativity rules require a matching operation, reversed operands and no local hypothesis of the same name. `order` supplies sentences for validated order arguments.
 
-[declarations.ts](packages/asmath/src/declarations.ts) binds names and represents mathematical statements independently of their English and TeX rendering in [statements.ts](packages/asmath/src/statements.ts). [trace.ts](packages/asmath/src/trace.ts) collects evidence from Lean. Keep premise checks in [inference.ts](packages/asmath/src/inference.ts) and [minima.ts](packages/asmath/src/minima.ts), and combine supported steps in [paper.ts](packages/asmath/src/paper.ts). Do not infer meaning from identical TeX or a theorem's short name alone.
+[declarations.ts](packages/prose/src/declarations.ts) binds names and represents mathematical statements independently of their English and TeX rendering in [statements.ts](packages/prose/src/statements.ts). [trace.ts](packages/prose/src/trace.ts) collects evidence from Lean. Keep premise checks in [inference.ts](packages/prose/src/inference.ts) and [minima.ts](packages/prose/src/minima.ts), and combine supported steps in [paper.ts](packages/prose/src/paper.ts). Do not infer meaning from identical TeX or a theorem's short name alone.
 
-Update the expected prose in [paper.test.ts](packages/asmath/tests/paper.test.ts) and run `node --test packages/asmath/tests/paper.test.ts`. Restart the preview process or rebuild the VS Code extension to load changed rules.
+Update the expected prose in [paper.test.ts](packages/prose/tests/paper.test.ts) and run `node --test packages/prose/tests/paper.test.ts`. Restart the preview process or rebuild the VS Code extension to load changed rules.
 
 ## Automation
 

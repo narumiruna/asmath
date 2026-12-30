@@ -8,7 +8,7 @@
 
 A reader who sees `InRange 0 9 k` must find the definition to learn which argument is the value and whether the endpoints are included. The author knows how to say this: “$k$ lies in the closed interval $[0, 9]$.” Today, adding support for a new concept can require a change to the renderer. Writing an explanation at every use instead makes it easy for those explanations to disagree.
 
-The [current CLI](../../packages/asmath-cli/README.md) is `asmath`. A local prototype recognizes `Read as:` in the same file and prints a separate reading after the definition. The proposed format uses `Prose:` with [Verso inline math](https://verso.lean-lang.org/doc/latest/Verso-Markup/) and integrates the reading into the sentence. The new package and command below are targets, not installation instructions for the current checkout.
+The [CLI](../../packages/prose-cli/README.md) is now `prose`. An earlier local prototype recognized `Read as:` in the same file and printed a separate reading after the definition. The proposed format uses `Prose:` with [Verso inline math](https://verso.lean-lang.org/doc/latest/Verso-Markup/) and integrates the reading into the sentence. Registry installation below is a target, not an instruction for this checkout.
 
 ## Goals and non-goals
 
