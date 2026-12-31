@@ -87,7 +87,9 @@ theorem digit_bound (k : Nat) (h : IsDigit k) : k ≤ 9 := h.2
 
 Paper says “We say that $k$ is a decimal digit if and only if $k$ lies in the closed interval $[0, 9]$.” Change only “is a decimal digit” to “is a base ten digit.” Check the file again. Both the definition and the theorem's assumption change. Remove the second reading and the theorem uses the formula $\text{IsDigit}(k)$ again.
 
-Use one final paragraph on a single line starting with `Prose: `. Extra spaces after the colon are ignored. In plain text, use Verso inline math for:
+Put the reading on a single line in the final paragraph. Start it with `Prose: `. Extra spaces after the colon are ignored. Earlier paragraphs can mention `Prose:` mid-sentence. A second label on the reading line or at the start of an earlier line, even after indentation, disables the reading.
+
+Use Verso inline math for:
 
 - An explicit parameter, such as `` $`k` ``. Include every explicit parameter at least once. You can repeat and reorder them. Leave implicit and instance parameters out.
 - An interval, such as `` $`[lo, hi)` ``. Choose either bracket or parenthesis at each end. Do not escape the brackets.

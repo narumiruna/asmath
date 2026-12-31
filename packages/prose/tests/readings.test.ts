@@ -18,6 +18,19 @@ test("the final paragraph supplies the reading, not the preceding documentation"
   assert.deepEqual(parseReading(`See \`Nat\`.\r\n \t\r\n  ${digit}`, ["k"]), expected)
 })
 
+test("inline mentions in earlier paragraphs are not reading labels", () => {
+  const reading = "Prose: $`k` is a decimal digit."
+  const expected = parseReading(reading, ["k"])
+  assert(expected)
+  for (const newline of ["\n", "\r\n"]) {
+    const doc = ["An introduction to Prose: examples.", "See `Prose:` below.", "", `  ${reading}`]
+    assert.deepEqual(parseReading(doc.join(newline), ["k"]), expected)
+    for (const label of ["  Prose:", "\tProse:invalid", `  ${reading}`]) {
+      assert.equal(parseReading([label, "", ...doc].join(newline), ["k"]), undefined)
+    }
+  }
+})
+
 test("only math slots count, in author order and with repetitions", () => {
   const doc = "Prose: x isn’t “α₁” — $`α₁`, then $`x'` (again: $`α₁`)!"
   assert.deepEqual(parseReading(doc, ["x'", "α₁"]), [

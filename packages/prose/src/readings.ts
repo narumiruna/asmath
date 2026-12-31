@@ -34,7 +34,7 @@ export function parseReading(
   const lines = doc.split(/\r?\n/)
   const line = lines.pop()?.trimStart()
   if (!line?.startsWith("Prose: ") || lines.at(-1)?.trim()) return
-  if (doc.indexOf("Prose:") !== doc.lastIndexOf("Prose:")) return
+  if (lines.some((earlier) => earlier.trimStart().startsWith("Prose:"))) return
 
   const names = new Set(parameters)
   if (!names.size || names.size !== parameters.length) return
@@ -47,7 +47,7 @@ export function parseReading(
   }
 
   const body = line.replace(/^Prose: +/, "")
-  if (/^(?:-|\d+[.)]) /.test(body)) return
+  if (body.includes("Prose:") || /^(?:-|\d+[.)]) /.test(body)) return
 
   const parts: ReadingPart[] = []
   // Captures alternate with plain text. Stray delimiters fail the text check.
