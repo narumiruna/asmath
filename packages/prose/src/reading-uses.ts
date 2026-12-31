@@ -21,12 +21,25 @@ type Application = {
   binders: string[]
   dependencies: Dependency[]
   range: Range
-  target: Range
+  target: Range | string
   args: { name: string; range: Range; nat?: string }[]
   domain?: "Nat" | "Int"
   missing?: { name: string; domain: string }
 }
-export type ReadingFacts = { declarations: Target[]; applications: Application[] }
+export type ImportedTarget = Omit<Target, "selection"> & {
+  module: string
+  package: string
+  toolchain: string
+  artifact: string
+  signature: string
+  definition: string
+}
+export type ReadingFacts = {
+  declarations: Target[]
+  applications: Application[]
+  imports?: ImportedTarget[]
+}
+export type ImportedReading = { target: ImportedTarget; template: ReadingPart[] }
 
 export type Phrase = {
   template: ReadingPart[]
@@ -62,7 +75,12 @@ function argument(text: string, nat?: string): Part[] | undefined {
   }
 }
 
-export function bindReadings(code: string, entries: Declaration[], facts: ReadingFacts) {
+export function bindReadings(
+  code: string,
+  entries: Declaration[],
+  facts: ReadingFacts,
+  imported?: Map<string, ImportedReading>,
+) {
   const readings = new Map<Declaration, Readings>()
   const lines = [0]
   for (const nl of code.matchAll(/\n/g)) lines.push(nl.index + 1)
@@ -122,16 +140,26 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
   }
 
   for (const app of facts.applications) {
-    const source = targets.get(offset(app.target.start))
     const owner = offset(app.owner)
     const d = at.get(owner)
-    if (!source || !d?.end || ambiguous(d)) continue
-    const { target, template } = source
+    if (!d?.end || ambiguous(d)) continue
+    const source =
+      typeof app.target === "string"
+        ? imported?.get(app.target)
+        : targets.get(offset(app.target.start))
+    const target = source?.target
+    const template = source?.template
+    if (
+      typeof app.target !== "string" &&
+      (!target ||
+        !("selection" in target) ||
+        offset(app.target.end) !== offset(target.selection.end) ||
+        offset(app.target.end) >= owner)
+    )
+      continue
     const start = offset(app.range.start)
     const end = offset(app.range.end)
     if (
-      offset(app.target.end) !== offset(target.selection.end) ||
-      offset(app.target.end) >= owner ||
       start < owner ||
       end > offset(d.end) ||
       start >= end ||
@@ -151,14 +179,16 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     if (app.missing) {
       if (
         app.role !== "check" ||
-        !target.predicate ||
+        !target?.predicate ||
         target.parameters.at(-1) !== app.missing.name
       )
         continue
       if (values.has(app.missing.name)) continue
     }
-    const supplied = app.missing ? target.parameters.slice(0, -1) : target.parameters
-    if (supplied.length !== values.size || supplied.some((name) => !values.has(name))) continue
+    if (target) {
+      const supplied = app.missing ? target.parameters.slice(0, -1) : target.parameters
+      if (supplied.length !== values.size || supplied.some((name) => !values.has(name))) continue
+    }
     // A verified named argument is not a default, even when its definition
     // has no reading. Other sites in the statement can still use theirs.
     if (named) {
@@ -166,7 +196,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       sites.push(app)
       namedSites.set(d, sites)
     }
-    if (!template) continue
+    if (!target || !template) continue
     const phrase: Phrase = {
       template,
       predicate: target.predicate,

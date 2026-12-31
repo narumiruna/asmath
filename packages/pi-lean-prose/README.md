@@ -50,7 +50,7 @@ Only the selected file is watched. Saving it updates the preview automatically. 
 
 ## Reading the preview
 
-[Author-defined readings](../../README.md#author-defined-readings) apply after Lean checks the current file or snippet. A `Prose:` docstring never starts a check on its own. Use `/prose check` only for a snippet you trust.
+[Author-defined readings](../../README.md#author-defined-readings) apply after Lean checks the current file or snippet. A `Prose:` docstring never starts a check on its own. Use `/prose check` only for a snippet you trust. Checked files and snippets also use the [bundled Lexicon](../../README.md#imported-readings) for compatible imports. Unchecked snippets do not use it.
 
 **Paper** reads definitions, abbreviations, theorems, lemmas, examples, structures and classes in source order. It shows the objects, assumptions and conclusion of each supported statement. Later cards can use notation from an earlier definition. Statements appear first, even in unchecked snippets. After Lean checks the source, supported proofs appear below their statements. A new edit clears the previous proofs.
 

@@ -39,9 +39,9 @@ function paragraph(strings: TemplateStringsArray, ...values: string[]): Block {
 
 // Use the rendered expression, not the source signature: fields and expanded
 // aliases can introduce binders that never occur in the signature.
-function reserveNames(e: Expr, used: Set<string>) {
+function reserveNames(e: Expr, used: Set<string>, qualified = false) {
   function token(p: Part) {
-    if (typeof p === "string") used.add(p.split(".")[0])
+    if (typeof p === "string") used.add(qualified ? p : p.split(".")[0])
     else p.args.forEach(token)
   }
   switch (e.kind) {
@@ -49,23 +49,23 @@ function reserveNames(e: Expr, used: Set<string>) {
       e.tokens.forEach(token)
       break
     case "singleton":
-      reserveNames(e.element, used)
+      reserveNames(e.element, used, qualified)
       break
     case "ref":
       token(e.binding?.name ?? e.receiver?.name ?? e.name)
       break
     case "apply":
-      reserveNames(e.head, used)
-      for (const arg of e.args) reserveNames(arg, used)
+      reserveNames(e.head, used, qualified)
+      for (const arg of e.args) reserveNames(arg, used, qualified)
       break
     case "binary":
-      reserveNames(e.left, used)
-      reserveNames(e.right, used)
+      reserveNames(e.left, used, qualified)
+      reserveNames(e.right, used, qualified)
       break
     case "binder":
       used.add(e.variable.name)
-      if (e.variable.type) reserveNames(e.variable.type, used)
-      reserveNames(e.body, used)
+      if (e.variable.type) reserveNames(e.variable.type, used, qualified)
+      reserveNames(e.body, used, qualified)
   }
 }
 function argmin(f: string, s: string, x: string) {
@@ -476,7 +476,8 @@ function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
     }
   }
   const types = new Set<string>()
-  for (const b of bindings) if (b.type) reserveNames(b.type, types)
+  // The prefix of Nat.Prime is not a displayed variable named Nat competing with ℕ.
+  for (const b of bindings) if (b.type) reserveNames(b.type, types, true)
   for (const name of types) reserve(name)
   return { names, premises }
 }

@@ -1,14 +1,27 @@
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent"
+import { LeanClient } from "../../prose/src/lean.ts"
+import {
+  assertPrimeReadings,
+  hasLexiconProject,
+  primeExample,
+} from "../../prose/tests/lexicon-external.ts"
 import extension from "../src/index.ts"
 
-// No model, tools, authentication or network access beyond the loopback server.
 async function setup(t: TestContext, input = "") {
-  const cwd = await mkdtemp(join(process.cwd(), ".preview-test-"))
+  const cwd = await mkdtemp(join(tmpdir(), "prose-preview-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
+  const file = join(cwd, "Test.lean")
+  if (input) await writeFile(file, input)
+  return { cwd, file, ...(await openPreview(t, cwd, input ? "Test.lean" : "")) }
+}
+
+// No model, tools, authentication or network access beyond the loopback server.
+async function openPreview(t: TestContext, cwd: string, selection = "") {
   const handlers = new Map()
   let command: (args: string, ctx: ExtensionCommandContext) => Promise<void>
   let url = ""
@@ -38,9 +51,7 @@ async function setup(t: TestContext, input = "") {
     },
     sessionManager: { getBranch: () => [] },
   } as unknown as ExtensionCommandContext
-  const file = join(cwd, "Test.lean")
-  if (input) await writeFile(file, input)
-  await command!(input ? "Test.lean" : "", ctx)
+  await command!(selection, ctx)
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]+\/$/)
   const events = await fetch(url + "events", { signal: AbortSignal.timeout(30_000) })
   const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -77,8 +88,6 @@ async function setup(t: TestContext, input = "") {
   const edit = (path: string) =>
     handlers.get("tool_result")({ toolName: "edit", input: { path } }, ctx)
   return {
-    cwd,
-    file,
     url,
     waitFor,
     emit,
@@ -133,6 +142,52 @@ test("chat stays display-only and stale URLs cannot return later code", async (t
   await assert.rejects(fetch(url))
 })
 
+test("Lexicon: Pi only reads an imported predicate after /prose check", {
+  skip: !hasLexiconProject,
+}, async (t) => {
+  const check = t.mock.method(LeanClient.prototype, "check")
+  const { url, waitFor, emit, run } = await openPreview(t, process.cwd())
+  async function snippet(value: number) {
+    const source = primeExample.replaceAll("7", String(value))
+    emit(`\`\`\`lean\n${source}\n\`\`\``)
+    const preview = await waitFor("preview")
+    assert.equal(preview.watching, false)
+    const base = `${url}entry/${preview.version}`
+    const item = await (await fetch(`${base}/1`)).json()
+    assert.equal(item.code, `#check Nat.Prime ${value}`)
+    assert.doesNotMatch(JSON.stringify(item), /is prime/)
+    assert.equal((await fetch(`${base}/3/paper`)).status, 409)
+  }
+
+  await snippet(7)
+  assert.equal(check.mock.callCount(), 0)
+  await run("check")
+  const checked = await waitFor("checked")
+  assert.deepEqual(
+    checked.diagnostics.filter((d: { severity: number }) => d.severity === 1),
+    [],
+  )
+  assert.equal(check.mock.callCount(), 1)
+  assert.deepEqual(check.mock.calls[0].arguments.slice(0, 2), [
+    join(process.cwd(), "Prose.lean"),
+    primeExample,
+  ])
+  const base = `${url}entry/${checked.version}`
+  const entries = await Promise.all(
+    checked.labels.map(async (_: string, i: number) => {
+      const response = await fetch(`${base}/${i}`)
+      assert.ok(response.ok)
+      return response.json()
+    }),
+  )
+  assertPrimeReadings(entries)
+
+  await snippet(11)
+  assert.equal(check.mock.callCount(), 1)
+  assert.equal((await fetch(`${base}/1`)).status, 409)
+  assert.equal((await fetch(`${base}/3/paper`)).status, 409)
+})
+
 test("Files lists only project Lean sources and rejects invalid selections without changing the preview", async (t) => {
   const { cwd, file, url, waitFor, select, status } = await setup(t)
   const idle = await waitFor("idle")
@@ -147,7 +202,7 @@ test("Files lists only project Lean sources and rejects invalid selections witho
   }
   await symlink(file, join(cwd, "Alias.lean"))
   await symlink(join(cwd, "A #1"), join(cwd, "Link"), "dir")
-  const outside = await mkdtemp(join(process.cwd(), ".outside-"))
+  const outside = await mkdtemp(join(tmpdir(), "prose-outside-"))
   t.after(() => rm(outside, { recursive: true, force: true }))
   await writeFile(join(outside, "Secret.lean"), code)
   await symlink(outside, join(cwd, "Outside"), "dir")

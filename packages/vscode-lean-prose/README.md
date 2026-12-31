@@ -24,7 +24,7 @@ Use desktop VS Code 1.146 or later. Install Lean 4 and make sure `lean` is on th
 
 ## Reading a proof
 
-For [author-defined readings](../../README.md#author-defined-readings), edit a `Prose:` docstring in the Lean editor. After the new buffer checks, Paper updates the definition and its supported uses. Click a line number to see the original source. Readings do not change proof status.
+For [author-defined readings](../../README.md#author-defined-readings), edit a `Prose:` docstring in the Lean editor. After the new buffer checks, Paper updates the definition and its supported uses. Click a line number to see the original source. Readings do not change proof status. The extension includes the [Lexicon](../../README.md#imported-readings) for compatible imports. Paper checks the current buffer, including unsaved edits, before using a phrase.
 
 - **Paper** shows definitions, abbreviations, theorems, lemmas, examples, structures and classes in source order. It introduces the objects and conditions of a statement and reuses supported notation from earlier declarations. Use **LaTeX** to view the main formula source. Click a line number to return to the editor.
 - **Proof Steps** shows the goals before and after the selected tactic. Use **Back to Paper** to return to your reading position.

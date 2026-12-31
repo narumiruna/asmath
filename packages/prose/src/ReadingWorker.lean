@@ -73,18 +73,12 @@ private structure Slot where
   mode : BinderInfo
 
 private structure Target where
-  selection : Lsp.Range
+  ref : Json -- local selection range or the imported constant's full name
   slots : Array Slot
   predicate : Bool
 
--- Compare the parsed binders with the actual telescope. Lean may prepend
--- implicit parameters, but a function-valued result is not another source slot.
-private def target? (env : Environment) (d : Syntax) (selection : Lsp.Range) (n : Name) : Option Target := do
-  let .defnInfo c ← env.find? n | none
+private def sourceSlots (d : Syntax) : Option (Array Slot) := do
   guard (d[3].isOfKind ``Parser.Command.declValSimple)
-  guard (!c.type.hasSorry && !c.type.hasMVar && !c.value.hasSorry)
-  let .sort u ← (Kernel.check env {} c.type).toOption | none
-  guard (!u.isZero) -- exclude a proof-valued def
   let mut source : Array Slot := #[]
   for b in d[2][0].getArgs do
     if b.isOfKind ``Parser.Term.instBinder then
@@ -97,28 +91,43 @@ private def target? (env : Environment) (d : Syntax) (selection : Lsp.Range) (n 
       for id in (if b.isIdent then #[b] else b[1].getArgs) do
         guard id.isIdent
         source := source.push ⟨id.getId, mode⟩
+  return source
+
+-- Compare local syntax with the actual telescope. For an import, use the
+-- checked telescope itself; its full signature is matched against reviewed data.
+private def target? (env : Environment) (c : DefinitionVal) (ref : Json)
+    (source : Option (Array Slot)) : Option Target := do
+  guard (!c.type.hasSorry && !c.type.hasMVar && !c.value.hasSorry)
+  let .sort u ← (Kernel.check env {} c.type).toOption | none
+  guard (!u.isZero) -- exclude a proof-valued def
   let mut t := c.type
-  let extra := t.getForallArity - source.size
-  guard (extra == 0 || source.any (·.mode == .default))
+  let extra := t.getForallArity - (source.map (·.size)).getD 0
   let mut slots : Array Slot := #[]
   let mut seen : NameSet := {}
   let mut lctx : LocalContext := {}
   while let .forallE name dom body mode := t do
     guard (!dom.isOptParam && !dom.isAutoParam && !name.isAnonymous && !seen.contains name)
     seen := seen.insert name
-    if slots.size < extra then guard (mode != .default)
-    else
-      let b ← source[slots.size - extra]?
-      guard (b.mode == mode && (b.name == name || (b.name.isAnonymous && mode == .instImplicit)))
+    if let some binders := source then
+      if slots.size < extra then guard (mode != .default)
+      else
+        let b ← binders[slots.size - extra]?
+        guard (b.mode == mode && (b.name == name || (b.name.isAnonymous && mode == .instImplicit)))
+    else if mode == .default then
+      guard (!name.hasMacroScopes && name.isAtomic && name != `_)
     slots := slots.push ⟨name, mode⟩
     -- Open each binder so the kernel can reduce a dependent result alias.
     let id : FVarId := ⟨name⟩
     lctx := lctx.mkLocalDecl id name dom mode
     t := body.instantiate1 (.fvar id)
-  guard (slots.size == source.size + extra)
+  if let some binders := source then
+    guard (slots.size == binders.size + extra && (extra == 0 || binders.any (·.mode == .default)))
   let result ← (Kernel.whnf env lctx t).toOption
   guard (!result.isForall)
-  return ⟨selection, slots, result.isProp⟩
+  return ⟨ref, slots, result.isProp⟩
+
+private def Target.parameters (target : Target) : Array String :=
+  (target.slots.filter (·.mode == .default)).map (·.name.toString)
 
 -- Keep notation only if its elaboration agrees with the printed operation,
 -- including the instance and the order of both operands.
@@ -143,8 +152,10 @@ private partial def printable (stx : Syntax) (input : Expr) : MetaM Bool := do
     | `«term_*_» => e.equal (mkNatMul a b)
     | `«term_-_» => e.equal (mkNatSub a b)
     | `«term_/_» => e.equal (mkNatDiv a b)
-    | `«term_∪_» => e.isAppOfArity ``Union.union 4
-    | `«term_∩_» => e.isAppOfArity ``Inter.inter 4
+    -- Only use abstract operations supplied by the surrounding binders. A
+    -- concrete instance can implement an arbitrary operation on its carrier.
+    | `«term_∪_» => e.isAppOfArity ``Union.union 4 && args[0]!.isFVar && args[1]!.isFVar
+    | `«term_∩_» => e.isAppOfArity ``Inter.inter 4 && args[0]!.isFVar && args[1]!.isFVar
     | _ => false
   unless ok do return false
   return (← printable s[0] a) && (← printable s[2] b)
@@ -180,13 +191,66 @@ private def premiseType (e : Expr) (fuel : Nat := 16) : OptionT MetaM Json := do
 
 private abbrev Targets := Std.HashMap Name Target
 
+-- Lean stores loaded olean parts in module order, followed by IR regions.
+-- Looking the name up on LEAN_PATH again can select a different artifact.
+private def loadedPaths (env : Environment) : Option (Std.HashMap Name System.FilePath) := do
+  let mut paths := #[]
+  for region in env.header.regions do
+    let path := region.filePath
+    if path.extension == some "olean" then paths := paths.push path
+    else if path.extension == some "private" || path.extension == some "server" then
+      guard (path.withExtension "" == (← paths.back?))
+  let mods := env.header.modules.filter (·.hasData)
+  guard (mods.size == paths.size)
+  let mut result := {}
+  for mod in mods, path in paths do result := result.insert mod.module path
+  return result
+
+private def importedTargets (snap : Language.Lean.InitialSnapshot) (names : Array String)
+    : IO (Targets × Array Json) := do
+  let mut targets : Targets := {}
+  let mut imports := #[]
+  if names.isEmpty then return (targets, imports)
+  let some parsed := snap.result? | return (targets, imports)
+  let some header := parsed.processedSnap.get.result? | return (targets, imports)
+  let env := header.cmdState.env
+  let some paths := loadedPaths env | return (targets, imports)
+  let cwd ← IO.currentDir
+  for name in names do
+    let n := name.toName
+    let some idx := env.getModuleIdxFor? n | continue
+    let some pkg := env.getModulePackageByIdx? idx | continue
+    let some mod := env.header.moduleNames[idx]? | continue
+    let some path := paths[mod]? | continue
+    let some (.defnInfo c) := env.find? n | continue
+    unless c.safety == .safe && c.name == n && n.toString == name do continue
+    let some target := target? env c (toJson name) none | continue
+    if target.parameters.isEmpty then continue
+    targets := targets.insert n target
+    imports := imports.push <| Json.mkObj [
+      ("name", toJson name), ("module", toJson mod.toString), ("package", toJson pkg),
+      ("artifact", toJson (cwd / path).toString), ("toolchain", toJson Lean.versionString),
+      ("parameters", toJson target.parameters), ("predicate", toJson target.predicate),
+      ("signature", toJson (reprStr (c.levelParams, c.type))), ("definition", toJson (reprStr c.value))]
+  return (targets, imports)
+
 private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner : Lsp.Position)
     (site : Site) (s : Syntax) (r : Record) : OptionT MetaM Json := do
   let e := r.expr
   let .const n _ := e.getAppFn | failure
-  let some target := targets.get? n | failure
   let (head, named, pos, ellipsis) ← Term.expandApp s
   guard (head.isIdent && !ellipsis)
+  let target ← match targets.get? n with
+    | some t => pure t
+    | none => do
+      -- A named argument in another premise is not a default. Validate the
+      -- application even without an entry, but never supply wording for it.
+      guard (!named.isEmpty && site.role != "check")
+      let env ← getEnv
+      guard (env.getModuleIdxFor? n).isSome
+      let some (.defnInfo c) := env.find? n | failure
+      let some t := target? env c (toJson n.toString) none | failure
+      pure t
   let some h := record? idx head | failure
   guard (h.ctx.parentDecl? == r.ctx.parentDecl? && h.expr.equal e.getAppFn)
   let inferred ← instantiateMVars (← inferType e)
@@ -244,7 +308,7 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
       fields := ("type", type) :: fields
     deps := deps.push (Json.mkObj fields)
   let fields := [("owner", toJson owner), ("role", toJson site.role), ("binders", toJson site.binders),
-    ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args),
+    ("range", toJson range), ("target", target.ref), ("args", Json.arr args),
     ("dependencies", toJson deps)]
   if actual.size == target.slots.size then
     let result ← whnf inferred
@@ -275,10 +339,13 @@ private def collectSite (m : FileMap) (idx : Index) (targets : Targets) (owner :
     r.info.runMetaM r.ctx (application? m idx targets owner site s r).run
   catch _ => return none
 
-private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) : IO Json := do
+private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) (names : Array String) : IO Json := do
   let mut declarations := #[]
   let mut applications := #[]
-  let mut targets : Targets := {}
+  let (initial, imports) ← importedTargets snap names
+  if initial.isEmpty && !m.source.contains "Prose:" then
+    return Json.mkObj [("declarations", Json.arr #[]), ("imports", Json.arr #[]), ("applications", Json.arr #[])]
+  let mut targets := initial
   for cmd in (Language.Lean.foldCmdSnaps? snap #[] (·.push ·)).getD #[] do
     let check := cmd.stx.isOfKind ``Parser.Command.check
     unless check || cmd.stx.isOfKind ``Parser.Command.declaration do continue
@@ -306,24 +373,27 @@ private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) : IO Js
       if let some app ← collectSite m idx targets selection.start parent site then
         applications := applications.push app
     if definition then
-      let some target := target? env d selection parent | continue
+      let some (.defnInfo c) := env.find? parent | continue
+      let some slots := sourceSlots d | continue
+      let some target := target? env c (toJson selection) (some slots) | continue
       targets := targets.insert parent target
-      let params := (target.slots.filter (·.mode == .default)).map (·.name.toString)
       declarations := declarations.push <| Json.mkObj [("selection", toJson selection),
-        ("name", toJson parent.toString), ("parameters", toJson params), ("predicate", toJson target.predicate)]
-  return Json.mkObj [("declarations", Json.arr declarations), ("applications", Json.arr applications)]
+        ("name", toJson parent.toString), ("parameters", toJson target.parameters), ("predicate", toJson target.predicate)]
+  return Json.mkObj [("declarations", Json.arr declarations), ("imports", Json.arr imports),
+    ("applications", Json.arr applications)]
 
 open Lean Lean.Server Lean.Server.FileWorker Lean.Lsp
 
 -- The watchdog only routes registered request methods. Attach a notification to
 -- the existing diagnostics barrier instead of registering a plugin or checking
 -- the buffer again. The worker's output channel preserves message order.
-private def sendReadings : WorkerM Unit := do
+private def sendReadings (params : Json) : WorkerM Unit := do
   let doc := (← get).doc
   let m := doc.meta.text
-  unless m.source.contains "Prose:" do return
+  let names := (params.getObjValAs? (Array String) "proseTargets").toOption.getD #[]
+  unless !names.isEmpty || m.source.contains "Prose:" do return
   try
-    let facts ← collect m doc.initSnap
+    let facts ← collect m doc.initSnap names
     let message := Json.mkObj [("uri", toJson doc.meta.uri), ("version", toJson doc.meta.version),
       ("facts", facts)]
     (← read).chanOut.sync.send <| .ofMsg <| JsonRpc.Notification.mk "$/prose/readings" message
@@ -336,7 +406,7 @@ private partial def serve (i : IO.FS.Stream) : WorkerM Unit := do
   modify fun st => { st with pendingRequests := pending }
   match msg with
   | .request id method (some params) =>
-    if method == "textDocument/waitForDiagnostics" then sendReadings
+    if method == "textDocument/waitForDiagnostics" then sendReadings (toJson params)
     handleRequest id method (toJson params)
   | .notification "exit" _ => return
   | .notification method (some params) => handleNotification method (toJson params)
