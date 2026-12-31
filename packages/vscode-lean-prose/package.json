@@ -3,7 +3,7 @@
   "displayName": "Prose — Live Math Preview for Lean",
   "description": "Write Lean. Read mathematics. Preview definitions, theorems and proofs beside your editor.",
   "publisher": "narumiruna",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "license": "SEE LICENSE IN dist/LICENSE.txt",
@@ -53,7 +53,7 @@
     "package": "vsce package --no-dependencies --out lean-prose.vsix"
   },
   "dependencies": {
-    "@narumitw/prose": "^0.1.0"
+    "@narumitw/prose": "^1.0.0"
   },
   "devDependencies": {
     "@types/vscode": "1.146.0",
