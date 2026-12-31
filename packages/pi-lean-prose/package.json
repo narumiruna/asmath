@@ -1,6 +1,6 @@
 {
   "name": "pi-lean-prose",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "repository": {
@@ -26,7 +26,7 @@
     }
   },
   "dependencies": {
-    "@narumitw/prose": "^0.1.0"
+    "@narumitw/prose": "^1.0.0"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.12.0"
