@@ -311,6 +311,24 @@ test("reject non-project directories, unsafe samples and redirected configuratio
   await assert.rejects(coverageInput(root))
 })
 
+test("restoring a source directory cannot conceal a different setup header", async (t) => {
+  const { root, path, write, project } = fixture(t)
+  const name = "Lib/Sub/File.lean"
+  write(name, "import Alpha")
+  project()
+  write("Other/Sub/File.lean", "import Beta")
+  const input = await coverageInput(root)
+  const check = guardProject(input)
+  check(path(name))
+  renameSync(path("Lib"), path("Saved"))
+  renameSync(path("Other"), path("Lib"))
+  assert.equal(readFileSync(path(name), "utf8"), "import Beta")
+  renameSync(path("Lib"), path("Other"))
+  renameSync(path("Saved"), path("Lib"))
+  assert.deepEqual(await coverageInput(root), input)
+  assert.throws(() => check(path(name)), /inputs changed/)
+})
+
 test("a restored config or a new project owner invalidates the setup", async (t) => {
   const { root, path, write, project } = fixture(t)
   const name = "Lib/File.lean"

@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { isAbsolute, join, normalize, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { fileVersion } from "./coverage-input.ts"
+import { fileVersion, InputsChanged } from "./coverage-input.ts"
 import type { LeanClient } from "./lean.ts"
 import { conflict, declarationConflict, referenced, resolveImports } from "./lexicon.ts"
 import { identifier, type Lexicon } from "./lexicon-data.ts"
@@ -34,8 +34,9 @@ export type Site = Omit<ObservedSite, "application"> & {
 // Re-exports, notation and instances can change a result without appearing
 // in the list of defining modules. Compare the entire prepared build, not
 // just the modules that supplied directly observed definitions.
-function buildStamps(packages: string[]) {
+function buildStamps(root: string, packages: string[]) {
   const builds = new Map<string, string>()
+  const dirs = new Map<string, string>()
   function visit(dir: string) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
@@ -44,7 +45,7 @@ function buildStamps(packages: string[]) {
         entry.isFile() &&
         /\.(?:olean(?:\.private|\.server)?|ir(?:\.sig)?)$/.test(entry.name)
       )
-        builds.set(path, fileVersion(path))
+        builds.set(path, fileVersion(path, root, dirs))
     }
   }
   for (const pkg of packages) {
@@ -60,7 +61,7 @@ function buildStamps(packages: string[]) {
 
 /** Keep one owner per package and recheck the loaded modules before publishing a run. */
 export function provenance(root: string, packages: string[]) {
-  const builds = buildStamps(packages)
+  const builds = buildStamps(root, packages)
   const owners = new Map<string, { consumer: string; value: ReturnType<typeof identifyPackage> }>()
   const modules = new Map<
     string,
@@ -94,7 +95,7 @@ export function provenance(root: string, packages: string[]) {
     function sameBuild() {
       if (!initial) return !valid
       try {
-        return realpathSync.native(artifact) === artifact && initial === fileVersion(artifact)
+        return realpathSync.native(artifact) === artifact && initial === fileVersion(artifact, root)
       } catch {
         return false
       }
@@ -109,17 +110,24 @@ export function provenance(root: string, packages: string[]) {
     return valid
   }
   function unchanged() {
-    if (changed || !isDeepStrictEqual(builds, buildStamps(packages))) return false
+    if (changed || !isDeepStrictEqual(builds, buildStamps(root, packages))) return false
     for (const [name, original] of owners)
       if (!isDeepStrictEqual(original.value, identifyPackage(root, name))) return false
     for (const entry of modules.values()) if (!entry.unchanged()) return false
     return true
   }
-  // Test membership only. Never discover or read a directory from a worker reply.
+  // Recheck each consumer's loaded artifacts, including intermediate re-exports.
+  // Never stat a worker path that was not in the initial build snapshot.
   function covers(paths: string[]) {
-    return paths.every(
-      (path) => isAbsolute(path) && !path.split(sep).includes("..") && builds.has(normalize(path)),
-    )
+    const dirs = new Map<string, string>()
+    for (const path of paths) {
+      if (!isAbsolute(path) || path.split(sep).includes("..")) return false
+      const file = normalize(path)
+      const initial = builds.get(file)
+      if (!initial) return false
+      if (fileVersion(file, root, dirs) !== initial) throw new InputsChanged()
+    }
+    return true
   }
   return { owner, verify, unchanged, covers }
 }

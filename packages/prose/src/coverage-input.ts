@@ -341,11 +341,20 @@ export class InputsChanged extends Error {
   }
 }
 
-// Only content hashes belong in the report. Local identities also detect a
-// file that was replaced during Lake's header lookup and then restored.
-export function fileVersion(path: string) {
-  const file = lstatSync(path, { bigint: true })
-  return `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`
+// Local identities never enter the report. Renaming and restoring a directory
+// can leave all its files unchanged, so include each parent up to the Lake root.
+// A directory cache belongs to one synchronous pass, never to the whole scan.
+export function fileVersion(path: string, root?: string, dirs = new Map<string, string>()): string {
+  let prefix = ""
+  if (root && path !== root) {
+    const dir = dirname(path)
+    if (dir === path) throw new InputsChanged()
+    prefix = dirs.get(dir) ?? fileVersion(dir, root, dirs)
+    dirs.set(dir, prefix)
+  }
+  const file = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  if (!file || file.isSymbolicLink()) throw new InputsChanged()
+  return `${prefix}/${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`
 }
 
 export function guardProject({ root, head, config, files }: Input) {
@@ -355,11 +364,13 @@ export function guardProject({ root, head, config, files }: Input) {
       .join("/")
   }
   const initial = versions()
+  const project = lakeProject(root) ? root : undefined
   const sources = new Map<string, string>()
+  const dirs = new Map<string, string>()
   for (const file of files) {
     if (file.error) continue
     const path = join(root, file.path)
-    sources.set(path, fileVersion(path))
+    sources.set(path, fileVersion(path, project, dirs))
   }
   return (path: string) => {
     try {
@@ -367,7 +378,7 @@ export function guardProject({ root, head, config, files }: Input) {
         realpathSync.native(root) === root &&
         projectRoot(path) === root &&
         realpathSync.native(path) === path &&
-        sources.get(path) === fileVersion(path) &&
+        sources.get(path) === fileVersion(path, project) &&
         revision(root) === head &&
         configDigest(root) === config &&
         versions() === initial

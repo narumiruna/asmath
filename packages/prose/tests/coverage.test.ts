@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { coverage, coverageText } from "@narumitw/prose/coverage"
 import { report } from "../src/coverage-report.ts"
@@ -432,30 +432,69 @@ async function rejectReexportChange(
     },
   )
   await assert.rejects(coverage(root), /inputs changed/)
-  assert.deepEqual(origins, ["Alpha.Good", "Beta.Good"])
+  // The first consumer's loaded build already changed. Do not start the next one.
+  assert.deepEqual(origins, ["Alpha.Good"])
+}
+
+async function bridgeBuilds(t: TestContext) {
+  const { root, path, extraPath, env } = await project(t)
+  const bridge = join(root, "Bridge.lean")
+  const artifact = join(root, ".lake/build/lib/lean/Bridge.olean")
+  const replacement = join(root, ".lake/build/next/Bridge.olean")
+  await mkdir(dirname(replacement))
+  const original = await readFile(bridge, "utf8")
+  await writeFile(bridge, original.replace("export Alpha", "export Beta"))
+  execFileSync(
+    "lean",
+    ["--setup", ".lake/build/Bridge.setup.json", "-o", replacement, "Bridge.lean"],
+    { cwd: root, env },
+  )
+  await writeFile(bridge, original)
+  for (const file of [path, extraPath])
+    await writeFile(file, "import Bridge\n#check Bridge.Good 7\n")
+  return { root, path, extraPath, artifact, replacement }
 }
 
 test(
   "reject a rebuilt re-export even if both defining modules are unchanged",
   supported,
   async (t) => {
-    const { root, path, extraPath, env } = await project(t)
-    const bridge = join(root, "Bridge.lean")
-    const artifact = join(root, ".lake/build/lib/lean/Bridge.olean")
-    const replacement = join(root, ".lake/build/next.olean")
-    const original = await readFile(bridge, "utf8")
-    await writeFile(bridge, original.replace("export Alpha", "export Beta"))
-    execFileSync(
-      "lean",
-      ["--setup", ".lake/build/Bridge.setup.json", "-o", replacement, "Bridge.lean"],
-      { cwd: root, env },
-    )
-    await writeFile(bridge, original)
-    for (const file of [path, extraPath])
-      await writeFile(file, "import Bridge\n#check Bridge.Good 7\n")
+    const { root, path, replacement, artifact } = await bridgeBuilds(t)
     await rejectReexportChange(t, root, path, replacement, artifact)
   },
 )
+
+test("reject a swapped build directory restored before classification", supported, async (t) => {
+  const { root, extraPath, artifact, replacement } = await bridgeBuilds(t)
+  const lib = dirname(artifact)
+  const saved = join(root, ".lake/build/saved")
+  const next = dirname(replacement)
+  const check = LeanClient.prototype.check
+  const origins: string[] = []
+  t.mock.method(
+    LeanClient.prototype,
+    "check",
+    async function (this: LeanClient, ...args: Parameters<typeof check>) {
+      if (args[0] === extraPath) {
+        await rename(lib, saved)
+        await rename(next, lib)
+      }
+      try {
+        const result = await check.apply(this, args)
+        for (const site of this.readings(1)?.coverage?.sites ?? []) origins.push(site.target)
+        return result
+      } finally {
+        // Restore every original file before coverage can stat any of them.
+        if (args[0] === extraPath) {
+          await rename(lib, next)
+          await rename(saved, lib)
+        }
+      }
+    },
+  )
+  await assert.rejects(coverage(root), /inputs changed/)
+  assert.deepEqual(origins, ["Alpha.Good", "Beta.Good"])
+})
 
 test(
   "a local Lake path dependency cannot change the meaning of a re-export",
