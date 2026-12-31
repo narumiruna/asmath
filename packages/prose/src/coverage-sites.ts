@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { fileVersion } from "./coverage-input.ts"
 import type { LeanClient } from "./lean.ts"
 import { conflict, declarationConflict, referenced, resolveImports } from "./lexicon.ts"
 import { identifier, type Lexicon } from "./lexicon-data.ts"
@@ -30,23 +31,20 @@ export type Site = Omit<ObservedSite, "application"> & {
   mismatch?: { field: string; expected: unknown; actual: unknown }
 }
 
-function stamp(path: string) {
-  return ["", ".private", ".server"].map((suffix) => {
-    const file = lstatSync(path + suffix, { throwIfNoEntry: false, bigint: true })
-    return file && [file.dev, file.ino, file.size, file.ctimeNs]
-  })
-}
-
-// The loaded module is known only after the check. Snapshot metadata once,
-// before Lean starts, including builds reached through LEAN_PATH rather
-// than Lake's importArts. Do not follow links or read dependency sources.
+// Re-exports, notation and instances can change a result without appearing
+// in the list of defining modules. Compare the entire prepared build, not
+// just the modules that supplied directly observed definitions.
 function buildStamps(packages: string[]) {
-  const builds = new Map<string, ReturnType<typeof stamp>>()
+  const builds = new Map<string, string>()
   function visit(dir: string) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
-      if (entry.isDirectory() && identifier.test(entry.name)) visit(path)
-      if (entry.isFile() && entry.name.endsWith(".olean")) builds.set(path, stamp(path))
+      if (entry.isDirectory()) visit(path)
+      else if (
+        entry.isFile() &&
+        /\.(?:olean(?:\.private|\.server)?|ir(?:\.sig)?)$/.test(entry.name)
+      )
+        builds.set(path, fileVersion(path))
     }
   }
   for (const pkg of packages) {
@@ -96,9 +94,7 @@ export function provenance(root: string, packages: string[]) {
     function sameBuild() {
       if (!initial) return !valid
       try {
-        return (
-          realpathSync.native(artifact) === artifact && isDeepStrictEqual(initial, stamp(artifact))
-        )
+        return realpathSync.native(artifact) === artifact && initial === fileVersion(artifact)
       } catch {
         return false
       }
@@ -113,7 +109,7 @@ export function provenance(root: string, packages: string[]) {
     return valid
   }
   function unchanged() {
-    if (changed) return false
+    if (changed || !isDeepStrictEqual(builds, buildStamps(packages))) return false
     for (const [name, original] of owners)
       if (!isDeepStrictEqual(original.value, identifyPackage(root, name))) return false
     for (const entry of modules.values()) if (!entry.unchanged()) return false

@@ -400,6 +400,67 @@ test(
   },
 )
 
+test(
+  "reject a rebuilt re-export even if both defining modules are unchanged",
+  supported,
+  async (t) => {
+    const { root, path, extraPath, env } = await project(t)
+    const bridge = join(root, "Bridge.lean")
+    const artifact = join(root, ".lake/build/lib/lean/Bridge.olean")
+    const replacement = join(root, ".lake/build/next.olean")
+    const original = await readFile(bridge, "utf8")
+    await writeFile(bridge, original.replace("export Alpha", "export Beta"))
+    execFileSync(
+      "lean",
+      ["--setup", ".lake/build/Bridge.setup.json", "-o", replacement, "Bridge.lean"],
+      { cwd: root, env },
+    )
+    await writeFile(bridge, original)
+    for (const file of [path, extraPath])
+      await writeFile(file, "import Bridge\n#check Bridge.Good 7\n")
+    const check = LeanClient.prototype.check
+    const origins: string[] = []
+    t.mock.method(
+      LeanClient.prototype,
+      "check",
+      async function (this: LeanClient, ...args: Parameters<typeof check>) {
+        const result = await check.apply(this, args)
+        for (const site of this.readings(1)?.coverage?.sites ?? []) origins.push(site.target)
+        if (args[0] === path) await rename(replacement, artifact)
+        return result
+      },
+    )
+    await assert.rejects(coverage(root), /inputs changed/)
+    assert.deepEqual(origins, ["Alpha.Good", "Beta.Good"])
+  },
+)
+
+test(
+  "reject a temporarily replaced source during setup before Lean checks it",
+  supported,
+  async (t) => {
+    const { root, path, code } = await project(t)
+    const bin = join(root, ".lake/bin/lake")
+    const setup = await readFile(bin, "utf8")
+    await writeFile(
+      bin,
+      setup.replace(
+        "printf",
+        `cp "$4" "$4.saved"
+printf '#check Nat\\n' > "$4"
+head -n 1 "$4" > setup-header
+mv "$4.saved" "$4"
+printf`,
+      ),
+    )
+    const checks = t.mock.method(LeanClient.prototype, "check")
+    await assert.rejects(coverage(path), /inputs changed/)
+    assert.equal(await readFile(join(root, "setup-header"), "utf8"), "#check Nat\n")
+    assert.equal(await readFile(path, "utf8"), code)
+    assert.equal(checks.mock.callCount(), 0)
+  },
+)
+
 test("reject a transient Lake configuration change between files", supported, async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "prose-options-")))
   t.after(() => rm(root, { recursive: true, force: true }))

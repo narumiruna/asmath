@@ -329,24 +329,33 @@ export class InputsChanged extends Error {
   }
 }
 
-// Content hashes are portable report identities. Also pin local file identity
-// so restoring the original bytes after a setup lookup cannot mask an edit.
-export function guardProject({ root, head, config }: Input) {
+// Only content hashes belong in the report. Local identities also detect a
+// file that was replaced during Lake's header lookup and then restored.
+export function fileVersion(path: string) {
+  const file = lstatSync(path, { bigint: true })
+  return `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`
+}
+
+export function guardProject({ root, head, config, files }: Input) {
   function versions() {
     return configFiles(root)
-      .map((path) => {
-        if (!path) return ""
-        const file = lstatSync(path, { bigint: true })
-        return `${file.dev}:${file.ino}:${file.ctimeNs}`
-      })
+      .map((path) => path && fileVersion(path))
       .join("/")
   }
   const initial = versions()
+  const sources = new Map<string, string>()
+  for (const file of files) {
+    if (file.error) continue
+    const path = join(root, file.path)
+    sources.set(path, fileVersion(path))
+  }
   return (path: string) => {
     try {
       if (
         realpathSync.native(root) === root &&
         projectRoot(path) === root &&
+        realpathSync.native(path) === path &&
+        sources.get(path) === fileVersion(path) &&
         revision(root) === head &&
         configDigest(root) === config &&
         versions() === initial

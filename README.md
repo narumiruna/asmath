@@ -270,7 +270,8 @@ artifacts for its actual imports. With `ABSOLUTE` set to the full source path:
 lake --no-build --no-cache setup-file "$ABSOLUTE"
 ```
 
-Coverage checks this result before starting the document. The worker uses
+Coverage checks this result and the saved file’s identity before starting
+the document. A change during setup invalidates the scan. The worker uses
 the same setup without running Lake again. If `LAKE` is set, it must match
 the absolute path of `lake` on `PATH`.
 
