@@ -273,7 +273,9 @@ lake --no-build --no-cache setup-file "$ABSOLUTE"
 Coverage checks this result and the saved file’s identity before starting
 the document. A change during setup invalidates the scan. The worker uses
 the same setup without running Lake again. If `LAKE` is set, it must match
-the absolute path of `lake` on `PATH`.
+the absolute path of `lake` on `PATH`. Coverage checks the loaded modules
+against the recorded builds, including local path dependencies. See the
+[CLI guide](packages/prose-cli/README.md#lexicon-coverage) for supported layouts.
 
 `prose --lean`, the replay inventory and the Lean pilot look up settings in
 the Lake project that owns the file, including for dependencies:

@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs"
-import { join } from "node:path"
+import { isAbsolute, join, normalize, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { fileVersion } from "./coverage-input.ts"
 import type { LeanClient } from "./lean.ts"
@@ -115,7 +115,13 @@ export function provenance(root: string, packages: string[]) {
     for (const entry of modules.values()) if (!entry.unchanged()) return false
     return true
   }
-  return { owner, verify, unchanged }
+  // Test membership only. Never discover or read a directory from a worker reply.
+  function covers(paths: string[]) {
+    return paths.every(
+      (path) => isAbsolute(path) && !path.split(sep).includes("..") && builds.has(normalize(path)),
+    )
+  }
+  return { owner, verify, unchanged, covers }
 }
 
 function key({ owner, range, role, target }: Application | ObservedSite) {

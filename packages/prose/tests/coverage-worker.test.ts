@@ -28,7 +28,7 @@ test(
   "observe direct imported uses only on request, independently of production readings",
   supported,
   async (t) => {
-    const { root, env, path, code, extraPath, extraCode } = await coverageFixture(t)
+    const { root, env, path, code, extraPath, extraCode, alpha, beta } = await coverageFixture(t)
     const previous = process.env
     process.env = env
     const client = new LeanClient(root, true)
@@ -109,7 +109,14 @@ test(
     const source = await readFile(bridge, "utf8")
     const empty = await check(bridge, source, 4, [], [])
     assert.equal(client.readings(3), undefined)
-    assert.deepEqual(empty?.coverage, {
+    assert.ok(empty?.coverage)
+    assert.deepEqual(empty.coverage.artifacts.slice().sort(), [
+      join(alpha.dir, ".lake/build/lib/lean/Alpha/Basic.olean"),
+      join(beta.dir, ".lake/build/lib/lean/Beta/Basic.olean"),
+    ])
+    assert(coverage.artifacts.includes(join(root, ".lake/build/lib/lean/Bridge.olean")))
+    assert.deepEqual(empty.coverage, {
+      artifacts: empty.coverage.artifacts,
       toolchain: coverage.toolchain,
       sites: coverageLedger["Bridge.lean"],
       targets: [],

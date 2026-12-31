@@ -473,7 +473,14 @@ private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) (names 
   -- A new entry would activate checked named premises even in files where
   -- Paper currently collects nothing. Keep that context out of production.
   let support := if reading || applications.isEmpty then [] else [("support", Json.mkObj fields)]
-  let report := Json.mkObj <| support ++ [("toolchain", toJson Lean.versionString), ("targets", Json.arr cov.targets),
+  -- A re-export can affect resolution without being a target. Keep the
+  -- loaded paths internal so the runner can reject builds it did not pin.
+  let builtin := (← getLibDir (← getBuildDir)).toString ++ "/"
+  let artifacts := env.header.regions.filterMap fun r =>
+    let path := (src.cwd / r.filePath).toString
+    if path.startsWith builtin && !path.contains "/../" then none else some path
+  let report := Json.mkObj <| support ++ [("toolchain", toJson Lean.versionString),
+    ("artifacts", toJson artifacts), ("targets", Json.arr cov.targets),
     ("sites", Json.arr cov.sites), ("unattributed", toJson cov.unattributed)]
   return Json.mkObj (("coverage", report) :: if reading then fields else empty)
 

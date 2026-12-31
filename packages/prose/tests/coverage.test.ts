@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { coverage, coverageText } from "@narumitw/prose/coverage"
 import { report } from "../src/coverage-report.ts"
@@ -307,6 +307,18 @@ printf`,
       assert.equal((await coverage(path)).errors[0].reason, "setup-rejected")
       await assert.rejects(readFile(join(root, "setup-started")), /ENOENT/)
     }
+    for (const local of [
+      { dir: "../elsewhere" },
+      { dir: join(root, ".lake/packages/alpha") },
+      { dir: ".lake/packages/alpha", copy: true },
+    ]) {
+      await writeFile(
+        lock,
+        JSON.stringify({ ...manifest, packages: [{ name: "local", type: "path", ...local }] }),
+      )
+      assert.equal((await coverage(path)).errors[0].reason, "setup-rejected")
+      await assert.rejects(readFile(join(root, "setup-started")), /ENOENT/)
+    }
     await writeFile(lock, initial)
     process.env.LEAN_WORKER_PATH = "override"
     assert.equal((await coverage(path)).errors[0].reason, "worker-unavailable")
@@ -400,6 +412,29 @@ test(
   },
 )
 
+async function rejectReexportChange(
+  t: TestContext,
+  root: string,
+  path: string,
+  replacement: string,
+  artifact: string,
+) {
+  const check = LeanClient.prototype.check
+  const origins: string[] = []
+  t.mock.method(
+    LeanClient.prototype,
+    "check",
+    async function (this: LeanClient, ...args: Parameters<typeof check>) {
+      const result = await check.apply(this, args)
+      for (const site of this.readings(1)?.coverage?.sites ?? []) origins.push(site.target)
+      if (args[0] === path) await rename(replacement, artifact)
+      return result
+    },
+  )
+  await assert.rejects(coverage(root), /inputs changed/)
+  assert.deepEqual(origins, ["Alpha.Good", "Beta.Good"])
+}
+
 test(
   "reject a rebuilt re-export even if both defining modules are unchanged",
   supported,
@@ -418,20 +453,78 @@ test(
     await writeFile(bridge, original)
     for (const file of [path, extraPath])
       await writeFile(file, "import Bridge\n#check Bridge.Good 7\n")
-    const check = LeanClient.prototype.check
-    const origins: string[] = []
-    t.mock.method(
-      LeanClient.prototype,
-      "check",
-      async function (this: LeanClient, ...args: Parameters<typeof check>) {
-        const result = await check.apply(this, args)
-        for (const site of this.readings(1)?.coverage?.sites ?? []) origins.push(site.target)
-        if (args[0] === path) await rename(replacement, artifact)
-        return result
-      },
+    await rejectReexportChange(t, root, path, replacement, artifact)
+  },
+)
+
+test(
+  "a local Lake path dependency cannot change the meaning of a re-export",
+  supported,
+  async (t) => {
+    const { root, env, path, extraPath } = await project(t)
+    const dir = join(root, "vendor/relay")
+    const lib = join(dir, ".lake/build/lib/lean")
+    await mkdir(lib, { recursive: true })
+    await writeFile(join(dir, "lakefile.toml"), 'name = "relay"\n[[lean_lib]]\nname = "Relay"\n')
+    const lock = join(root, "lake-manifest.json")
+    const originalLock = await readFile(lock, "utf8")
+    const manifest = JSON.parse(originalLock)
+    manifest.packages.push({
+      name: "relay",
+      type: "path",
+      dir: "vendor/relay",
+      copy: false,
+      inherited: false,
+      configFile: "lakefile.toml",
+    })
+    await writeFile(
+      join(root, "lakefile.toml"),
+      '\n[[require]]\nname = "relay"\npath = "vendor/relay"\n',
+      { flag: "a" },
     )
-    await assert.rejects(coverage(root), /inputs changed/)
-    assert.deepEqual(origins, ["Alpha.Good", "Beta.Good"])
+    const setup = JSON.parse(await readFile(join(root, ".lake/build/Bridge.setup.json"), "utf8"))
+    await writeFile(
+      join(dir, "setup.json"),
+      JSON.stringify({ ...setup, name: "Relay", package: "relay" }),
+    )
+    const artifact = join(lib, "Relay.olean")
+    const replacement = join(dir, "replacement.olean")
+    const original = `import Alpha.Basic
+import Beta.Basic
+namespace Relay
+export Alpha (Good)
+def Local (n : Nat) : Prop := n = 0
+end Relay
+`
+    const source = join(dir, "Relay.lean")
+    for (const output of [replacement, artifact]) {
+      await writeFile(
+        source,
+        output === artifact ? original : original.replace("export Alpha", "export Beta"),
+      )
+      execFileSync("lean", ["--setup", "setup.json", "-o", output, "Relay.lean"], { cwd: dir, env })
+    }
+    process.env.LEAN_PATH += delimiter + lib
+    await writeFile(path, "import Relay\n#check Relay.Local 0\n#check Relay.Good 7\n")
+    // A build on LEAN_PATH is not necessarily part of the prepared project.
+    const untracked = await coverage(path)
+    assert.equal(untracked.complete, false)
+    assert.deepEqual(untracked.errors, [{ path: "Example.lean", reason: "untracked-build" }])
+    assert.deepEqual(untracked.sites, [])
+    assert(!JSON.stringify(untracked).includes(root))
+    await writeFile(lock, JSON.stringify(manifest))
+    const stable = await coverage(path)
+    assert.equal(stable.complete, true)
+    assert.deepEqual(
+      stable.sites.map((s) => [s.target, s.status]),
+      [
+        ["Relay.Local", "unverified"],
+        ["Alpha.Good", "missing"],
+      ],
+    )
+    for (const file of [path, extraPath])
+      await writeFile(file, "import Relay\n#check Relay.Good 7\n")
+    await rejectReexportChange(t, root, path, replacement, artifact)
   },
 )
 

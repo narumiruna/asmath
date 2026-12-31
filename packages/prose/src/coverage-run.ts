@@ -87,13 +87,17 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
         continue
       }
       const facts = lean.readings(1)
-      if (!facts?.coverage?.toolchain) {
+      if (!facts?.coverage?.toolchain || !Array.isArray(facts.coverage.artifacts)) {
         result.error = "worker-snapshot-unavailable"
         continue
       }
       scan.toolchain ??= facts.coverage.toolchain
       if (scan.toolchain !== facts.coverage.toolchain) {
         result.error = "toolchain-changed"
+        continue
+      }
+      if (!pins.covers(facts.coverage.artifacts)) {
+        result.error = "untracked-build"
         continue
       }
       error = "collection-failed"

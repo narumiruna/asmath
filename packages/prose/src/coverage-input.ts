@@ -134,9 +134,21 @@ function prepared(root: string) {
     throw Error("unsupported-layout")
   const packages = [root]
   for (const dep of manifest.packages) {
-    if (dep.type === "path" && !dep.copy) continue
     const name = typeof dep.name === "string" ? dep.name.replace(/^«(.*)»$/, "$1") : ""
-    if (dep.type !== "git" || !lakePackage.test(name) || typeof dep.url !== "string" || !dep.url)
+    if (!lakePackage.test(name)) throw Error("unsupported-dependency")
+    if (dep.type === "path" && !dep.copy) {
+      // A local dependency can re-export a Git package. Pin its build, but
+      // never grant it Lexicon ownership or follow a path outside the project.
+      const path = dep.dir
+      if (typeof path !== "string" || !path || isAbsolute(path) || path.split(sep).includes(".."))
+        throw Error("unsupported-dependency")
+      const dir = resolve(root, path)
+      if (dir === root || realpathSync.native(dir) !== dir || !lakeProject(dir))
+        throw Error("unprepared-dependency")
+      packages.push(dir)
+      continue
+    }
+    if (dep.type !== "git" || typeof dep.url !== "string" || !dep.url)
       throw Error("unsupported-dependency")
     const dir = join(root, ".lake/packages", name)
     if (
