@@ -113,12 +113,14 @@ In a trusted project with built imports, run `prose Example.lean` on the [Lexico
 
 The CLI and checked previews include these [reviewed entries](lexicon/) for Lean **4.38.0-rc2**:
 
-| Package                                                     | Reviewed Git revision                      | Definitions                           |
-| ----------------------------------------------------------- | ------------------------------------------ | ------------------------------------- |
-| [Mathlib](https://github.com/leanprover-community/mathlib4) | [a75e65fc](lexicon/mathlib/manifest.json)  | `Nat.Prime`, `Set.EqOn`, `Set.MapsTo` |
-| [Optimlib](https://github.com/narumiruna/optimlib)          | [31707b60](lexicon/optimlib/manifest.json) | `Optimlib.BranchTree.Covers`          |
+| Package                                                     | Reviewed Git revision                      | Coverage                                                                    |
+| ----------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------- |
+| [Mathlib](https://github.com/leanprover-community/mathlib4) | [a75e65fc](lexicon/mathlib/manifest.json)  | 25 definitions for primes, functions, disjointness, monotonicity and bounds |
+| [Optimlib](https://github.com/narumiruna/optimlib)          | [31707b60](lexicon/optimlib/manifest.json) | `Optimlib.BranchTree.Covers`                                                |
 
-Prose checks each package separately. Lean must identify the imported definition, its module, the loaded artifact, the same signature and the same definition body. The project needs a Lake manifest and standard build paths. Prose checks the checkout's Git origin, commit and defining source file. For dependencies it also requires a matching Git pin in `.lake/packages`. Use a direct Git checkout and a Git version with `--no-lazy-fetch`. Path dependencies, custom directories, linked worktrees, conflicting or missing evidence and other revisions keep ordinary Paper output. Previews do not look for an enclosing project outside the selected workspace. Rebuild imports and reopen the preview after changing dependencies.
+Try the [Mathlib examples](packages/prose/tests/fixtures/MathlibReadings.lean) in a project with the reviewed Mathlib dependency. For example, `Set.SurjOn f A B` reads “every element of $B$ has a preimage in $A$ under $f$.” The image of $A$ can also contain points outside $B$. In contrast, `Set.BijOn f A B` says that $f$ restricts to a bijection from $A$ to $B$. A `#check` shows what the proposition means, not whether it is true.
+
+Prose checks each package separately. Lean must identify the imported definition, its module, the loaded artifact, the same signature and the same definition body. The project needs a Lake manifest and standard build paths. Prose checks the checkout's Git origin, commit and defining source file. A fork with a different origin keeps ordinary Paper output even at the same commit. For dependencies it also requires a matching Git pin in `.lake/packages`. Use a direct Git checkout and a Git version with `--no-lazy-fetch`. Path dependencies, custom directories, linked worktrees, conflicting or missing evidence and other revisions keep ordinary Paper output. Previews do not look for an enclosing project outside the selected workspace. Rebuild imports and reopen the preview after changing dependencies.
 
 The [local reading rules](#author-defined-readings) for direct applications, supported arguments and proof status still apply. A local declaration or binder cannot inherit an imported phrase. Concrete `∪` and `∩` operands keep the ordinary output because their instances can change the operation. Re-exporting a definition does not change its owner. Prose does not look for docstrings in imported files. Lean 4.37.1 also supports the worker, but has no bundled entries for these packages. CSLib has no reviewed entries yet.
 
@@ -163,7 +165,15 @@ From the Prose root, run `npm run lexicon` to validate the committed data offlin
 
 4. Only after review, run `npm run lexicon -- update "$project" mathlib` for a changed Mathlib baseline. This rewrites that package's `manifest.json`, not the phrases. A wording-only edit needs no manifest change. Rerun the checks, rebuild with `npm run build` and compare the affected articles and fallback controls. Restart existing preview processes to load the new index.
 
-Run the real-library examples and both extension tests from the prepared project. Verify that the external tests **run**, not skip:
+To test Mathlib alone, run the following from the Prose root. Use a trusted, built checkout of the reviewed Mathlib origin and revision, not a nested dependency directory:
+
+```sh
+root=$PWD
+(cd ../mathlib4 && node --test --test-name-pattern='^Mathlib:' \
+  "$root/packages/prose/tests/lexicon-real.test.ts")
+```
+
+To test both libraries and both extensions, use a prepared Optimlib project with both reviewed pins. Verify that the external tests **run**, not skip:
 
 ```sh
 root=$PWD

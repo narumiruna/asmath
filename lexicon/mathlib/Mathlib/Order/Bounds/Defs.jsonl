@@ -1,0 +1,5 @@
+{"name":"BddAbove","reading":"$`s` is bounded above."}
+{"name":"IsCofinal","reading":"$`s` is cofinal."}
+{"name":"IsCofinalFor","reading":"every element of $`s` is less than or equal to some element of $`t`."}
+{"name":"IsGreatest","reading":"$`a` is a greatest element of $`s`."}
+{"name":"IsLeast","reading":"$`a` is a least element of $`s`."}
