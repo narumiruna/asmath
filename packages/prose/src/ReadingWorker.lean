@@ -1,0 +1,364 @@
+import Lean
+
+namespace ProseReadings
+open Lean Elab Meta
+
+private structure Site where
+  role : String
+  term : Syntax
+  binders : Array String := #[]
+
+-- Only examine a whole RHS, binder type, conclusion, or #check argument.
+-- Never search inside an arbitrary term (in particular, a proof) for applications.
+private def sites (d : Syntax) : Array Site := Id.run do
+  if d.isOfKind ``Parser.Command.check then return #[⟨"check", d[1], #[]⟩]
+  let exampleDecl := d.isOfKind ``Parser.Command.example
+  let sig := if exampleDecl then d[1] else d[2]
+  let mut out := #[]
+  -- Paper may rename shadowed binders. A name is a valid site key only
+  -- when it identifies one binder throughout the enclosing signature.
+  let mut names : NameSet := {}
+  for b in sig[0].getArgs do
+    let ids := if b.isIdent then #[b] else b[1].getArgs
+    for id in ids do
+      if id.isIdent then
+        let name := id.getId.eraseMacroScopes
+        if names.contains name then return #[]
+        names := names.insert name
+    if b.isOfKind ``Parser.Term.explicitBinder && b[3].isNone then
+      if !ids.isEmpty && ids.all Syntax.isIdent then
+        out := out.push { role := "hypothesis", term := b[2][1], binders := ids.map (·.getId.toString) }
+  if exampleDecl then
+    out := out.push { role := "conclusion", term := sig[1][0][1] }
+  else if d.isOfKind ``Parser.Command.theorem then
+    out := out.push { role := "conclusion", term := sig[1][1] }
+  else if d[3].isOfKind ``Parser.Command.declValSimple then
+    out := out.push { role := "body", term := d[3][1] }
+  return out
+
+private structure Record where
+  ctx : ContextInfo
+  info : TermInfo
+  expr : Expr
+
+private abbrev Key := Name × Nat × Nat
+private abbrev Index := Std.HashMap Key (List Record)
+
+private def key? (s : Syntax) : Option Key := do
+  let .original .. := s.getHeadInfo | none
+  let some (.original ..) := s.getTailInfo? | none
+  let r ← s.getRange?
+  return (s.getKind, r.start.byteIdx, r.stop.byteIdx)
+
+-- Index one command at a time. Do not instantiate or retain terms from the proof.
+private def index (tree : InfoTree) (stop : String.Pos.Raw) : Index :=
+  tree.foldInfo (init := {}) fun ctx info acc => Id.run do
+    let .ofTermInfo t := info | return acc
+    let some k := key? t.stx | return acc
+    if k.2.2 > stop.byteIdx then return acc
+    let e := if t.expr.hasMVar then (instantiateMVarsCore ctx.mctx t.expr).1 else t.expr
+    return acc.alter k fun rs => some (⟨ctx, t, e⟩ :: rs.getD [])
+
+-- A shared binder can give several records for a single occurrence. Never
+-- disambiguate by traversal order, or by searching for an equal value elsewhere.
+private def record? (idx : Index) (s : Syntax) (binder := false) : Option Record := do
+  let rs ← idx.get? (← key? s)
+  let r :: rest := rs.filter (·.info.isBinder == binder) | none
+  guard (!r.expr.hasMVar && !r.expr.hasSorry)
+  guard (rest.all fun x => x.ctx.parentDecl? == r.ctx.parentDecl? && x.expr.equal r.expr)
+  return r
+
+private structure Slot where
+  name : Name
+  mode : BinderInfo
+
+private structure Target where
+  selection : Lsp.Range
+  slots : Array Slot
+  predicate : Bool
+
+-- Compare the parsed binders with the actual telescope. Lean may prepend
+-- implicit parameters, but a function-valued result is not another source slot.
+private def target? (env : Environment) (d : Syntax) (selection : Lsp.Range) (n : Name) : Option Target := do
+  let .defnInfo c ← env.find? n | none
+  guard (d[3].isOfKind ``Parser.Command.declValSimple)
+  guard (!c.type.hasSorry && !c.type.hasMVar && !c.value.hasSorry)
+  let .sort u ← (Kernel.check env {} c.type).toOption | none
+  guard (!u.isZero) -- exclude a proof-valued def
+  let mut source : Array Slot := #[]
+  for b in d[2][0].getArgs do
+    if b.isOfKind ``Parser.Term.instBinder then
+      source := source.push ⟨b[1][0].getId, .instImplicit⟩
+    else
+      let mode ← if b.isIdent || b.isOfKind ``Parser.Term.explicitBinder then some BinderInfo.default
+        else if b.isOfKind ``Parser.Term.implicitBinder then some .implicit
+        else if b.isOfKind ``Parser.Term.strictImplicitBinder then some .strictImplicit
+        else none
+      for id in (if b.isIdent then #[b] else b[1].getArgs) do
+        guard id.isIdent
+        source := source.push ⟨id.getId, mode⟩
+  let mut t := c.type
+  let extra := t.getForallArity - source.size
+  guard (extra == 0 || source.any (·.mode == .default))
+  let mut slots : Array Slot := #[]
+  let mut seen : NameSet := {}
+  let mut lctx : LocalContext := {}
+  while let .forallE name dom body mode := t do
+    guard (!dom.isOptParam && !dom.isAutoParam && !name.isAnonymous && !seen.contains name)
+    seen := seen.insert name
+    if slots.size < extra then guard (mode != .default)
+    else
+      let b ← source[slots.size - extra]?
+      guard (b.mode == mode && (b.name == name || (b.name.isAnonymous && mode == .instImplicit)))
+    slots := slots.push ⟨name, mode⟩
+    -- Open each binder so the kernel can reduce a dependent result alias.
+    let id : FVarId := ⟨name⟩
+    lctx := lctx.mkLocalDecl id name dom mode
+    t := body.instantiate1 (.fvar id)
+  guard (slots.size == source.size + extra)
+  let result ← (Kernel.whnf env lctx t).toOption
+  guard (!result.isForall)
+  return ⟨selection, slots, result.isProp⟩
+
+-- Keep notation only if its elaboration agrees with the printed operation,
+-- including the instance and the order of both operands.
+private partial def printable (stx : Syntax) (input : Expr) : MetaM Bool := do
+  let s := Parser.Term.dropParens stx
+  let e := input.consumeMData
+  if s.isIdent then
+    if let .fvar id := e then return (← id.getDecl).userName == s.getId
+    return s.getId.isAtomic && e.isConstOf s.getId
+  if let some n := s.isNatLit? then
+    return e.equal (mkNatLit n) || e.equal (mkRawNatLit n)
+  let args := e.getAppArgs
+  if s.isOfKind `«term__[_]» then
+    unless e.isAppOfArity ``GetElem.getElem 8 &&
+        args[4]!.isAppOfArity ``Vector.instGetElemNatLt 2 do return false
+    return (← printable s[0] args[5]!) && (← printable s[2] args[6]!)
+  unless e.isApp && e.appFn!.isApp && s.getNumArgs == 3 do return false
+  let a := e.appFn!.appArg!
+  let b := e.appArg!
+  let ok := match s.getKind with
+    | `«term_+_» => e.equal (mkNatAdd a b)
+    | `«term_*_» => e.equal (mkNatMul a b)
+    | `«term_-_» => e.equal (mkNatSub a b)
+    | `«term_/_» => e.equal (mkNatDiv a b)
+    | `«term_∪_» => e.isAppOfArity ``Union.union 4
+    | `«term_∩_» => e.isAppOfArity ``Inter.inter 4
+    | _ => false
+  unless ok do return false
+  return (← printable s[0] a) && (← printable s[2] b)
+
+private def argument (name : Name) (range : Lsp.Range) (stx : Syntax) : Json :=
+  let fields := [("name", toJson name.toString), ("range", toJson range)]
+  if let some n := (Parser.Term.dropParens stx).isNatLit? then
+    Json.mkObj (("nat", toJson (toString n)) :: fields)
+  else Json.mkObj fields
+
+-- A #check reading can introduce a new preamble. Preserve the heads of its
+-- types: a short name such as Set might actually denote a structure projection.
+private def premiseType (e : Expr) (fuel : Nat := 16) : OptionT MetaM Json := do
+  let fuel + 1 := fuel | failure
+  let e := e.consumeMData
+  if e.isType0 then return Json.mkObj [("sort", "Type")]
+  if e.isProp then return Json.mkObj [("sort", "Prop")]
+  if let .fvar id := e then
+    let name := (← id.getDecl).userName
+    guard (!name.hasMacroScopes)
+    return Json.mkObj [("local", toJson name.toString)]
+  if let some n := e.nat? <|> e.rawNatLit? then
+    guard (e.equal (mkNatLit n) || e.equal (mkRawNatLit n))
+    return Json.mkObj [("nat", toJson (toString n))]
+  if e.isApp && e.appFn!.isApp then
+    let a := e.appFn!.appArg!
+    let b := e.appArg!
+    if e.equal (mkNatAdd a b) then
+      return Json.mkObj [("add", Json.arr #[← premiseType a fuel, ← premiseType b fuel])]
+  let .const name _ := e.getAppFn | failure
+  let args ← e.getAppArgs.mapM fun a => premiseType a fuel
+  return Json.mkObj [("name", toJson name.toString), ("args", Json.arr args)]
+
+private abbrev Targets := Std.HashMap Name Target
+
+private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner : Lsp.Position)
+    (site : Site) (s : Syntax) (r : Record) : OptionT MetaM Json := do
+  let e := r.expr
+  let .const n _ := e.getAppFn | failure
+  let some target := targets.get? n | failure
+  let (head, named, pos, ellipsis) ← Term.expandApp s
+  guard (head.isIdent && !ellipsis)
+  let some h := record? idx head | failure
+  guard (h.ctx.parentDecl? == r.ctx.parentDecl? && h.expr.equal e.getAppFn)
+  let inferred ← instantiateMVars (← inferType e)
+  guard (!inferred.hasMVar && !inferred.hasSorry)
+  -- A coerced RHS can retain a TermInfo for the uncoerced application.
+  if site.role == "body" then
+    if let some expected := r.info.expectedType? then
+      guard ((← instantiateMVars expected).equal inferred)
+  let actual := e.getAppArgs
+  let mut args := #[]
+  let mut p := 0
+  let mut used := 0
+  for arg in actual, i in [:actual.size] do
+    let some slot := target.slots[i]? | failure
+    -- Only explicit slots can consume named arguments. A supplied implicit or
+    -- instance fails the count check below, even if it is a closed term.
+    if slot.mode != .default then continue
+    let input ← if let some a := named.find? (·.name == slot.name) then do
+        used := used + 1
+        pure a.val
+      else do
+        let some a := pos[p]? | failure
+        p := p + 1
+        pure a
+    let .stx stx := input | failure
+    let some a := record? idx stx | failure
+    guard (a.ctx.parentDecl? == r.ctx.parentDecl? && a.expr.equal arg)
+    guard (← printable stx arg)
+    let some range := m.lspRangeOfStx? stx | failure
+    args := args.push (argument slot.name range stx)
+  guard (p == pos.size && used == named.size)
+  let some range := m.lspRangeOfStx? s | failure
+  -- Include dependencies of types, not just values. In particular, a local
+  -- instance can depend on a parameter absent from every explicit argument.
+  let mut deps := #[]
+  let mut keys := #[]
+  for id in (← (collectFVars {} e).addDependencies).fvarIds do
+    let decl ← id.getDecl
+    let dep ← if decl.userName.hasMacroScopes then do
+      -- An anonymous [C α] has no source name. Require the class and its
+      -- parameter in the preamble; decline more complex anonymous instances.
+      guard decl.binderInfo.isInstImplicit
+      let .app (.const cls _) (.fvar param) := (← instantiateMVars decl.type).consumeMData | failure
+      guard cls.isAtomic
+      pure <| Json.mkObj [("className", toJson cls.toString),
+        ("parameter", toJson (← param.getDecl).userName.toString)]
+    else pure (toJson decl.userName.toString)
+    guard (!keys.contains dep)
+    keys := keys.push dep
+    let mut fields := [("key", dep)]
+    -- Named applications can also introduce a preamble in declarations
+    -- which would otherwise use the fallback formula.
+    if site.role == "check" || decl.type.isConstOf ``Nat || decl.type.isConstOf ``Int then
+      let type ← premiseType (← instantiateMVars decl.type)
+      fields := ("type", type) :: fields
+    deps := deps.push (Json.mkObj fields)
+  let fields := [("owner", toJson owner), ("role", toJson site.role), ("binders", toJson site.binders),
+    ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args),
+    ("dependencies", toJson deps)]
+  if actual.size == target.slots.size then
+    let result ← whnf inferred
+    guard (!result.isForall && result.isProp == target.predicate)
+    guard (site.role == "body" || site.role == "check" || result.isProp)
+    let fields := if site.role == "body" && (inferred.isConstOf ``Nat || inferred.isConstOf ``Int)
+      then ("domain", toJson inferred.constName!.toString) :: fields else fields
+    return Json.mkObj fields
+  guard (site.role == "check" && target.predicate && named.isEmpty &&
+    target.slots.all (·.mode == .default) && p + 1 == target.slots.size)
+  let .forallE _ domain body .default := inferred | failure
+  let .const typeName _ := domain | failure
+  guard (typeName.isAtomic && !body.hasLooseBVars && (← whnf body).isProp)
+  let some last := target.slots.back? | failure
+  let missing := Json.mkObj [("name", toJson last.name.toString), ("domain", toJson typeName.toString)]
+  return Json.mkObj (("missing", missing) :: fields)
+
+private def collectSite (m : FileMap) (idx : Index) (targets : Targets) (owner : Lsp.Position)
+    (parent : Name) (site : Site) : IO (Option Json) := do
+  let s := Parser.Term.dropParens site.term
+  let some r := record? idx s | return none
+  unless r.ctx.parentDecl? == some parent && r.expr.isApp do return none
+  if s.find? (fun t => t.isToken "_" || t.isOfKind ``Parser.Term.syntheticHole ||
+      t.isOfKind ``Parser.Term.omission) |>.isSome then return none
+  let some outer := record? idx site.term | return none
+  unless outer.ctx.parentDecl? == some parent && outer.expr.equal r.expr do return none
+  try
+    r.info.runMetaM r.ctx (application? m idx targets owner site s r).run
+  catch _ => return none
+
+private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) : IO Json := do
+  let mut declarations := #[]
+  let mut applications := #[]
+  let mut targets : Targets := {}
+  for cmd in (Language.Lean.foldCmdSnaps? snap #[] (·.push ·)).getD #[] do
+    let check := cmd.stx.isOfKind ``Parser.Command.check
+    unless check || cmd.stx.isOfKind ``Parser.Command.declaration do continue
+    let d := if check then cmd.stx else cmd.stx[1]
+    let definition := d.isOfKind ``Parser.Command.definition || d.isOfKind ``Parser.Command.abbrev
+    let exampleDecl := d.isOfKind ``Parser.Command.example
+    unless check || definition || exampleDecl || d.isOfKind ``Parser.Command.theorem do continue
+    let ref := if check || exampleDecl then d[0] else getDeclarationSelectionRef d
+    let some selection := m.lspRangeOfStx? ref | continue
+    let uses := (sites d).filter fun site => (Parser.Term.dropParens site.term).isOfKind ``Parser.Term.app
+    if uses.isEmpty && !definition then continue
+    let some stop := ((uses.back?.map (·.term)).getD ref).getTailPos? | continue
+    let some tree := cmd.elabSnap.infoTreeSnap.get.infoTree? | continue
+    let idx := index tree stop
+    let env := cmd.elabSnap.resultSnap.get.cmdState.env
+    let mut parent := `_check
+    unless check do
+      let some r := record? idx ref true | continue
+      let some n := r.expr.constName? | continue
+      unless exampleDecl do
+        let some dr := declRangeExt.find? env n | continue
+        unless (Lsp.DeclInfo.ofDeclarationRanges dr).selectionRange == selection do continue
+      parent := n
+    for site in uses do
+      if let some app ← collectSite m idx targets selection.start parent site then
+        applications := applications.push app
+    if definition then
+      let some target := target? env d selection parent | continue
+      targets := targets.insert parent target
+      let params := (target.slots.filter (·.mode == .default)).map (·.name.toString)
+      declarations := declarations.push <| Json.mkObj [("selection", toJson selection),
+        ("name", toJson parent.toString), ("parameters", toJson params), ("predicate", toJson target.predicate)]
+  return Json.mkObj [("declarations", Json.arr declarations), ("applications", Json.arr applications)]
+
+open Lean Lean.Server Lean.Server.FileWorker Lean.Lsp
+
+-- The watchdog only routes registered request methods. Attach a notification to
+-- the existing diagnostics barrier instead of registering a plugin or checking
+-- the buffer again. The worker's output channel preserves message order.
+private def sendReadings : WorkerM Unit := do
+  let doc := (← get).doc
+  let m := doc.meta.text
+  unless m.source.contains "Prose:" do return
+  try
+    let facts ← collect m doc.initSnap
+    let message := Json.mkObj [("uri", toJson doc.meta.uri), ("version", toJson doc.meta.version),
+      ("facts", facts)]
+    (← read).chanOut.sync.send <| .ofMsg <| JsonRpc.Notification.mk "$/prose/readings" message
+  catch _ => pure ()
+
+private partial def serve (i : IO.FS.Stream) : WorkerM Unit := do
+  let msg ← i.readLspMessage
+  let pending ← (← get).pendingRequests.foldlM (init := (← get).pendingRequests) fun acc id r => do
+    return if ← r.requestTask.hasFinished then acc.erase id else acc
+  modify fun st => { st with pendingRequests := pending }
+  match msg with
+  | .request id method (some params) =>
+    if method == "textDocument/waitForDiagnostics" then sendReadings
+    handleRequest id method (toJson params)
+  | .notification "exit" _ => return
+  | .notification method (some params) => handleNotification method (toJson params)
+  | .response id result => handleResponse id result
+  | .responseError id code message _ => handleResponseError id code message
+  | _ => return
+  serve i
+
+def run : IO Unit := do
+  let i ← IO.getStdin
+  let init ← i.readLspRequestAs "initialize" InitializeParams
+  let ⟨_, param⟩ ← i.readLspNotificationAs "textDocument/didOpen" LeanDidOpenTextDocumentParams
+  let src := param.textDocument
+  let doc : DocumentMeta := {
+    uri := src.uri, mod := ← moduleFromDocumentUri src.uri, version := src.version
+    text := src.text.crlfToLf.toFileMap, dependencyBuildMode := .never }
+  unsafe enableInitializersExecution
+  let (ctx, state) ← initializeWorker doc (← IO.getStdout) (← IO.getStderr) init.param {}
+  StateRefT'.run' (s := state) <| ReaderT.run (r := ctx) (serve i)
+
+end ProseReadings
+
+def main : IO Unit := do
+  ProseReadings.run
+  IO.Process.forceExit (α := Unit) 0

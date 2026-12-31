@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { constants, existsSync } from "node:fs"
+import { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
@@ -49,6 +49,28 @@ test("the packed command runs outside the checkout without the private workspace
   assert.equal(article.stderr, "")
   assert.equal(article.stdout, await fileToMarkdown(file))
   assert.match(article.stdout, /The two sides agree by definition/)
+
+  await t.test("packed readings", { skip: process.platform !== "linux" }, async () => {
+    await access(join(installed, "dist", "reading-worker.sh"), constants.X_OK)
+    await access(join(installed, "dist", "ReadingWorker.lean"), constants.R_OK)
+    const fixture = join(dir, "Prose.lean")
+    await copyFile(new URL("../../prose/tests/fixtures/Prose.lean", import.meta.url), fixture)
+    const stdout = execFileSync(process.execPath, [entry, "Prose.lean"], {
+      cwd: dir,
+      timeout: 60_000,
+    })
+    assert.deepEqual(stdout, Buffer.from(await fileToMarkdown(fixture)))
+    const markdown = stdout.toString()
+    assert.doesNotMatch(markdown, /Prose:/)
+    for (const reading of [
+      "$k$ is a decimal digit if and only if $k$ lies in the closed interval $[0, 9]$",
+      "Suppose that $k$ is a decimal digit.",
+      "$k + 1$ lies in the closed interval $[0, 9]$",
+      "$x$ lies in the closed interval $[0, 9]$",
+    ]) {
+      assert(markdown.includes(reading), `Missing reading: ${reading}\n${markdown}`)
+    }
+  })
 
   await writeFile(join(dir, "Broken.lean"), "example : 1 = 2 := by rfl")
   const errors = [

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { EventEmitter, once } from "node:events"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test, { type TestContext } from "node:test"
 import type * as vscode from "vscode"
 import { createPreviewPanel } from "../src/previewPanel.ts"
 import type { Message, Snapshot } from "../src/protocol.ts"
+import { preview as createView } from "./queueDom.ts"
 
 function uri(path: string) {
   return {
@@ -293,4 +294,81 @@ test("untrusted, virtual, outside and symlinked sources cannot start a check", a
   )
   events.emit("receive", { type: "ready" })
   assert.deepEqual(messages.at(-1), rejected)
+})
+
+const readings = { skip: process.platform === "win32" }
+
+test("webview updates both uses after an unsaved reading edit", readings, async (t) => {
+  const { first, events, workspace, preview, panels, state, messages } = await setup(t)
+  const fixture = new URL("../../prose/tests/fixtures/Prose.lean", import.meta.url)
+  const original = await readFile(fixture, "utf8")
+  const before = "is a decimal digit"
+  const after = "is a base ten digit"
+  first.document.getText = () => original
+  workspace.isTrusted = false
+  preview.open()
+  assert.equal(panels(), 0)
+  assert.deepEqual(messages, [])
+
+  const view = await createView("webview")
+  async function render(snapshot: Snapshot, phrase: string, stale: Message[] = []) {
+    assert.deepEqual(
+      snapshot.diagnostics.filter((d) => d.severity === 1),
+      [],
+    )
+    view.send(snapshot)
+    // Deliver old entries while the new requests for the same indices are pending.
+    for (const reply of stale) view.send(reply)
+    assert.doesNotMatch(view.cards.textContent, /is a decimal digit/)
+    const replies: Message[] = []
+    for (const name of ["IsDigit", "digit_bound"]) {
+      const index = snapshot.labels.indexOf(name)
+      const request = view.requests.find(
+        (q) => q.revision === snapshot.revision && q.type === "entry" && q.index === index,
+      )
+      assert.ok(request, `missing request for ${name}`)
+      const pending = once(events, "entry", { signal: AbortSignal.timeout(15_000) })
+      events.emit("receive", request)
+      const [reply] = (await pending) as [Message]
+      assert.equal(reply.type, "entry")
+      assert.equal(reply.revision, snapshot.revision)
+      assert.equal(reply.index, index)
+      assert.ok(reply.entry?.paragraphs)
+      const sentences = reply.entry.paragraphs.map((block) => {
+        assert.ok("paragraph" in block)
+        return block.paragraph.map((run) => (typeof run === "string" ? run : run.math)).join("")
+      })
+      const expected =
+        name === "IsDigit"
+          ? `We say that k ${phrase} if and only if k lies in the closed interval`
+          : `Suppose that k ${phrase}.`
+      assert.ok(
+        sentences.some((sentence) => sentence.startsWith(expected)),
+        sentences.join(" "),
+      )
+      view.send(reply)
+      replies.push(reply)
+      const card = view.cards.children[index]
+      assert.equal(card.querySelector(".sources"), undefined)
+      assert.ok(card.querySelector(".paper").textContent.startsWith(sentences.join("")))
+    }
+    assert.doesNotMatch(view.cards.textContent, /Prose:/)
+    return replies
+  }
+
+  workspace.isTrusted = true
+  preview.open()
+  const initial = await state("checked")
+  const old = await render(initial, before)
+  first.document.getText = () => original.replace(before, after)
+  first.document.version++
+  events.emit("edit", { document: first.document, contentChanges: [{}] })
+  const updated = await state("checked")
+  assert.ok(updated.revision > initial.revision)
+  assert.equal(updated.changedIndex, updated.labels.indexOf("IsDigit"))
+  await render(updated, after, old)
+  const current = view.cards.textContent
+  assert.doesNotMatch(current, /is a decimal digit/)
+  for (const reply of old) view.send(reply)
+  assert.equal(view.cards.textContent, current)
 })

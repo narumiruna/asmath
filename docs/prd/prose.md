@@ -8,7 +8,7 @@
 
 A reader who sees `InRange 0 9 k` must find the definition to learn which argument is the value and whether the endpoints are included. The author knows how to say this: “$k$ lies in the closed interval $[0, 9]$.” Today, adding support for a new concept can require a change to the renderer. Writing an explanation at every use instead makes it easy for those explanations to disagree.
 
-The [CLI](../../packages/prose-cli/README.md) is now `prose`. An earlier local prototype recognized `Read as:` in the same file and printed a separate reading after the definition. The proposed format uses `Prose:` with [Verso inline math](https://verso.lean-lang.org/doc/latest/Verso-Markup/) and integrates the reading into the sentence. Registry installation below is a target, not an instruction for this checkout.
+The [CLI](../../packages/prose-cli/README.md) is now `prose`. An earlier local prototype recognized `Read as:` in the same file and printed a separate reading after the definition. The [checked Paper implementation](../../README.md#author-defined-readings) uses `Prose:` with [Verso inline math](https://verso.lean-lang.org/doc/latest/Verso-Markup/) and integrates the reading into the sentence. Registry installation below is a target, not an instruction for this checkout.
 
 ## Goals and non-goals
 
@@ -120,7 +120,7 @@ If a reading is invalid or Lean cannot confirm the argument mapping, show the sa
 
 ## Dependencies and open questions
 
-- **Resolution:** The CLI and previews need declaration and argument information for the exact file revision. Until it is available, previews use the fallback in P7, not results from an earlier revision.
+- **Resolution:** The CLI and previews use the file worker's checked snapshot on supported POSIX toolchains. When this evidence is missing, previews use the fallback in P7, not results from an earlier revision. Native Windows and other Lean versions need separate validation.
 - **Compatibility:** Should the new release also recognize `Read as:` and the `asmath` command during migration?
 - **Distribution:** The CLI bundles the default renderer; the library remains a separate workspace. Check for an existing `prose` command before installing because the [unrelated npm package `prose`](https://www.npmjs.com/package/prose) also installs one.
 - **Imported definitions:** A later proposal could combine imported docstrings with a project dictionary (_Lexicon_) for libraries that authors cannot edit. Before expansion, decide how to match signatures, handle changes in dependencies, and resolve conflicting readings. A test case should use two imported definitions with the same short name and apply a dictionary entry to only one, without modifying either library.

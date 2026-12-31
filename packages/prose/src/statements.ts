@@ -1,6 +1,7 @@
 import {
   type Binding,
   builtin,
+  context,
   declaration,
   definesAtom,
   type Expr,
@@ -8,6 +9,7 @@ import {
   equalValues,
   exampleFunction,
   expandAlias,
+  expression,
   fresh,
   isCondition,
   minimizer,
@@ -18,8 +20,9 @@ import {
   type Statement,
 } from "./declarations.ts"
 import { finiteResult, structuralStatement } from "./equations.ts"
-import { customOperator, type Part, parts, render } from "./math.ts"
+import { customOperator, type Part, parts, readingOperand, render } from "./math.ts"
 import type { Block } from "./paper.ts"
+import type { Phrase, PremiseType, Readings } from "./reading-uses.ts"
 import { type Declaration, hasInstanceCommands } from "./source.ts"
 
 const tex = String.raw
@@ -409,11 +412,199 @@ function joined(items: Run[][]): Run[] {
 function list(intro: string, items: Run[][]): Block[] {
   return items.length ? [{ paragraph: [intro, ...joined(items), "."] }] : []
 }
-function background(stmt: Statement, show: Format) {
+function phrase({ template, values }: Pick<Phrase, "template" | "values">): Run[] {
+  function slot(name: string, operand = false) {
+    const value = values.get(name)
+    if (!value) throw Error("Unbound reading slot")
+    const tex = readingOperand(value)
+    if (!tex) throw Error("Unsupported reading operand")
+    return operand && value.length > 1 ? `(${tex})` : tex
+  }
+  const result = template.map((part) => {
+    if (typeof part === "string") return part
+    if (part.kind === "slot") return math(slot(part.name))
+    if (part.kind === "interval")
+      return math(`${part.left}${slot(part.lo)}, ${slot(part.hi)}${part.right}`)
+    return math(`${slot(part.left, true)} ${symbol(part.op)} ${slot(part.right, true)}`)
+  })
+  const last = result.at(-1)
+  if (typeof last === "string") result[result.length - 1] = last.replace(/\.$/, "")
+  return result
+}
+
+// Distinct Lean spellings can be identical in print, e.g. x_1 and x₁.
+// Never introduce a reading that equates those names or captures a dependency.
+function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
+  const names = new Map<string, string>()
+  function reserve(part: Part) {
+    if (typeof part !== "string") return part.args.forEach(reserve)
+    if (!part) return
+    const tex = symbol(part)
+    if (names.has(tex) && names.get(tex) !== part) throw Error("Ambiguous printed name")
+    names.set(tex, part)
+  }
+  const bound = new Map(bindings.map((b) => [b.name, b]))
+  const premises = new Map<Binding, PremiseType>()
+  for (const name of bound.keys()) reserve(name)
+  for (const p of phrases) {
+    if (!p) continue
+    for (const { key, type } of p.dependencies) {
+      let binding: Binding | undefined
+      if (typeof key === "string") binding = bound.get(key)
+      else {
+        const param = bound.get(key.parameter)
+        const matches = bindings.filter(
+          (b) =>
+            b.instance &&
+            b.type?.kind === "apply" &&
+            builtin(b.type.head, key.className) &&
+            b.type.args.length === 1 &&
+            param &&
+            refers(b.type.args[0], param),
+        )
+        if (matches.length !== 1) throw Error("Missing or ambiguous reading instance")
+        binding = matches[0]
+      }
+      if (!binding) throw Error("Missing reading dependency")
+      if (type) premises.set(binding, type)
+    }
+    for (const arg of p.values.values()) arg.forEach(reserve)
+    if (p.missing) {
+      // A local value can shadow a global type even with the *same* spelling.
+      if (names.has(symbol(p.missing.domain))) throw Error("Ambiguous predicate domain")
+      reserve(p.missing.domain)
+    }
+  }
+  const types = new Set<string>()
+  for (const b of bindings) if (b.type) reserveNames(b.type, types)
+  for (const name of types) reserve(name)
+  return { names, premises }
+}
+
+// Unlike an ordinary statement, a #check reading introduces its own preamble.
+// Give only confirmed core types special notation. Keep other applications
+// as neutral type annotations, even if their short name looks familiar.
+function premiseType(type: PremiseType, source?: Expr): string {
+  if ("sort" in type) return symbol(type.sort)
+  if ("nat" in type) return type.nat
+  if ("add" in type) return `(${type.add.map((t) => premiseType(t)).join(" + ")})`
+  if ("local" in type) {
+    const name = readingOperand([type.local])
+    if (!name) throw Error("Unsupported local name")
+    return name
+  }
+  if (!type.args.length && ["Nat", "Int"].includes(type.name)) return symbol(type.name)
+  const head = source?.kind === "apply" ? source.head : source
+  const args = source?.kind === "apply" ? source.args : []
+  if (
+    head?.kind !== "ref" ||
+    head.binding ||
+    head.receiver ||
+    !(head.name === type.name || type.name.endsWith(`.${head.name}`)) ||
+    args.length !== type.args.length
+  )
+    throw Error("Unmatched premise type")
+  const name = readingOperand([head.name])
+  if (!name) throw Error("Unsupported premise name")
+  if (!args.length) return name
+  return `${name}(${type.args.map((arg, i) => premiseType(arg, args[i])).join(", ")})`
+}
+
+function checkedExpression(d: Declaration, reading: Phrase): Block[] {
+  // Derive the preamble from supplied terms, not named-argument labels.
+  // Check it against all of Lean's dependencies before replacing the formula.
+  const { scope, needed } = context(d)
+  const { missing } = reading
+  const expressions = [...reading.values.values()].map((arg) => expression(arg, scope))
+  const content = { kind: "claim", conclusion: expressions[0] } as const
+  const bindings = needed(content)
+  const { names: taken, premises } = displayedNames(bindings, [reading])
+  const objects: Run[][] = []
+  const conditions: Run[][] = []
+  for (const b of bindings) {
+    const type = premises.get(b)
+    if (!type || b.notation) throw Error("Unverified premise")
+    const value = premiseType(type, b.type)
+    if (b.instance && !b.referenced) conditions.push([math(value)])
+    else {
+      const domain = "name" in type && !type.args.length && ["Nat", "Int"].includes(type.name)
+      objects.push([math(`${symbol(b.name)} ${domain ? "\\in" : ":"} ${value}`)])
+    }
+  }
+  const intro: Run[] = []
+  if (missing) {
+    // Only core types have a known mathematical interpretation by name.
+    const domain = ["Nat", "Int"].includes(missing.domain)
+      ? symbol(missing.domain)
+      : readingOperand([missing.domain])
+    if (!domain) throw Error("Unsupported predicate domain")
+    let name = missing.name
+    if (taken.has(symbol(name))) name = fresh("x'", new Set(taken.keys()))
+    const values = new Map(reading.values)
+    values.set(missing.name, [name])
+    reading = { ...reading, values }
+    intro.push(
+      "The predicate on ",
+      math(domain),
+      " holds for ",
+      math(symbol(name)),
+      " exactly when ",
+    )
+  }
+  return [
+    ...list("Let ", objects),
+    ...list("Suppose that ", conditions),
+    { paragraph: [...intro, ...phrase(reading), "."] },
+  ]
+}
+
+// A verified named application bypasses the ordinary assignment fallback.
+// It does not verify any of the other names in the surrounding statement.
+function neutralFormula(e: Expr): string {
+  if (e.kind === "apply")
+    return `${neutralFormula(e.head)}(${e.args.map(neutralFormula).join(", ")})`
+  if (
+    e.kind === "binary" &&
+    ["=", "≠", "≤", "<", "≥", ">"].includes(e.op) &&
+    e.left.kind !== "binary" &&
+    e.right.kind !== "binary"
+  )
+    return `${neutralFormula(e.left)} ${symbol(e.op)} ${neutralFormula(e.right)}`
+  // An independent, verified application may have no reading of its own.
+  // Keep its named arguments in place instead of guessing a positional order.
+  if (e.kind === "raw" && e.grouped && e.tokens[1] === ":=") {
+    const label = readingOperand(e.tokens.slice(0, 1))
+    const value = readingOperand(e.tokens.slice(2))
+    if (label && value) return `${label} := ${value}`
+  }
+  if (e.kind !== "ref") throw Error("Unsupported surrounding formula")
+  const name = e.receiver
+    ? e.receiver.name + e.name.slice(e.name.indexOf("."))
+    : (e.binding?.name ?? e.name)
+  if (name === "Nat" || name === "Int") return tex`\text{${name}}`
+  if (/^[\p{L}][\p{L}\d']*(?:\.[\p{L}][\p{L}\d']*)+$/u.test(name)) return tex`\text{${name}}`
+  const label = readingOperand([name])
+  if (!label) throw Error("Unsupported surrounding name")
+  return label
+}
+
+function neutralType(name: string, type: Expr, domain?: string) {
+  if ((domain === "Nat" || domain === "Int") && builtin(type, domain))
+    return `${name} \\in ${symbol(domain)}`
+  return `${name} : ${neutralFormula(type)}`
+}
+
+function background(
+  stmt: Statement,
+  show: Format,
+  readings?: Readings,
+  premises?: Map<Binding, PremiseType>,
+) {
   const objects: Run[][] = []
   const conditions: Run[][] = []
   const instances = stmt.bindings.filter((b) => b.instance)
   const described = new Set<Binding>()
+  const stated = new Set<Phrase | Expr>()
   for (const b of stmt.bindings) {
     if (!b.type) continue
     const type = b.type
@@ -424,6 +615,29 @@ function background(stmt: Statement, show: Format) {
     if (described.has(b)) continue
     if (b.notation) {
       objects.push([math(`${symbol(b.name)} := ${show(type)}`)])
+      continue
+    }
+    const premise = readings?.hypotheses.get(b.name)
+    if (premise) {
+      if (b.referenced || stmt.content.kind === "definition")
+        objects.push([math(symbol(b.name)), " be a proof that ", ...phrase(premise)])
+      else if (!stated.has(premise)) {
+        // Multiple binders may share the same occurrence of a hypothesis.
+        stated.add(premise)
+        conditions.push(phrase(premise))
+      }
+      continue
+    }
+    if (readings?.named) {
+      const evidence = premises?.get(b)
+      const domain = evidence && "name" in evidence ? evidence.name : undefined
+      if (
+        b.instance ||
+        (readings.named.predicates.has(b.name) && !b.referenced && stmt.content.kind === "claim")
+      ) {
+        if (!stated.has(type)) conditions.push([math(show(type))])
+        stated.add(type)
+      } else objects.push([math(neutralType(symbol(b.name), type, domain))])
       continue
     }
     const order = monotonicity(type)
@@ -438,7 +652,10 @@ function background(stmt: Statement, show: Format) {
           order.increasing ? " is nondecreasing on " : " is nonincreasing on ",
           math(show(order.domain)),
         ])
-      else conditions.push([math(show(type))])
+      else if (!readings || !stated.has(type)) {
+        stated.add(type)
+        conditions.push([math(show(type))])
+      }
       continue
     }
     if (universe(type)) {
@@ -503,9 +720,39 @@ function background(stmt: Statement, show: Format) {
   return [...list("Let ", objects), ...list("Suppose that ", conditions)]
 }
 
-function definition(stmt: Statement, show: Format): Block[] {
+function definition(stmt: Statement, show: Format, readings?: Readings): Block[] {
   if (stmt.content.kind !== "definition") return []
   const { result, value } = stmt.content
+  const parameters = stmt.bindings.filter((b) => b.explicit)
+  const args = parameters.map((b) => symbol(b.name))
+  const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
+  const declared = !result
+    ? lhs
+    : readings?.named
+      ? neutralType(lhs, result, readings.body?.domain)
+      : typed(lhs, result, show)
+  if (readings?.own || readings?.body || readings?.named) {
+    const { own, body } = readings
+    const rhs = body ? phrase(body) : [math(show(value))]
+    let description: Run[] = []
+    if (own) {
+      // Match the original telescope but use the same fresh names as the formula.
+      const slots = own.target.parameters
+      if (
+        slots.length !== parameters.length ||
+        parameters.some((b, i) => (b.originalName ?? b.name) !== slots[i])
+      )
+        throw Error("Unmatched definition parameters")
+      const values = new Map(slots.map((name, i) => [name, [parameters[i].name]]))
+      const words = phrase({ template: own.template, values })
+      if (own.target.predicate)
+        return [{ paragraph: ["We say that ", ...words, " if and only if ", ...rhs, "."] }]
+      description = [", ", ...words, ","]
+    }
+    if (builtin(result, "Prop") || body?.predicate)
+      return [{ paragraph: ["The condition ", math(lhs), " means that ", ...rhs, "."] }]
+    return [{ paragraph: ["Define ", math(declared), ...description, " to be ", ...rhs, "."] }]
+  }
   const minimum = minimizer(stmt)
   if (minimum) {
     const f = symbol(minimum.f.name)
@@ -528,8 +775,6 @@ function definition(stmt: Statement, show: Format): Block[] {
       { display: tex`\operatorname{dom}(${f}) := \{${x}\mid ${f}(${x})\ne +\infty\}.` },
     ]
   }
-  const args = stmt.bindings.filter((b) => b.explicit).map((b) => symbol(b.name))
-  const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
   if (value.kind === "binder" && value.op === "⨅" && result && builtin(result, "EReal")) {
     const rhs =
       value.body.kind === "binary" && value.body.op === ":" && builtin(value.body.right, "EReal")
@@ -543,7 +788,6 @@ function definition(stmt: Statement, show: Format): Block[] {
   const rhs = stmt.source.kind === "abbrev" ? expandAlias(stmt, value) : value
   if (builtin(result, "Prop"))
     return [paragraph`The condition ${lhs} means that`, { display: `${show(rhs)}.` }]
-  const declared = result ? typed(lhs, result, show) : lhs
   return [paragraph`Define ${declared} by`, { display: `${lhs} := ${show(rhs)}.` }]
 }
 
@@ -741,12 +985,21 @@ function claim(stmt: Statement, show: Format, conclusion: Expr): Block[] {
 }
 
 /** Undefined retains the existing rendering for fragments outside this grammar. */
-export function statementBlocks(d: Declaration, hover?: string | null): Block[] | undefined {
+export function statementBlocks(
+  d: Declaration,
+  hover?: string | null,
+  readings?: Readings,
+): Block[] | undefined {
   try {
+    if (readings?.check) return checkedExpression(d, readings.check)
     // Preserve the specialized metric projection, cone and product-space notation
     // and the existing renderer for local assignments and unsupported clauses.
     const text = `${d.signature} ${["def", "abbrev", "inductive"].includes(d.kind) ? d.body : ""}`
-    if (customOperator(d, hover) || /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b|:=/.test(text))
+    if (
+      customOperator(d, hover) ||
+      /\b(?:ProperCone|WithLp|EuclideanSpace|let)\b/.test(text) ||
+      (text.includes(":=") && !readings?.named)
+    )
       return
     // The equations after a universally quantified claim are proof branches,
     // not defining equations. Read only the stated conclusion here.
@@ -788,16 +1041,39 @@ export function statementBlocks(d: Declaration, hover?: string | null): Block[] 
         stmt.bindings.pop()
       }
     }
-    const show = formatter(stmt)
+    if (readings?.named) {
+      if (stmt.content.kind !== "claim" && stmt.content.kind !== "definition") return
+      // Do not re-tokenize a compound numeral as several positional arguments.
+      if (/\b(?:0[bBoOxX]|\d+(?:_|(?:\.\d*)?[eE][+-]?\d))/.test(text)) return
+    }
+    const show = readings?.named ? neutralFormula : formatter(stmt)
+    const names =
+      readings &&
+      displayedNames(stmt.bindings, [
+        readings.body,
+        readings.conclusion,
+        ...readings.hypotheses.values(),
+      ])
+    const preamble = () => background(stmt, show, readings, names?.premises)
+    if (
+      readings &&
+      stmt.content.kind === "claim" &&
+      (readings.conclusion || readings.hypotheses.size)
+    ) {
+      const conclusion = readings.conclusion
+        ? phrase(readings.conclusion)
+        : [math(show(stmt.content.conclusion))]
+      return [...preamble(), { paragraph: ["Then ", ...conclusion, "."] }]
+    }
     const body =
       stmt.content.kind === "definition"
-        ? definition(stmt, show)
+        ? definition(stmt, show, readings)
         : stmt.content.kind === "record"
           ? record(stmt, show)
           : stmt.content.kind === "claim"
             ? claim(stmt, show, stmt.content.conclusion)
             : structural(stmt, show)
-    if (body.length) return [...background(stmt, show), ...body]
+    if (body.length) return [...preamble(), ...body]
   } catch {
     return
   }

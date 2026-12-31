@@ -174,6 +174,35 @@ function identifier(s: string): string {
   return `\\text{${safe}}`
 }
 
+export function hasSpecialSymbol(name: string) {
+  return symbols.has(name)
+}
+
+// Reading slots are already delimited by Lean. Render only simple operands,
+// without the spelling-based function rewrites in the general formula renderer.
+export function readingOperand(xs: Part[]): string | undefined {
+  const out: string[] = []
+  let operand = true
+  for (const x of xs) {
+    if (typeof x !== "string") {
+      if (x.open !== (operand ? "(" : "[")) return
+      const inner = readingOperand(x.args)
+      if (!inner) return
+      const pair = delimiters.get(x.open)
+      if (!pair) return
+      out.push(tex`\left${pair[0]} ${inner} \right${pair[1]}`)
+      operand = false
+      continue
+    }
+    if (operand) {
+      if (symbols.has(x) || !/^(?:\d+|[\p{L}_][\p{L}\p{M}\d_'₀-₉]*)$/u.test(x)) return
+    } else if (!["+", "-", "*", "/", "∩", "∪"].includes(x)) return
+    out.push(identifier(x))
+    operand = !operand
+  }
+  if (!operand) return out.join(" ")
+}
+
 function arg(p: Part, ungroup = false): string {
   if (typeof p === "string") return identifier(p)
   if (ungroup && p.open === "(") {

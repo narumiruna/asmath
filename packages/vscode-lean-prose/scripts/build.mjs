@@ -1,4 +1,4 @@
-import { copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { build } from "esbuild"
@@ -14,6 +14,7 @@ await build({
   target: "node22",
   bundle: true,
   external: ["vscode"],
+  define: { "import.meta.dirname": "__dirname" },
   sourcemap: true,
 })
 await build({
@@ -32,8 +33,14 @@ const base = await readFile(require.resolve("@narumitw/prose/style.css"), "utf8"
 const style = await readFile("src/webview/style.css", "utf8")
 await writeFile(`${web}/style.css`, `${base}\n${style}`)
 
+const document = require.resolve("@narumitw/prose/document")
+for (const name of ["reading-worker.sh", "ReadingWorker.lean"]) {
+  await copyFile(join(dirname(document), name), join("dist", name))
+}
+await chmod("dist/reading-worker.sh", 0o755)
+
 await copyFile("../../LICENSE", "dist/LICENSE.txt")
-const core = createRequire(require.resolve("@narumitw/prose/document"))
+const core = createRequire(document)
 const rpc = dirname(core.resolve("vscode-jsonrpc/node.js"))
 await copyFile(join(katex, "../LICENSE"), "dist/KaTeX-LICENSE.txt")
 await copyFile(join(rpc, "License.txt"), "dist/vscode-jsonrpc-LICENSE.txt")
