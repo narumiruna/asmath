@@ -23,6 +23,7 @@ type Application = {
   range: Range
   target: Range
   args: { name: string; range: Range; nat?: string }[]
+  domain?: "Nat" | "Int"
   missing?: { name: string; domain: string }
 }
 export type ReadingFacts = { declarations: Target[]; applications: Application[] }
@@ -31,6 +32,7 @@ export type Phrase = {
   template: ReadingPart[]
   predicate: boolean
   values: Map<string, Part[]>
+  domain?: "Nat" | "Int"
   dependencies: Dependency[]
   missing?: { name: string; domain: string }
 }
@@ -41,7 +43,7 @@ export type Readings = {
   conclusion?: Phrase
   check?: Phrase
   hypotheses: Map<string, Phrase>
-  named: boolean
+  named?: { predicates: Set<string> }
 }
 
 // Lean has already established the argument boundary. Only tokenize inside it
@@ -95,12 +97,12 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     const names = text.join(" ").match(/[\p{L}_][\p{L}\p{M}\p{N}_']*/gu) ?? []
     return names.some((name) => (shadowed.get(name) ?? Infinity) <= start)
   }
-  const namedSites = new Map<Declaration, Range[]>()
+  const namedSites = new Map<Declaration, Application[]>()
   const targets = new Map<number, { target: Target; template?: ReadingPart[] }>()
   function uses(d: Declaration) {
     let result = readings.get(d)
     if (!result) {
-      result = { hypotheses: new Map(), named: false }
+      result = { hypotheses: new Map() }
       readings.set(d, result)
     }
     return result
@@ -136,7 +138,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       (app.role === "check") !== (d.kind === "expr")
     )
       continue
-    const named = slice(app.range).includes(":=")
+    const named = maskComments(slice(app.range)).clean.includes(":=")
     if (!template && !named) continue
     const values = new Map<string, Part[]>()
     for (const arg of app.args) {
@@ -161,7 +163,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     // has no reading. Other sites in the statement can still use theirs.
     if (named) {
       const sites = namedSites.get(d) ?? []
-      sites.push(app.range)
+      sites.push(app)
       namedSites.set(d, sites)
     }
     if (!template) continue
@@ -170,6 +172,7 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
       predicate: target.predicate,
       values,
       dependencies: app.dependencies,
+      domain: app.domain,
       missing: app.missing,
     }
     const result = uses(d)
@@ -188,9 +191,12 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     const separator = clean.lastIndexOf(":=", offset(d.bodyStart) - start)
     const usesOnly = [...clean.matchAll(/:=/g)].every(({ index }) => {
       const at = start + index
-      return index === separator || sites.some((r) => offset(r.start) <= at && at < offset(r.end))
+      return (
+        index === separator ||
+        sites.some(({ range }) => offset(range.start) <= at && at < offset(range.end))
+      )
     })
-    if (usesOnly) reading.named = true
+    if (usesOnly) reading.named = { predicates: new Set(sites.flatMap((s) => s.binders)) }
   }
   return readings
 }

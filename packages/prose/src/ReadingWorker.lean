@@ -237,7 +237,9 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
     guard (!keys.contains dep)
     keys := keys.push dep
     let mut fields := [("key", dep)]
-    if site.role == "check" then
+    -- Named applications can also introduce a preamble in declarations
+    -- which would otherwise use the fallback formula.
+    if site.role == "check" || decl.type.isConstOf ``Nat || decl.type.isConstOf ``Int then
       let type ← premiseType (← instantiateMVars decl.type)
       fields := ("type", type) :: fields
     deps := deps.push (Json.mkObj fields)
@@ -248,6 +250,8 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
     let result ← whnf inferred
     guard (!result.isForall && result.isProp == target.predicate)
     guard (site.role == "body" || site.role == "check" || result.isProp)
+    let fields := if site.role == "body" && (inferred.isConstOf ``Nat || inferred.isConstOf ``Int)
+      then ("domain", toJson inferred.constName!.toString) :: fields else fields
     return Json.mkObj fields
   guard (site.role == "check" && target.predicate && named.isEmpty &&
     target.slots.all (·.mode == .default) && p + 1 == target.slots.size)

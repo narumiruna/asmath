@@ -95,7 +95,7 @@ Use one final paragraph on a single line starting with `Prose: `. Extra spaces a
 
 Use simple names and plain prose. Arguments can include variables, natural numbers, vector indexing, parentheses, natural number arithmetic and binary set operations. Paper checks each operation against Lean's result. It keeps the ordinary output for nested function calls, ambiguous printed names and unsupported predicate domains. It also falls back if the statement would omit an assumption, including a local instance or a parameter it depends on.
 
-A theorem can keep a premise with named arguments as a formula and use a reading for its conclusion. A `:=` inside a comment does not count as an assignment. If you supply an implicit or instance parameter by name, Paper keeps the ordinary formula instead. Such an argument has no slot and can change the meaning of the application.
+A theorem can keep a premise with named arguments as a formula and use a reading for its conclusion. When applying a reading to a statement with named arguments, Paper keeps other types and function calls in ordinary notation. If the surrounding formula is too complex to preserve, Paper falls back to the original statement. A `:=` inside a comment does not count as an assignment. If you supply an implicit or instance parameter by name, Paper keeps the ordinary formula instead. Such an argument has no slot and can change the meaning of the application.
 
 For a `#check` reading, Paper uses the types Lean reports for the variables. It uses membership notation for confirmed `Nat` and `Int` types. Other supported types keep a type annotation: for example, a structure field named `Set` does not turn `x : Set b` into a subset claim. If Paper cannot match a type safely, it keeps the ordinary output.
 

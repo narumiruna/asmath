@@ -558,7 +558,48 @@ function checkedExpression(d: Declaration, reading: Phrase): Block[] {
   ]
 }
 
-function background(stmt: Statement, show: Format, readings?: Readings) {
+// A verified named application bypasses the ordinary assignment fallback.
+// It does not verify any of the other names in the surrounding statement.
+function neutralFormula(e: Expr): string {
+  if (e.kind === "apply")
+    return `${neutralFormula(e.head)}(${e.args.map(neutralFormula).join(", ")})`
+  if (
+    e.kind === "binary" &&
+    ["=", "≠", "≤", "<", "≥", ">"].includes(e.op) &&
+    e.left.kind !== "binary" &&
+    e.right.kind !== "binary"
+  )
+    return `${neutralFormula(e.left)} ${symbol(e.op)} ${neutralFormula(e.right)}`
+  // An independent, verified application may have no reading of its own.
+  // Keep its named arguments in place instead of guessing a positional order.
+  if (e.kind === "raw" && e.grouped && e.tokens[1] === ":=") {
+    const label = readingOperand(e.tokens.slice(0, 1))
+    const value = readingOperand(e.tokens.slice(2))
+    if (label && value) return `${label} := ${value}`
+  }
+  if (e.kind !== "ref") throw Error("Unsupported surrounding formula")
+  const name = e.receiver
+    ? e.receiver.name + e.name.slice(e.name.indexOf("."))
+    : (e.binding?.name ?? e.name)
+  if (name === "Nat" || name === "Int") return tex`\text{${name}}`
+  if (/^[\p{L}][\p{L}\d']*(?:\.[\p{L}][\p{L}\d']*)+$/u.test(name)) return tex`\text{${name}}`
+  const label = readingOperand([name])
+  if (!label) throw Error("Unsupported surrounding name")
+  return label
+}
+
+function neutralType(name: string, type: Expr, domain?: string) {
+  if ((domain === "Nat" || domain === "Int") && builtin(type, domain))
+    return `${name} \\in ${symbol(domain)}`
+  return `${name} : ${neutralFormula(type)}`
+}
+
+function background(
+  stmt: Statement,
+  show: Format,
+  readings?: Readings,
+  premises?: Map<Binding, PremiseType>,
+) {
   const objects: Run[][] = []
   const conditions: Run[][] = []
   const instances = stmt.bindings.filter((b) => b.instance)
@@ -585,6 +626,18 @@ function background(stmt: Statement, show: Format, readings?: Readings) {
         stated.add(premise)
         conditions.push(phrase(premise))
       }
+      continue
+    }
+    if (readings?.named) {
+      const evidence = premises?.get(b)
+      const domain = evidence && "name" in evidence ? evidence.name : undefined
+      if (
+        b.instance ||
+        (readings.named.predicates.has(b.name) && !b.referenced && stmt.content.kind === "claim")
+      ) {
+        if (!stated.has(type)) conditions.push([math(show(type))])
+        stated.add(type)
+      } else objects.push([math(neutralType(symbol(b.name), type, domain))])
       continue
     }
     const order = monotonicity(type)
@@ -673,8 +726,12 @@ function definition(stmt: Statement, show: Format, readings?: Readings): Block[]
   const parameters = stmt.bindings.filter((b) => b.explicit)
   const args = parameters.map((b) => symbol(b.name))
   const lhs = symbol(stmt.source.name) + (args.length ? `(${args.join(", ")})` : "")
-  const declared = result ? typed(lhs, result, show) : lhs
-  if (readings?.own || readings?.body) {
+  const declared = !result
+    ? lhs
+    : readings?.named
+      ? neutralType(lhs, result, readings.body?.domain)
+      : typed(lhs, result, show)
+  if (readings?.own || readings?.body || readings?.named) {
     const { own, body } = readings
     const rhs = body ? phrase(body) : [math(show(value))]
     let description: Run[] = []
@@ -984,13 +1041,20 @@ export function statementBlocks(
         stmt.bindings.pop()
       }
     }
-    const show = formatter(stmt)
-    if (readings)
+    if (readings?.named) {
+      if (stmt.content.kind !== "claim" && stmt.content.kind !== "definition") return
+      // Do not re-tokenize a compound numeral as several positional arguments.
+      if (/\b(?:0[bBoOxX]|\d+(?:_|(?:\.\d*)?[eE][+-]?\d))/.test(text)) return
+    }
+    const show = readings?.named ? neutralFormula : formatter(stmt)
+    const names =
+      readings &&
       displayedNames(stmt.bindings, [
         readings.body,
         readings.conclusion,
         ...readings.hypotheses.values(),
       ])
+    const preamble = () => background(stmt, show, readings, names?.premises)
     if (
       readings &&
       stmt.content.kind === "claim" &&
@@ -999,7 +1063,7 @@ export function statementBlocks(
       const conclusion = readings.conclusion
         ? phrase(readings.conclusion)
         : [math(show(stmt.content.conclusion))]
-      return [...background(stmt, show, readings), { paragraph: ["Then ", ...conclusion, "."] }]
+      return [...preamble(), { paragraph: ["Then ", ...conclusion, "."] }]
     }
     const body =
       stmt.content.kind === "definition"
@@ -1009,7 +1073,7 @@ export function statementBlocks(
           : stmt.content.kind === "claim"
             ? claim(stmt, show, stmt.content.conclusion)
             : structural(stmt, show)
-    if (body.length) return [...background(stmt, show, readings), ...body]
+    if (body.length) return [...preamble(), ...body]
   } catch {
     return
   }

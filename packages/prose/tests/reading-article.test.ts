@@ -137,8 +137,48 @@ test("a named premise and a conclusion use their readings independently", suppor
   const onlyRange = theorem(await render(code.replace("Prose: $`n` is a decimal digit.", "")))
   assert(onlyRange.includes("Suppose that $n$ is at least $0$ and $n$ is at most $9$."))
   assert(!onlyRange.includes("decimal digit"))
+  const namedConclusion = code
+    .replace("Prose: $`n` is a decimal digit.", "")
+    .replace("IsDigit n :=", "IsDigit (n := n) :=")
+  const named = theorem(await render(namedConclusion))
+  assert(named.includes("Suppose that $n$ is at least $0$ and $n$ is at most $9$."))
+  assert(named.includes("Then $\\text{IsDigit}(n := n)$."))
   const extra = code.replace("digit_of_bounds (n : Nat)", "digit_of_bounds (n : Nat := 0)")
   assert.equal(theorem(await render(extra)), theorem(await render(withoutTemplates(extra))))
+})
+
+test("named readings keep unrelated types and applications neutral", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose: $`n` is a decimal digit. -/",
+    "def DemoDigit (n : Nat) : Prop := n ≤ 9",
+    "structure DemoCarrier where",
+    "  Set : Type",
+    "  Fin : Type",
+    "  min : Nat → Nat",
+    "namespace DemoCarrier",
+    "def keep (b : DemoCarrier) (x : Set b)",
+    "    (h : DemoDigit (n := 7)) : Set b := x",
+    "abbrev keepFin (b : DemoCarrier) (x : Fin b)",
+    "    (h : DemoDigit (n := 7)) : Fin b := x",
+    "theorem same (b : DemoCarrier) (h : DemoDigit (n := 7)) : min b 7 = min b 7 := rfl",
+    "theorem hex (b : DemoCarrier) (h : DemoDigit (n := 7)) : min b 0xFF = min b 255 := rfl",
+    "end DemoCarrier",
+    "/-- Prose: twice $`n`. -/",
+    "def twice (n : Nat) : Nat := n + n",
+    "def answer : Nat := twice (n := 21)",
+  ].join("\n")
+  const sections = (md: string) => md.split("## Definition `keep`")[1].split(/^## /m)
+  const [keep, fin, same, hex, , answer] = sections(await render(code))
+  const [ordinary, , , plainHex] = sections(await render(withoutTemplates(code)))
+  assert(!ordinary.includes("\\subseteq"))
+  for (const part of [keep, fin, same]) assert(part.includes("$7$ is a decimal digit"))
+  assert(keep.includes("\\text{keep}(b, x, h) : \\text{Set}(b)"))
+  assert(!keep.includes("\\subseteq") && !keep.includes("\\mathcal{P}"))
+  assert(fin.includes("\\text{keepFin}(b, x, h) : \\text{Fin}(b)"))
+  assert(same.includes("Then $\\text{min}(b, 7) = \\text{min}(b, 7)$."))
+  assert.equal(hex, plainHex)
+  assert(answer.includes("Define $\\text{answer} \\in \\mathbb{N}$ to be twice $21$."))
 })
 
 test("assignment text in comments does not disable named readings", supported, async (t) => {
