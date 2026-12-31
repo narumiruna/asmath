@@ -39,28 +39,43 @@ function stamp(path: string) {
 /** Keep one owner per package and recheck the loaded modules before publishing a run. */
 export function provenance(root: string) {
   const owners = new Map<string, ReturnType<typeof identifyPackage>>()
-  const modules = new Map<string, { path: string; unchanged: () => boolean }>()
+  const modules = new Map<
+    string,
+    { path: string; consumer: string; valid: boolean; unchanged: () => boolean }
+  >()
+  let changed = false
   function owner(name: string) {
     if (!owners.has(name)) owners.set(name, identifyPackage(root, name))
     return owners.get(name)
   }
-  function verify(target: ImportedTarget) {
+  function verify(target: ImportedTarget, consumer: string) {
     const { module, artifact } = target
     const pkg = owner(target.package)
     if (!pkg) return false
     const key = `${target.package}/${module}`
     const previous = modules.get(key)
-    if (previous) return previous.path === artifact
-    if (!verifiedArtifact(pkg.dir, module, artifact)) return false
-    const initial = stamp(artifact)
+    if (previous) {
+      if (previous.path !== artifact || (previous.consumer !== consumer && !previous.unchanged()))
+        changed = true
+      previous.consumer = consumer
+      return previous.valid && previous.path === artifact
+    }
+    // A dirty source restored between files must invalidate the run just as
+    // a clean source edited between files does. Never stat an unverified path.
+    const valid = verifiedArtifact(pkg.dir, module, artifact)
+    const initial = valid && stamp(artifact)
     modules.set(key, {
       path: artifact,
+      consumer,
+      valid,
       unchanged: () =>
-        verifiedArtifact(pkg.dir, module, artifact) && isDeepStrictEqual(initial, stamp(artifact)),
+        verifiedArtifact(pkg.dir, module, artifact) === valid &&
+        (!valid || isDeepStrictEqual(initial, stamp(artifact))),
     })
-    return true
+    return valid
   }
   function unchanged() {
+    if (changed) return false
     for (const [name, original] of owners)
       if (!isDeepStrictEqual(original, identifyPackage(root, name))) return false
     for (const entry of modules.values()) if (!entry.unchanged()) return false
@@ -113,13 +128,21 @@ export async function classifySites(
     const words = only ? new Map(imports).set(only.target.name, only) : imports
     const owners = new Set<Declaration>()
     const tentative = new Set<string>()
-    const readings = bindReadings(code, entries, { ...facts, applications }, words, (app, d) => {
-      if (typeof app.target !== "string" || (only && app.target !== only.target.name)) return
-      owners.add(d)
-      const id = key(app)
-      bound.add(id)
-      return () => tentative.add(id)
-    })
+    const declarations =
+      only && observed?.support ? observed.support.declarations : facts.declarations
+    const readings = bindReadings(
+      code,
+      entries,
+      { declarations, applications },
+      words,
+      (app, d) => {
+        if (typeof app.target !== "string" || (only && app.target !== only.target.name)) return
+        owners.add(d)
+        const id = key(app)
+        bound.add(id)
+        return () => tentative.add(id)
+      },
+    )
     for (const d of owners) {
       const inspection = inspections.get(d) ?? (await checked(d, version, lean))
       inspections.set(d, inspection)
@@ -158,7 +181,7 @@ export async function classifySites(
     }
     if (matches.length !== 1) return { ...row, status: "unverified", reason: "ambiguous-target" }
     if (!checkout) return { ...row, status: "unverified", reason: "checkout" }
-    if (!pins.verify(target)) return { ...row, status: "unverified", reason: "artifact" }
+    if (!pins.verify(target, path)) return { ...row, status: "unverified", reason: "artifact" }
     if (target.toolchain !== observed.toolchain) throw Error("inconsistent toolchain")
     if (expected && (!target.signature || !target.definition))
       return { ...row, status: "unverified", reason: "declaration-evidence" }
@@ -188,7 +211,8 @@ export async function classifySites(
   if (probes.size) {
     // Unknown named premises can be necessary to validate assignments even when
     // only one of the surrounding applications has a template.
-    const apps = new Map(facts.applications.map((app) => [key(app), app]))
+    const companions = observed.support?.applications ?? facts.applications
+    const apps = new Map(companions.map((app) => [key(app), app]))
     for (const site of observed.sites) if (site.application) apps.set(key(site), site.application)
     const byLine = Map.groupBy(apps.values(), (app) => app.owner.line)
     const lines = new Map<string, Set<number>>()

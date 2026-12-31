@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { devNull } from "node:os"
-import { delimiter, dirname, join, resolve } from "node:path"
+import { delimiter, dirname, isAbsolute, join, parse, resolve, sep } from "node:path"
 import { lakePackage, parseJson } from "./lexicon-data.ts"
 import { lakeProject, projectFile, projectRoot } from "./project.ts"
 
@@ -294,8 +294,14 @@ function collect(input: Input, sample?: string) {
 
 export async function coverageInput(input: string): Promise<Input> {
   try {
-    const path = resolve(input)
-    if (!input || realpathSync.native(path) !== path) throw Error("unsafe-path")
+    // resolve() alone would erase a symlink followed by ".." before checking it.
+    let path = isAbsolute(input) ? parse(input).root : process.cwd()
+    for (const part of input.split(sep)) {
+      if (!part) continue
+      path = join(path, part)
+      if (entry(path)?.isSymbolicLink()) throw Error("unsafe-path")
+    }
+    if (!input || realpathSync.native(input) !== path) throw Error("unsafe-path")
     const project = entry(path)?.isDirectory()
     const root = project ? path : projectRoot(path)
     if (project && !lakeProject(root)) throw Error("invalid-project")

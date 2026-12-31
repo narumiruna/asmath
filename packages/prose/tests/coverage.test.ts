@@ -348,6 +348,90 @@ test(
   },
 )
 
+test(
+  "restoring unverified module evidence between consumers invalidates the run",
+  supported,
+  async (t) => {
+    const { root, beta, extraPath } = await project(t)
+    const source = join(beta.dir, "Beta/Basic.lean")
+    const committed = await readFile(source)
+    await writeFile(source, "-- uncommitted dependency edit")
+    const check = LeanClient.prototype.check
+    t.mock.method(
+      LeanClient.prototype,
+      "check",
+      async function (this: LeanClient, ...args: Parameters<typeof check>) {
+        if (args[0] === extraPath) await writeFile(source, committed)
+        return check.apply(this, args)
+      },
+    )
+    await assert.rejects(coverage(root), /inputs changed/)
+    assert.deepEqual(await readFile(source), committed)
+  },
+)
+
+test(
+  "local named premises support trials without adding production readings",
+  supported,
+  async (t) => {
+    const { root, extraPath } = await project(t)
+    const code = `import Beta.Basic
+def LocalZero (n : Nat) : Prop := n = 0
+theorem keep (n : Nat) (h : LocalZero (n := n)) : Beta.Good n := h
+`
+    await writeFile(extraPath, code)
+    const observed = t.mock.method(LeanClient.prototype, "readings")
+    const pending = await coverage(extraPath)
+    const facts = observed.mock.calls[0].result
+    assert.deepEqual(facts?.applications, [])
+    assert.deepEqual(facts?.declarations, [])
+    assert.equal(facts?.coverage?.support?.applications.length, 1)
+    observed.mock.restore()
+    const b = await review(root, "beta", "Beta.Basic", { "Beta.Good": "$`n` equals zero." })
+    const applied = await scanCoverage(extraPath, () => [b])
+    assert.deepEqual(
+      applied.sites.map((s) => s.status),
+      ["rendered"],
+    )
+    assert.deepEqual(
+      pending.sites.map((s) => s.status),
+      ["missing"],
+    )
+    assert.deepEqual(
+      pending.onboarding.map((s) => s.target),
+      ["Beta.Good"],
+    )
+  },
+)
+
+test(
+  "ineligible binders preserve imported sites, but cannot authorize a reading",
+  supported,
+  async (t) => {
+    const { root, path } = await project(t)
+    const code = `import Alpha.Basic
+theorem anonymousBinder (n : Nat) (_ : Alpha.Good n) : True := trivial
+theorem repeated (n : Nat) (n : Nat) : Alpha.Good 7 := Nat.zero_lt_succ 6
+theorem automatic (h : Alpha.Good 7 := Nat.zero_lt_succ 6) : True := trivial
+`
+    await writeFile(path, code)
+    const a = await review(root, "alpha", "Alpha.Basic", alpha)
+    for (const result of [await coverage(path), await scanCoverage(path, () => [a])]) {
+      assert.deepEqual(result.errors, [])
+      assert.deepEqual(
+        result.sites.map((s) => [s.owner.line, s.role, s.target, s.status]),
+        [
+          [1, "hypothesis", "Alpha.Good", "unsupported"],
+          [2, "conclusion", "Alpha.Good", "unsupported"],
+          [3, "hypothesis", "Alpha.Good", "unsupported"],
+        ],
+      )
+      assert.deepEqual(result.onboarding, [])
+      assert.equal(result.unattributed, 0)
+    }
+  },
+)
+
 test("rank by statements before files, sites and exact identity; never pool the onboarding queue", () => {
   const sites: Site[] = []
   function add(target: string, file: number, line: number, role: Site["role"] = "conclusion") {

@@ -41,6 +41,7 @@ export type ObservedSite = Pick<Application, "owner" | "role" | "range"> & {
 export type Observation = {
   toolchain: string
   targets: ImportedTarget[]
+  support?: { declarations: Target[]; applications: Application[] }
   sites: ObservedSite[]
   unattributed: number
 }

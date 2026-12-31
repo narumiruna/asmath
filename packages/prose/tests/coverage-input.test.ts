@@ -219,6 +219,22 @@ test("a saved file uses the CLI owner, including standalone and untracked sample
   await assert.rejects(coverageInput(nested.root))
 })
 
+test("reject symlink traversal even when .. would erase the link from the normalized path", async (t) => {
+  const { root, path, project, write } = fixture(t)
+  write("File.lean")
+  project()
+  write("../other/sample/File.lean")
+  mkdirSync(path("../other/child"))
+  symlinkSync(path("../other/child"), path("../link"))
+  const indirect = `${dirname(root)}/link/../sample`
+  assert.notEqual(realpathSync.native(indirect), root)
+  for (const selected of [indirect, `${indirect}/File.lean`])
+    await assert.rejects(coverageInput(selected))
+  symlinkSync(root, path("../back"))
+  await assert.rejects(coverageInput(`${dirname(root)}/back/../sample`))
+  assert.equal((await coverageInput(`${root}/../sample`)).root, root)
+})
+
 test("reject non-project directories, unsafe samples and redirected configuration", async (t) => {
   const { root, path, write, project, git } = fixture(t)
   write("File.lean")
