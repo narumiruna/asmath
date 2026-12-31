@@ -197,7 +197,13 @@ function installedToolchain(elan: string, root: string, env: NodeJS.ProcessEnv) 
 
 export function coverageEnvironment(root: string) {
   const lake = lakeProject(root)
-  if (lake) prepared(root)
+  if (lake) {
+    prepared(root)
+    // The server normally honors LAKE even when the command on PATH differs.
+    const override = process.env.LAKE
+    if (override !== undefined && override !== executable(root, "lake")?.path)
+      throw Error("conflicting-lake")
+  }
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key]
   Object.assign(env, {

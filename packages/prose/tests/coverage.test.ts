@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { readFile, writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { coverage, coverageText } from "@narumitw/prose/coverage"
@@ -347,6 +347,60 @@ test(
     await assert.rejects(coverage(path), /inputs changed/)
   },
 )
+
+test(
+  "restoring a rejected import during statement inspection invalidates the run",
+  supported,
+  async (t) => {
+    const { root, path, beta } = await project(t)
+    const a = await review(root, "alpha", "Alpha.Basic", alpha)
+    const b = await review(root, "beta", "Beta.Basic", { "Beta.Good": "$`n` equals zero." })
+    const source = join(beta.dir, "Beta/Basic.lean")
+    const committed = await readFile(source)
+    await writeFile(source, "-- uncommitted dependency edit")
+    const hover = LeanClient.prototype.hover
+    t.mock.method(
+      LeanClient.prototype,
+      "hover",
+      async function (this: LeanClient, ...args: Parameters<typeof hover>) {
+        await writeFile(source, committed)
+        return hover.apply(this, args)
+      },
+      { times: 1 },
+    )
+    await assert.rejects(
+      scanCoverage(path, () => [a, b]),
+      /inputs changed/,
+    )
+    assert.deepEqual(await readFile(source), committed)
+  },
+)
+
+test("a LAKE override cannot bypass the checked server options", supported, async (t) => {
+  const { root, path } = await project(t)
+  const bin = join(root, ".lake/bin/lake")
+  // Only the saved-file lookup may run. The worker must receive its result.
+  const setup = (await readFile(bin, "utf8"))
+    .replace('"options":{}', '"options":{"autoImplicit":false}')
+    .replace("setup-file) ", "setup-file) exit 1; ")
+  process.env.TMPDIR = join(root, ".lake/bin")
+  await writeFile(bin, setup)
+  await writeFile(
+    path,
+    "import Bridge\ntheorem automatic (x : α) : x = x := rfl\n#check Beta.Good 0\n",
+  )
+  process.env.LAKE = join(root, "no-lake")
+  const checks = t.mock.method(LeanClient.prototype, "check")
+  const rejected = await coverage(path)
+  assert.deepEqual(rejected.errors, [{ path: "Example.lean", reason: "setup-rejected" }])
+  assert.equal(checks.mock.callCount(), 0)
+  delete process.env.LAKE
+  const configured = await coverage(path)
+  assert.deepEqual(configured.errors, [{ path: "Example.lean", reason: "lean-error:L2" }])
+  assert.deepEqual(configured.sites, [])
+  assert.equal(checks.mock.callCount(), 1)
+  assert.deepEqual(await readdir(process.env.TMPDIR), ["lake"])
+})
 
 test(
   "restoring unverified module evidence between consumers invalidates the run",

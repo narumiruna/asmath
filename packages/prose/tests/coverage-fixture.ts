@@ -29,20 +29,23 @@ export async function coverageFixture(t: TestContext) {
   return { ...fixture, extraPath, extraCode }
 }
 
-// Simulate only the offline setup query. Lean's own worker still skips Lake via LAKE.
+// Simulate Lake's saved-file setup and the normal server lookup used by inspect.
 export async function coverageEnv(root: string, env: NodeJS.ProcessEnv) {
   const bin = join(root, ".lake/bin")
   await mkdir(bin, { recursive: true })
   await writeFile(
     join(bin, "lake"),
     `#!/bin/sh
-[ "$#" = 5 ] && [ "$1" = --no-build ] && [ "$2" = --no-cache ] &&
-  [ "$3" = setup-file ] && [ "$5" = '{"imports":[],"isModule":false}' ] || exit 1
-printf '%s\\n' '{"name":"_unknown","options":{},"plugins":[],"dynlibs":[]}'
+case "$1" in
+  --no-build) [ "$#" = 4 ] && [ "$2" = --no-cache ] && [ "$3" = setup-file ] || exit 1 ;;
+  setup-file) [ "$3" = - ] && IFS= read -r header || exit 1 ;;
+  *) exit 1 ;;
+esac
+printf '%s\\n' '{"name":"_unknown","isModule":false,"importArts":{},"options":{},"plugins":[],"dynlibs":[]}'
 `,
     { mode: 0o755 },
   )
-  return { ...env, PATH: `${bin}${delimiter}${env.PATH}` }
+  return { ...env, LAKE: join(bin, "lake"), PATH: `${bin}${delimiter}${env.PATH}` }
 }
 
 // All sites here fit on one line. Positions are zero-based UTF-16, including 𝕟.

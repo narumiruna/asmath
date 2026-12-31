@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto"
-import { join } from "node:path"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { coverageEnvironment, coverageInput, coverageSource } from "./coverage-input.ts"
 import { report, type Scan } from "./coverage-report.ts"
 import { classifySites, provenance } from "./coverage-sites.ts"
-import { fileOptions } from "./file-options.ts"
+import { decodeSetup, lakeSetup } from "./file-options.ts"
 import { LeanClient, readingWorker } from "./lean.ts"
 import { lexiconFor } from "./lexicon.ts"
-import type { Lexicon } from "./lexicon-data.ts"
+import { type Lexicon, parseJson } from "./lexicon-data.ts"
+import { lakeProject } from "./project.ts"
 import { parseSource } from "./source.ts"
 
 function digest(index: Lexicon) {
@@ -32,16 +35,29 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
     if (file.error) continue
     let error = "source-changed"
     let lean: LeanClient | undefined
+    let setupDir: string | undefined
     try {
       const path = join(root, file.path)
       const code = await coverageSource(root, file)
-      if (!readingWorker()) {
+      const worker = readingWorker()
+      if (!worker) {
         result.error = "worker-unavailable"
         continue
       }
       error = "setup-rejected"
       const env = coverageEnvironment(root)
-      fileOptions(path, root, env)
+      if (lakeProject(root)) {
+        const setup = JSON.stringify(parseJson(lakeSetup(path, root, env)))
+        decodeSetup(setup)
+        // Feed the exact validated setup to the server, not a second Lake
+        // lookup. Import artifact maps can be too large for the environment.
+        setupDir = mkdtempSync(resolve(tmpdir(), "prose-setup-"))
+        env.PROSE_LAKE_SETUP = join(setupDir, "setup.json")
+        writeFileSync(env.PROSE_LAKE_SETUP, setup, { flag: "wx" })
+        env.LAKE = worker
+      } else {
+        env.LAKE = ""
+      }
       error = "source-changed"
       await coverageSource(root, file)
       error = "check-failed"
@@ -49,6 +65,11 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
       const active = lexiconFor(root, code, entries, index)
       lean = new LeanClient(root, true, env)
       const diagnostics = await lean.check(path, code, 1, names(active), reviewed)
+      if (setupDir) {
+        error = "setup-rejected"
+        if (readFileSync(join(setupDir, "used"), "utf8") !== path) throw Error("wrong setup")
+        error = "check-failed"
+      }
       const failure = diagnostics.find((d) => d.severity === 1)
       if (failure) {
         result.error = `lean-error:L${failure.line + 1}`
@@ -88,6 +109,7 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
       result.error = error
     } finally {
       await lean?.close()
+      if (setupDir) rmSync(setupDir, { recursive: true, force: true })
     }
   }
   if (

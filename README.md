@@ -263,9 +263,19 @@ Only `prose --lean` uses this extractor in the CLI. Live previews do not use it.
 ### Offline file options
 
 Use only trusted files in prepared projects. After authorization and path
-checks, `prose coverage`, `prose --lean`, the replay inventory and the Lean pilot look up
-settings in the Lake project that owns the file, including for dependencies. With
-`ABSOLUTE` set to the full source path, the lookup is:
+checks, `prose coverage` asks Lake for the saved file's setup, including the
+artifacts for its actual imports. With `ABSOLUTE` set to the full source path:
+
+```sh
+lake --no-build --no-cache setup-file "$ABSOLUTE"
+```
+
+Coverage checks this result before starting the document. The worker uses
+the same setup without running Lake again. If `LAKE` is set, it must match
+the absolute path of `lake` on `PATH`.
+
+`prose --lean`, the replay inventory and the Lean pilot look up settings in
+the Lake project that owns the file, including for dependencies:
 
 ```sh
 lake --no-build --no-cache setup-file "$ABSOLUTE" '{"imports":[],"isModule":false}'

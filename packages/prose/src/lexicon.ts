@@ -82,7 +82,16 @@ export function declarationConflict(expected: Evidence, actual: ImportedTarget) 
   ])
 }
 
-export function resolveImports(root: string, lexicon: Lexicon, facts: ReadingFacts) {
+export function resolveImports(
+  root: string,
+  lexicon: Lexicon,
+  facts: ReadingFacts,
+  checks = {
+    owner: (name: string) => identifyPackage(root, name),
+    verify: (target: ImportedTarget, dir: string) =>
+      verifiedArtifact(dir, target.module, target.artifact),
+  },
+) {
   const readings = new Map<string, ImportedReading>()
   if (!facts.imports?.length) return readings
   const used = new Set(facts.applications.map((app) => app.target))
@@ -103,12 +112,12 @@ export function resolveImports(root: string, lexicon: Lexicon, facts: ReadingFac
       return [{ target: actual, reading }]
     })
     if (!targets.length) continue
-    const owner = identifyPackage(root, pkg.package)
+    const owner = checks.owner(pkg.package)
     if (!owner || conflict(pkg, owner, ["source", "revision"])) continue
     const artifacts = new Map<string, string>()
     for (const { target, reading } of targets) {
       if (!artifacts.has(target.module)) {
-        if (!verifiedArtifact(owner.dir, target.module, target.artifact)) continue
+        if (!checks.verify(target, owner.dir)) continue
         artifacts.set(target.module, target.artifact)
       }
       if (artifacts.get(target.module) !== target.artifact) continue

@@ -38,19 +38,23 @@ function stamp(path: string) {
 
 /** Keep one owner per package and recheck the loaded modules before publishing a run. */
 export function provenance(root: string) {
-  const owners = new Map<string, ReturnType<typeof identifyPackage>>()
+  const owners = new Map<string, { consumer: string; value: ReturnType<typeof identifyPackage> }>()
   const modules = new Map<
     string,
     { path: string; consumer: string; valid: boolean; unchanged: () => boolean }
   >()
   let changed = false
-  function owner(name: string) {
-    if (!owners.has(name)) owners.set(name, identifyPackage(root, name))
-    return owners.get(name)
+  function owner(name: string, consumer: string) {
+    const previous = owners.get(name)
+    if (previous?.consumer === consumer) return previous.value
+    const value = identifyPackage(root, name)
+    if (previous && !isDeepStrictEqual(previous.value, value)) changed = true
+    owners.set(name, { consumer, value })
+    return value
   }
   function verify(target: ImportedTarget, consumer: string) {
     const { module, artifact } = target
-    const pkg = owner(target.package)
+    const pkg = owner(target.package, consumer)
     if (!pkg) return false
     const key = `${target.package}/${module}`
     const previous = modules.get(key)
@@ -77,7 +81,7 @@ export function provenance(root: string) {
   function unchanged() {
     if (changed) return false
     for (const [name, original] of owners)
-      if (!isDeepStrictEqual(original, identifyPackage(root, name))) return false
+      if (!isDeepStrictEqual(original.value, identifyPackage(root, name))) return false
     for (const entry of modules.values()) if (!entry.unchanged()) return false
     return true
   }
@@ -120,7 +124,14 @@ export async function classifySites(
 ) {
   const observed = facts.coverage
   if (!observed) throw Error("missing snapshot")
-  const imports = resolveImports(root, active, facts)
+  // Pin all decisions, including rejected imports, before the first hover.
+  // Paper and the report must use the same evidence for this snapshot.
+  const checks = {
+    owner: (name: string) => pins.owner(name, path),
+    verify: (target: ImportedTarget) => pins.verify(target, path),
+  }
+  const imports = resolveImports(root, active, facts, checks)
+  for (const target of observed.targets) checks.verify(target)
   const inspections = new Map<Declaration, Awaited<ReturnType<typeof checked>>>()
   const bound = new Set<string>()
   const applied = new Set<string>()
@@ -165,7 +176,7 @@ export async function classifySites(
     const target = matches[0]
     const pkg = index.find((item) => item.package === target.package)
     const expected = pkg?.declarations.find((entry) => entry.name === name)
-    const checkout = pins.owner(target.package)
+    const checkout = checks.owner(target.package)
     const row = {
       path,
       owner,
@@ -181,7 +192,7 @@ export async function classifySites(
     }
     if (matches.length !== 1) return { ...row, status: "unverified", reason: "ambiguous-target" }
     if (!checkout) return { ...row, status: "unverified", reason: "checkout" }
-    if (!pins.verify(target, path)) return { ...row, status: "unverified", reason: "artifact" }
+    if (!checks.verify(target)) return { ...row, status: "unverified", reason: "artifact" }
     if (target.toolchain !== observed.toolchain) throw Error("inconsistent toolchain")
     if (expected && (!target.signature || !target.definition))
       return { ...row, status: "unverified", reason: "declaration-evidence" }
