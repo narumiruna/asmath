@@ -1,11 +1,20 @@
 import type { Position } from "./lean.ts"
 import { customOperator, hasSpecialSymbol, type Part, parts, readingOperand } from "./math.ts"
 import { parseReading, type ReadingPart } from "./readings.ts"
-import type { Declaration } from "./source.ts"
+import { type Declaration, maskComments } from "./source.ts"
 
 type Range = { start: Position; end: Position }
 type Target = { selection: Range; name: string; parameters: string[]; predicate: boolean }
-type Dependency = string | { className: string; parameter: string }
+export type PremiseType =
+  | { name: string; args: PremiseType[] }
+  | { local: string }
+  | { sort: "Prop" | "Type" }
+  | { nat: string }
+  | { add: [PremiseType, PremiseType] }
+type Dependency = {
+  key: string | { className: string; parameter: string }
+  type?: PremiseType
+}
 type Application = {
   owner: Position
   role: "body" | "check" | "hypothesis" | "conclusion"
@@ -174,11 +183,12 @@ export function bindReadings(code: string, entries: Declaration[], facts: Readin
     const reading = readings.get(d)
     if (!reading || !d.end || !d.bodyStart) continue
     const start = offset(d.position)
-    const separator = code.lastIndexOf(":=", offset(d.bodyStart))
-    const stop = ["def", "abbrev"].includes(d.kind) ? offset(d.end) : separator
-    const usesOnly = [...code.slice(start, stop).matchAll(/:=/g)].every(({ index }) => {
+    const end = ["def", "abbrev"].includes(d.kind) ? d.end : d.bodyStart
+    const { clean } = maskComments(code.slice(start, offset(end)))
+    const separator = clean.lastIndexOf(":=", offset(d.bodyStart) - start)
+    const usesOnly = [...clean.matchAll(/:=/g)].every(({ index }) => {
       const at = start + index
-      return at === separator || sites.some((r) => offset(r.start) <= at && at < offset(r.end))
+      return index === separator || sites.some((r) => offset(r.start) <= at && at < offset(r.end))
     })
     if (usesOnly) reading.named = true
   }

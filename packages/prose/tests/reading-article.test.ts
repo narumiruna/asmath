@@ -141,6 +141,20 @@ test("a named premise and a conclusion use their readings independently", suppor
   assert.equal(theorem(await render(extra)), theorem(await render(withoutTemplates(extra))))
 })
 
+test("assignment text in comments does not disable named readings", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = await fixture("ReadingCases.lean")
+  const header = "digit_of_bounds (n : Nat)"
+  const statement = async (text: string) =>
+    (await render(text)).split("## Theorem `digit_of_bounds`")[1].split("**Proof.**")[0]
+  const expected = await statement(code)
+  assert(expected.includes("Then $n$ is a decimal digit."))
+  for (const comment of ["/- example: n := 3 -/", "/- 𝒏 /- := -/ -/ -- n := 3\r\n"]) {
+    const annotated = code.replace(header, `${header} ${comment}\n    `)
+    assert.equal(await statement(annotated), expected)
+  }
+})
+
 test("explicit overrides of hidden inputs retain the formula", supported, async (t) => {
   const render = await manuscript(t)
   const code = [
@@ -420,6 +434,37 @@ test("checked premises resolve local and opened type names", supported, async (t
     assert(readings[i].includes(`$${name}$ is a decimal digit.`))
     assert(!readings[i].includes("\\subseteq"))
   }
+})
+
+test("checked premises keep projection types neutral", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/-- Prose: $`v` equals itself. -/",
+    "def DemoSelf {α : Type} (v : α) : Prop := v = v",
+    "structure DemoCarrier where",
+    "  Set : Type",
+    "  Fin : Type",
+    "namespace DemoCarrier",
+    "variable (b : DemoCarrier) (x : Set b) (y : Fin b)",
+    "#check DemoSelf x",
+    "#check DemoSelf y",
+    "end DemoCarrier",
+    "variable (n : Nat) (z : Int) (f : Nat → Nat)",
+    "#check DemoSelf n",
+    "#check DemoSelf z",
+    "#check DemoSelf f",
+  ].join("\n")
+  const checks = (md: string) => md.split("## Expression").slice(1)
+  const [set, fin, nat, int, unsupported] = checks(await render(code))
+  const [plain, , , , ordinary] = checks(await render(withoutTemplates(code)))
+  assert(plain.includes("x : \\text{Set} b"))
+  assert(set.includes("x : \\text{Set}(b)"))
+  assert(fin.includes("y : \\text{Fin}(b)"))
+  assert(!set.includes("\\subseteq") && !fin.includes("y \\in"))
+  assert(set.includes("$x$ equals itself.") && fin.includes("$y$ equals itself."))
+  assert(nat.includes("n \\in \\mathbb{N}") && nat.includes("$n$ equals itself."))
+  assert(int.includes("z \\in \\mathbb{Z}") && int.includes("$z$ equals itself."))
+  assert.equal(unsupported, ordinary)
 })
 
 test("a local type cannot acquire a specialized predicate domain", supported, async (t) => {

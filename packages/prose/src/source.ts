@@ -32,7 +32,7 @@ function maskLiterals(text: string) {
 }
 
 // Keep offsets in UTF-16 code units, the coordinate system used by LSP.
-function maskComments(source: string) {
+export function maskComments(source: string) {
   const chars = source.split("")
   const docs = new Map<number, number | undefined>()
   let comment = 0

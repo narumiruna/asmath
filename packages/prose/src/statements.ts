@@ -22,7 +22,7 @@ import {
 import { finiteResult, structuralStatement } from "./equations.ts"
 import { customOperator, type Part, parts, readingOperand, render } from "./math.ts"
 import type { Block } from "./paper.ts"
-import type { Phrase, Readings } from "./reading-uses.ts"
+import type { Phrase, PremiseType, Readings } from "./reading-uses.ts"
 import { type Declaration, hasInstanceCommands } from "./source.ts"
 
 const tex = String.raw
@@ -444,25 +444,29 @@ function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
     names.set(tex, part)
   }
   const bound = new Map(bindings.map((b) => [b.name, b]))
+  const premises = new Map<Binding, PremiseType>()
   for (const name of bound.keys()) reserve(name)
   for (const p of phrases) {
     if (!p) continue
-    for (const dep of p.dependencies) {
-      if (typeof dep === "string") {
-        if (!bound.has(dep)) throw Error("Missing reading dependency")
-        continue
+    for (const { key, type } of p.dependencies) {
+      let binding: Binding | undefined
+      if (typeof key === "string") binding = bound.get(key)
+      else {
+        const param = bound.get(key.parameter)
+        const matches = bindings.filter(
+          (b) =>
+            b.instance &&
+            b.type?.kind === "apply" &&
+            builtin(b.type.head, key.className) &&
+            b.type.args.length === 1 &&
+            param &&
+            refers(b.type.args[0], param),
+        )
+        if (matches.length !== 1) throw Error("Missing or ambiguous reading instance")
+        binding = matches[0]
       }
-      const param = bound.get(dep.parameter)
-      const matches = bindings.filter(
-        (b) =>
-          b.instance &&
-          b.type?.kind === "apply" &&
-          builtin(b.type.head, dep.className) &&
-          b.type.args.length === 1 &&
-          param &&
-          refers(b.type.args[0], param),
-      )
-      if (matches.length !== 1) throw Error("Missing or ambiguous reading instance")
+      if (!binding) throw Error("Missing reading dependency")
+      if (type) premises.set(binding, type)
     }
     for (const arg of p.values.values()) arg.forEach(reserve)
     if (p.missing) {
@@ -474,7 +478,36 @@ function displayedNames(bindings: Binding[], phrases: (Phrase | undefined)[]) {
   const types = new Set<string>()
   for (const b of bindings) if (b.type) reserveNames(b.type, types)
   for (const name of types) reserve(name)
-  return names
+  return { names, premises }
+}
+
+// Unlike an ordinary statement, a #check reading introduces its own preamble.
+// Give only confirmed core types special notation. Keep other applications
+// as neutral type annotations, even if their short name looks familiar.
+function premiseType(type: PremiseType, source?: Expr): string {
+  if ("sort" in type) return symbol(type.sort)
+  if ("nat" in type) return type.nat
+  if ("add" in type) return `(${type.add.map((t) => premiseType(t)).join(" + ")})`
+  if ("local" in type) {
+    const name = readingOperand([type.local])
+    if (!name) throw Error("Unsupported local name")
+    return name
+  }
+  if (!type.args.length && ["Nat", "Int"].includes(type.name)) return symbol(type.name)
+  const head = source?.kind === "apply" ? source.head : source
+  const args = source?.kind === "apply" ? source.args : []
+  if (
+    head?.kind !== "ref" ||
+    head.binding ||
+    head.receiver ||
+    !(head.name === type.name || type.name.endsWith(`.${head.name}`)) ||
+    args.length !== type.args.length
+  )
+    throw Error("Unmatched premise type")
+  const name = readingOperand([head.name])
+  if (!name) throw Error("Unsupported premise name")
+  if (!args.length) return name
+  return `${name}(${type.args.map((arg, i) => premiseType(arg, args[i])).join(", ")})`
 }
 
 function checkedExpression(d: Declaration, reading: Phrase): Block[] {
@@ -484,8 +517,20 @@ function checkedExpression(d: Declaration, reading: Phrase): Block[] {
   const { missing } = reading
   const expressions = [...reading.values.values()].map((arg) => expression(arg, scope))
   const content = { kind: "claim", conclusion: expressions[0] } as const
-  const stmt = { source: d, bindings: needed(content), content }
-  const taken = displayedNames(stmt.bindings, [reading])
+  const bindings = needed(content)
+  const { names: taken, premises } = displayedNames(bindings, [reading])
+  const objects: Run[][] = []
+  const conditions: Run[][] = []
+  for (const b of bindings) {
+    const type = premises.get(b)
+    if (!type || b.notation) throw Error("Unverified premise")
+    const value = premiseType(type, b.type)
+    if (b.instance && !b.referenced) conditions.push([math(value)])
+    else {
+      const domain = "name" in type && !type.args.length && ["Nat", "Int"].includes(type.name)
+      objects.push([math(`${symbol(b.name)} ${domain ? "\\in" : ":"} ${value}`)])
+    }
+  }
   const intro: Run[] = []
   if (missing) {
     // Only core types have a known mathematical interpretation by name.
@@ -506,7 +551,11 @@ function checkedExpression(d: Declaration, reading: Phrase): Block[] {
       " exactly when ",
     )
   }
-  return [...background(stmt, formatter(stmt)), { paragraph: [...intro, ...phrase(reading), "."] }]
+  return [
+    ...list("Let ", objects),
+    ...list("Suppose that ", conditions),
+    { paragraph: [...intro, ...phrase(reading), "."] },
+  ]
 }
 
 function background(stmt: Statement, show: Format, readings?: Readings) {

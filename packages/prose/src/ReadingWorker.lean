@@ -155,6 +155,29 @@ private def argument (name : Name) (range : Lsp.Range) (stx : Syntax) : Json :=
     Json.mkObj (("nat", toJson (toString n)) :: fields)
   else Json.mkObj fields
 
+-- A #check reading can introduce a new preamble. Preserve the heads of its
+-- types: a short name such as Set might actually denote a structure projection.
+private def premiseType (e : Expr) (fuel : Nat := 16) : OptionT MetaM Json := do
+  let fuel + 1 := fuel | failure
+  let e := e.consumeMData
+  if e.isType0 then return Json.mkObj [("sort", "Type")]
+  if e.isProp then return Json.mkObj [("sort", "Prop")]
+  if let .fvar id := e then
+    let name := (← id.getDecl).userName
+    guard (!name.hasMacroScopes)
+    return Json.mkObj [("local", toJson name.toString)]
+  if let some n := e.nat? <|> e.rawNatLit? then
+    guard (e.equal (mkNatLit n) || e.equal (mkRawNatLit n))
+    return Json.mkObj [("nat", toJson (toString n))]
+  if e.isApp && e.appFn!.isApp then
+    let a := e.appFn!.appArg!
+    let b := e.appArg!
+    if e.equal (mkNatAdd a b) then
+      return Json.mkObj [("add", Json.arr #[← premiseType a fuel, ← premiseType b fuel])]
+  let .const name _ := e.getAppFn | failure
+  let args ← e.getAppArgs.mapM fun a => premiseType a fuel
+  return Json.mkObj [("name", toJson name.toString), ("args", Json.arr args)]
+
 private abbrev Targets := Std.HashMap Name Target
 
 private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner : Lsp.Position)
@@ -199,6 +222,7 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
   -- Include dependencies of types, not just values. In particular, a local
   -- instance can depend on a parameter absent from every explicit argument.
   let mut deps := #[]
+  let mut keys := #[]
   for id in (← (collectFVars {} e).addDependencies).fvarIds do
     let decl ← id.getDecl
     let dep ← if decl.userName.hasMacroScopes then do
@@ -210,8 +234,13 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
       pure <| Json.mkObj [("className", toJson cls.toString),
         ("parameter", toJson (← param.getDecl).userName.toString)]
     else pure (toJson decl.userName.toString)
-    guard (!deps.contains dep)
-    deps := deps.push dep
+    guard (!keys.contains dep)
+    keys := keys.push dep
+    let mut fields := [("key", dep)]
+    if site.role == "check" then
+      let type ← premiseType (← instantiateMVars decl.type)
+      fields := ("type", type) :: fields
+    deps := deps.push (Json.mkObj fields)
   let fields := [("owner", toJson owner), ("role", toJson site.role), ("binders", toJson site.binders),
     ("range", toJson range), ("target", toJson target.selection), ("args", Json.arr args),
     ("dependencies", toJson deps)]
