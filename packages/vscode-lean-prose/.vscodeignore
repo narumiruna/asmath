@@ -4,5 +4,6 @@
 !dist/extension.cjs
 !dist/reading-worker.sh
 !dist/ReadingWorker.lean
+!dist/lexicon.json
 !dist/*.txt
 !dist/webview/**

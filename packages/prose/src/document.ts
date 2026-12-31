@@ -1,8 +1,10 @@
 import { join } from "node:path"
 import { type Diagnostic, LeanClient } from "./lean.ts"
+import { lexiconFor, resolveImports } from "./lexicon.ts"
 import { formula, typeset } from "./math.ts"
 import { expectedProof, hasProof, idempotence, idempotenceProof } from "./obligation.ts"
 import { type Block, compose } from "./paper.ts"
+import { projectRoot } from "./project.ts"
 import { bindReadings, type Readings } from "./reading-uses.ts"
 import { asClaim, type Declaration, parseSource } from "./source.ts"
 import { statementBlocks } from "./statements.ts"
@@ -61,19 +63,26 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
       const annotated = entries.some(
         (d) => (d.kind === "def" || d.kind === "abbrev") && d.docstring?.raw.includes("Prose:"),
       )
-      if (!lean || lean.observeReadings !== annotated) {
+      const path = current.path ?? join(cwd, "Prose.lean")
+      const root = projectRoot(path)
+      const lexicon = lexiconFor(root, current.code, entries)
+      const observe = annotated || lexicon.length > 0
+      if (!lean || lean.observeReadings !== observe) {
         lean?.close()
-        lean = new LeanClient(cwd, annotated)
+        lean = new LeanClient(cwd, observe)
       }
-      const diagnostics = await lean.check(
-        current.path ?? join(cwd, "Prose.lean"),
-        current.code,
-        version,
-      )
+      const names = new Set(lexicon.flatMap((pkg) => pkg.declarations.map((d) => d.name)))
+      const diagnostics = await lean.check(path, current.code, version, [...names])
       if (version !== state.version) return
-      if (annotated && !diagnostics.some((d) => d.severity === 1)) {
+      if (observe && !diagnostics.some((d) => d.severity === 1)) {
         const facts = lean.readings(version)
-        if (facts) readings = bindReadings(current.code, entries, facts)
+        if (facts)
+          readings = bindReadings(
+            current.code,
+            entries,
+            facts,
+            resolveImports(root, lexicon, facts),
+          )
       }
       state = { ...state, diagnostics, status: "checked" }
     } catch (error) {

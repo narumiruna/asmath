@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
 import { fileToMarkdown } from "@narumitw/prose/markdown"
+import { readLexicon } from "../../prose/src/lexicon-data.ts"
 import pkg from "../package.json" with { type: "json" }
 
 test("the packed command runs outside the checkout without the private workspace", async (t) => {
@@ -29,6 +30,11 @@ test("the packed command runs outside the checkout without the private workspace
   assert.equal(existsSync(join(installed, "src")), false)
   for (const file of ["LICENSE.txt", "vscode-jsonrpc-LICENSE.txt", "vscode-jsonrpc-NOTICES.txt"])
     assert(existsSync(join(installed, "dist", file)))
+
+  const asset = join(installed, "dist", "lexicon.json")
+  const index = await readFile(asset, "utf8")
+  assert.equal(index, JSON.stringify(readLexicon(resolve(import.meta.dirname, "../../../lexicon"))))
+  assert.doesNotMatch(index, /Alpha\.Good|Beta\.Good|example\.com/)
 
   const entry = join(installed, manifest.bin.prose)
   function run(args: string[], env = process.env) {

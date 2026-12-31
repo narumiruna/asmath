@@ -117,7 +117,12 @@ export class LeanClient {
   }
 
   /** Increase version on each edit. A newer check supersedes any pending check. */
-  async check(absoluteFilePath: string, text: string, version: number): Promise<Diagnostic[]> {
+  async check(
+    absoluteFilePath: string,
+    text: string,
+    version: number,
+    proseTargets: string[] = [],
+  ): Promise<Diagnostic[]> {
     const uri = pathToFileURL(absoluteFilePath).href
     if (this.current?.uri === uri && version <= this.current.version) {
       throw new Error("Stale Lean document version")
@@ -127,7 +132,7 @@ export class LeanClient {
     await this.ready
     if (this.closed) throw new Error("Lean client closed")
     if (doc !== this.current) throw new Error("Lean check superseded")
-    await this.timed(this.update(uri, text, version))
+    await this.timed(this.update(uri, text, version, proseTargets))
     if (doc !== this.current) throw new Error("Lean check superseded")
     doc.checked = true
     return doc.diagnostics
@@ -138,7 +143,7 @@ export class LeanClient {
     return doc?.checked && doc.version === version ? doc.readings : undefined
   }
 
-  private async update(uri: string, text: string, version: number) {
+  private async update(uri: string, text: string, version: number, proseTargets: string[]) {
     const textDocument = { uri, version }
     const { rpc, openUri } = this
     // Queue all document notifications before yielding to another check. The
@@ -159,7 +164,10 @@ export class LeanClient {
         }),
       ])
     }
-    await rpc.sendRequest("textDocument/waitForDiagnostics", textDocument)
+    await rpc.sendRequest(
+      "textDocument/waitForDiagnostics",
+      proseTargets.length ? { ...textDocument, proseTargets } : textDocument,
+    )
   }
 
   // A timeout closes the client and clears the snapshot before the query rejects.

@@ -5,6 +5,11 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test, { type TestContext } from "node:test"
 import type * as vscode from "vscode"
+import {
+  assertPrimeReadings,
+  hasLexiconProject,
+  primeExample,
+} from "../../prose/tests/lexicon-external.ts"
 import { createPreviewPanel } from "../src/previewPanel.ts"
 import type { Message, Snapshot } from "../src/protocol.ts"
 import { preview as createView } from "./queueDom.ts"
@@ -298,7 +303,7 @@ test("untrusted, virtual, outside and symlinked sources cannot start a check", a
 
 const readings = { skip: process.platform === "win32" }
 
-test("webview updates both uses after an unsaved reading edit", readings, async (t) => {
+test("webview updates unsaved local and Lexicon readings", readings, async (t) => {
   const { first, events, workspace, preview, panels, state, messages } = await setup(t)
   const fixture = new URL("../../prose/tests/fixtures/Prose.lean", import.meta.url)
   const original = await readFile(fixture, "utf8")
@@ -311,6 +316,20 @@ test("webview updates both uses after an unsaved reading edit", readings, async 
   assert.deepEqual(messages, [])
 
   const view = await createView("webview")
+  async function entry(snapshot: Snapshot, index: number) {
+    const request = view.requests.find(
+      (q) => q.revision === snapshot.revision && q.type === "entry" && q.index === index,
+    )
+    assert.ok(request, `missing request for ${snapshot.labels[index]}`)
+    const pending = once(events, "entry", { signal: AbortSignal.timeout(15_000) })
+    events.emit("receive", request)
+    const [reply] = (await pending) as [Message]
+    assert.equal(reply.type, "entry")
+    assert.equal(reply.revision, snapshot.revision)
+    assert.equal(reply.index, index)
+    assert.ok(reply.entry)
+    return { ...reply, entry: reply.entry }
+  }
   async function render(snapshot: Snapshot, phrase: string, stale: Message[] = []) {
     assert.deepEqual(
       snapshot.diagnostics.filter((d) => d.severity === 1),
@@ -323,16 +342,7 @@ test("webview updates both uses after an unsaved reading edit", readings, async 
     const replies: Message[] = []
     for (const name of ["IsDigit", "digit_bound"]) {
       const index = snapshot.labels.indexOf(name)
-      const request = view.requests.find(
-        (q) => q.revision === snapshot.revision && q.type === "entry" && q.index === index,
-      )
-      assert.ok(request, `missing request for ${name}`)
-      const pending = once(events, "entry", { signal: AbortSignal.timeout(15_000) })
-      events.emit("receive", request)
-      const [reply] = (await pending) as [Message]
-      assert.equal(reply.type, "entry")
-      assert.equal(reply.revision, snapshot.revision)
-      assert.equal(reply.index, index)
+      const reply = await entry(snapshot, index)
       assert.ok(reply.entry?.paragraphs)
       const sentences = reply.entry.paragraphs.map((block) => {
         assert.ok("paragraph" in block)
@@ -371,4 +381,60 @@ test("webview updates both uses after an unsaved reading edit", readings, async 
   assert.doesNotMatch(current, /is a decimal digit/)
   for (const reply of old) view.send(reply)
   assert.equal(view.cards.textContent, current)
+
+  const lexicon = { skip: !hasLexiconProject }
+  await t.test("Lexicon: imported Nat.Prime follows unsaved edits", lexicon, async () => {
+    // The panel requires a real file URI. Only replace the editor buffer, never the file.
+    const path = join(process.cwd(), "Optimlib.lean")
+    const saved = await readFile(path, "utf8")
+    const document = { uri: uri(path), version: 1, getText: () => primeExample }
+    const editor = { ...first, document }
+    workspace.getWorkspaceFolder = ({ fsPath }) =>
+      fsPath === path ? { uri: uri(process.cwd()) } : undefined
+    workspace.isTrusted = false
+    const count = messages.length
+    events.emit("active", editor)
+    assert.equal(messages.length, count)
+    workspace.isTrusted = true
+    events.emit("active", editor)
+
+    async function primeCards(value: number, stale: Message[] = []) {
+      const snapshot = await state("checked")
+      assert.equal(snapshot.name, "Optimlib.lean")
+      assert.deepEqual(
+        snapshot.diagnostics.filter((d) => d.severity === 1),
+        [],
+      )
+      view.send(snapshot)
+      for (const reply of stale) view.send(reply)
+      assert.doesNotMatch(view.cards.textContent, /is prime/)
+      const replies = []
+      for (const index of snapshot.labels.keys()) {
+        const reply = await entry(snapshot, index)
+        view.send(reply)
+        replies.push(reply)
+      }
+      assertPrimeReadings(
+        replies.map((r) => r.entry),
+        value,
+      )
+      assert.equal(view.cards.textContent.match(/is prime\./g)?.length, 5)
+      for (const index of [1, 2])
+        assert.equal(
+          view.cards.children[index].querySelector(".paper").textContent,
+          `${value} is prime.`,
+        )
+      return replies
+    }
+
+    const initial = await primeCards(7)
+    document.getText = () => primeExample.replaceAll("7", "11")
+    document.version++
+    events.emit("edit", { document, contentChanges: [{}] })
+    const updated = await primeCards(11, initial)
+    assert.ok(updated[0].revision > initial[0].revision)
+    for (const reply of initial) view.send(reply)
+    assert.doesNotMatch(view.cards.textContent, /7 is prime/)
+    assert.equal(await readFile(path, "utf8"), saved)
+  })
 })

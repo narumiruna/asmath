@@ -6,7 +6,8 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces",
-    "check": "biome ci .",
+    "check": "biome ci . && npm run lexicon",
+    "lexicon": "node packages/prose/tools/lexicon.ts",
     "test": "npm test --workspaces",
     "ci": "npm run check && npm test && npm run build",
     "changeset": "changeset",

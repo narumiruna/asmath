@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "package": "optimlib",
+  "source": "https://github.com/narumiruna/optimlib",
+  "revision": "31707b606f358912fdd1853aa223db17aaa7c8f1",
+  "toolchain": "4.38.0-rc2",
+  "declarations": [
+    {
+      "name": "Optimlib.BranchTree.Covers",
+      "module": "Optimlib.Algorithm.BranchAndBound",
+      "parameters": ["t", "S"],
+      "predicate": true,
+      "signature": "0e709e5480eafbd5cb41ca47171d7ce73aa5b34d0c237afc20515d6b934f7e94",
+      "definition": "493de42dbcc4dad5ddc9d27720172a70a1e5ec88dbd0fa3cbd469168619c3ac2"
+    }
+  ]
+}

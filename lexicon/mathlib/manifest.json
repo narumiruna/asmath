@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "package": "mathlib",
+  "source": "https://github.com/leanprover-community/mathlib4",
+  "revision": "a75e65fc89ab867c3d7046a4b7bf28f7ce57eff9",
+  "toolchain": "4.38.0-rc2",
+  "declarations": [
+    {
+      "name": "Nat.Prime",
+      "module": "Mathlib.Data.Nat.Prime.Defs",
+      "parameters": ["p"],
+      "predicate": true,
+      "signature": "c12a5c1cc5c2f521d42c880d5fa4a111a8841e1c0fd9707fb053a94a18c3c969",
+      "definition": "bfd5eda8b5ab62d05b18ff0857b46e58f351c11ff0994d7f7533e22ff1d4a519"
+    },
+    {
+      "name": "Set.EqOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["f₁", "f₂", "s"],
+      "predicate": true,
+      "signature": "a5605b028d973b07f740be6670f87992b77632dcfe4900e9edd0507179aec4cf",
+      "definition": "eda890011f4acde54eb9f394bff64da011bbfdd20b3a87b03dfad8cf035bd416"
+    },
+    {
+      "name": "Set.MapsTo",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["f", "s", "t"],
+      "predicate": true,
+      "signature": "275abda625ec64a5c2082f618cf40c59ba09d6888ddb3d88d29ee892b2c33aa2",
+      "definition": "3da96c8a6349fb23b3df2106f436bccd3567ac703678648c51f32ae0f79dec75"
+    }
+  ]
+}

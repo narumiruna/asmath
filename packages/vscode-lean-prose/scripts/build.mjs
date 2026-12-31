@@ -2,6 +2,7 @@ import { chmod, copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/pro
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { build } from "esbuild"
+import { readLexicon } from "../../prose/src/lexicon-data.ts"
 
 const require = createRequire(import.meta.url)
 const web = "dist/webview"
@@ -38,6 +39,7 @@ for (const name of ["reading-worker.sh", "ReadingWorker.lean"]) {
   await copyFile(join(dirname(document), name), join("dist", name))
 }
 await chmod("dist/reading-worker.sh", 0o755)
+await writeFile("dist/lexicon.json", JSON.stringify(readLexicon("../../lexicon")))
 
 await copyFile("../../LICENSE", "dist/LICENSE.txt")
 const core = createRequire(document)

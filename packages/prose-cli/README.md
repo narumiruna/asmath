@@ -58,6 +58,8 @@ The default Paper article uses LaTeX between `$` delimiters for inline math and 
 
 For checked definitions, use a final docstring paragraph such as ``Prose: $`k` is a decimal digit.``. See [author-defined readings](../../README.md#author-defined-readings) for the full example and supported syntax. On POSIX systems with Lean 4.37.1 or 4.38.0-rc2, the installed CLI includes the file worker. No Prose import or plugin is needed. On other systems or with a custom Lean worker, ordinary [Paper](../../README.md#reading-a-mathematical-article) output remains available. Lean does not verify the English.
 
+The CLI also includes the [Lexicon](../../README.md#imported-readings) for selected Mathlib and Optimlib definitions. Use the default command in a project with the reviewed dependencies already built. No docstring is needed for these imports. Unverified versions keep ordinary Paper output. The native `--lean` command does not use the Lexicon.
+
 ## Translate theorems with Lean
 
 From the source checkout, run `prose --lean <file.lean>` to print English with Unicode symbols instead of LaTeX. Use only trusted files and projects. Put `lake` on your `PATH` and install the Lean version in [lean-toolchain](../prose-lean/lean-toolchain) (`v4.38.0-rc2`). Build the project's imports with that same version.

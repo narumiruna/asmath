@@ -103,9 +103,59 @@ For a `#check` reading, Paper uses the types Lean reports for the variables. It 
 
 When Paper renames a parameter to distinguish it from a global name, the reading and formula use the same new name. Missing or unknown slots, duplicate readings, leading Markdown list markers, HTML, raw TeX and other markup disable the reading. Lean checks the program, **not the author's description**. A reading is never proof evidence.
 
-Paper uses only direct applications of earlier definitions in the same checked file. It can read a whole definition body, a hypothesis, a conclusion or a `#check` expression. For example, `#check InRange (x := k + 1) (hi := 9) (lo := 0)` keeps $k + 1$ together. Only `#check` can introduce a missing final input: the predicate must have a simple domain, only explicit parameters without defaults, and positional arguments for all but the last parameter.
+For docstrings, Paper uses only direct applications of earlier definitions in the same checked file. It can read a whole definition body, a hypothesis, a conclusion or a `#check` expression. For example, `#check InRange (x := k + 1) (hi := 9) (lo := 0)` keeps $k + 1$ together. Only `#check` can introduce a missing final input: the predicate must have a simple domain, only explicit parameters without defaults, and positional arguments for all but the last parameter.
 
 The CLI and previews use a bundled file worker with Lean's language server on POSIX systems, including WSL. It reads the same checked buffer as the diagnostics. It does not add imports, load a Prose plugin or run the file a second time. This path supports Lean 4.37.1 and 4.38.0-rc2. Other toolchains, native Windows, a preconfigured `LEAN_WORKER_PATH`, or a missing or non-executable worker use ordinary Paper output. Unchecked buffers, unsupported notation, default parameters, nested applications without a safe rendering and unconfirmed argument mappings also keep the ordinary formula, source or gap. The experimental `--lean` renderer does not use readings.
+
+## Imported readings
+
+In a trusted project with built imports, run `prose Example.lean` on the [Lexicon example](docs/prd/lexicon.md#reader-experience). Both `#check Nat.Prime 7` and `#check Nat.Prime (p := 7)` read “$7$ is prime.” This describes the proposition, not a proof. No upstream edits, Prose import, dictionary installation or network lookup are needed.
+
+The CLI and checked previews include these [reviewed entries](lexicon/) for Lean **4.38.0-rc2**:
+
+| Package                                                     | Reviewed Git revision                      | Definitions                           |
+| ----------------------------------------------------------- | ------------------------------------------ | ------------------------------------- |
+| [Mathlib](https://github.com/leanprover-community/mathlib4) | [a75e65fc](lexicon/mathlib/manifest.json)  | `Nat.Prime`, `Set.EqOn`, `Set.MapsTo` |
+| [Optimlib](https://github.com/narumiruna/optimlib)          | [31707b60](lexicon/optimlib/manifest.json) | `Optimlib.BranchTree.Covers`          |
+
+Prose checks each package separately. Lean must identify the imported definition, its module, the loaded artifact, the same signature and the same definition body. The project needs a Lake manifest and standard build paths. Prose checks the checkout's Git origin, commit and defining source file. For dependencies it also requires a matching Git pin in `.lake/packages`. Use a direct Git checkout and a Git version with `--no-lazy-fetch`. Path dependencies, custom directories, linked worktrees, conflicting or missing evidence and other revisions keep ordinary Paper output. Rebuild imports and reopen the preview after changing dependencies.
+
+The [local reading rules](#author-defined-readings) for direct applications, supported arguments and proof status still apply. A local declaration or binder cannot inherit an imported phrase. Re-exporting a definition does not change its owner. Prose does not look for docstrings in imported files. Lean 4.37.1 also supports the worker, but has no bundled entries for these packages. CSLib has no reviewed entries yet.
+
+### Maintain the Lexicon
+
+From the Prose root, run `npm run lexicon` to validate the committed data offline. Builds use the same validator and never refresh the review baseline. For a new entry:
+
+1. Choose a trusted consumer with built imports. For example, set `project=../optimlib` for the checkout above. Inspect the actual binder names and defining module, not just the short name:
+
+   ```sh
+   npm run lexicon -- inspect "$project" mathlib Mathlib.Data.Nat.Prime.Defs Nat.Prime
+   ```
+
+2. Edit only the relevant `lexicon/<package>/<defining/module>.jsonl` file. Keep one UTF-8 object per line, sorted by full name. Use only `name` and `reading`. Use the docstring grammar without the label. For example:
+
+   ```jsonl
+   {"name":"Nat.Prime","reading":"$`p` is prime."}
+   ```
+
+3. Compare the package with its reviewed baseline. Check added, changed, moved and removed declarations against source. A missing or unsupported target needs investigation. Have another reviewer check the English, especially argument direction. For example, the constant function with value 1 maps $\{0\}$ into $\{1\}$, not the reverse.
+
+   ```sh
+   npm run lexicon -- check "$project" mathlib
+   npm run lexicon -- check "$project" optimlib
+   ```
+
+4. Only after review, run `npm run lexicon -- update "$project" mathlib` for a changed Mathlib baseline. This rewrites that package's `manifest.json`, not the phrases. A wording-only edit needs no manifest change. Rerun the checks, rebuild with `npm run build` and compare the affected articles and fallback controls. Restart existing preview processes to load the new index.
+
+Run the real-library examples and both extension tests from the prepared project. Verify that the external tests **run**, not skip:
+
+```sh
+root=$PWD
+(cd "$project" && node --test --test-concurrency=1 --test-name-pattern='Mathlib:|Optimlib and transitive|Lexicon' \
+  "$root/packages/prose/tests/lexicon-real.test.ts" \
+  "$root/packages/pi-lean-prose/tests/preview.test.ts" \
+  "$root/packages/vscode-lean-prose/tests/preview.test.ts")
+```
 
 ## Reading a mathematical article
 
