@@ -412,7 +412,7 @@ function joined(items: Run[][]): Run[] {
 function list(intro: string, items: Run[][]): Block[] {
   return items.length ? [{ paragraph: [intro, ...joined(items), "."] }] : []
 }
-function phrase({ template, values }: Pick<Phrase, "template" | "values">): Run[] {
+function phrase({ template, values, onUse }: Pick<Phrase, "template" | "values" | "onUse">): Run[] {
   function slot(name: string, operand = false) {
     const value = values.get(name)
     if (!value) throw Error("Unbound reading slot")
@@ -429,6 +429,7 @@ function phrase({ template, values }: Pick<Phrase, "template" | "values">): Run[
   })
   const last = result.at(-1)
   if (typeof last === "string") result[result.length - 1] = last.replace(/\.$/, "")
+  onUse?.()
   return result
 }
 

@@ -47,7 +47,7 @@ abbrev reversed : LE Nat := ⟨fun a b => b ≤ a⟩
 const lib = (dir: string) => join(dir, ".lake/build/lib/lean")
 
 // Use real, reproducible Git pins without inheriting Git directories, templates or user settings.
-function commitFixture(dir: string, file: string, url: string) {
+export function commitFixture(dir: string, files: string[], url: string) {
   const env = {
     PATH: process.env.PATH,
     GIT_ALLOW_PROTOCOL: "",
@@ -63,7 +63,7 @@ function commitFixture(dir: string, file: string, url: string) {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" })
   git("init", "-q", "--template=", "--initial-branch=main")
   git("remote", "add", "origin", url)
-  git("add", ".gitignore", "lakefile.toml", file)
+  git("add", ".gitignore", "lakefile.toml", ...files)
   git("commit", "-qm", "test: create fixture")
   return git("rev-parse", "HEAD").trim()
 }
@@ -111,7 +111,7 @@ export async function lexiconFixture(t: TestContext, good = "0 < n") {
     const config = `name = "${name}"\n\n[[lean_lib]]\nname = "${library}"\n`
     await writeFile(join(dir, "lakefile.toml"), config)
     const url = `https://github.com/example/${name}`
-    const rev = commitFixture(dir, file, url)
+    const rev = commitFixture(dir, [file], url)
     return { dir, name, rev, url }
   }
 

@@ -1,0 +1,212 @@
+import { lstatSync } from "node:fs"
+import { isDeepStrictEqual } from "node:util"
+import type { LeanClient } from "./lean.ts"
+import { conflict, declarationConflict, referenced, resolveImports } from "./lexicon.ts"
+import { identifier, type Lexicon } from "./lexicon-data.ts"
+import { identifyPackage, verifiedArtifact } from "./lexicon-project.ts"
+import {
+  type Application,
+  bindReadings,
+  type ImportedReading,
+  type ImportedTarget,
+  type ObservedSite,
+  type ReadingFacts,
+} from "./reading-uses.ts"
+import { parseReading } from "./readings.ts"
+import type { Declaration } from "./source.ts"
+import { checked, statementEntry } from "./statement-entry.ts"
+
+export type Site = Omit<ObservedSite, "application"> & {
+  path: string
+  package: string
+  source?: string
+  revision?: string
+  module: string
+  parameters: string[]
+  entry: boolean
+  status: "rendered" | "unverified" | "incompatible" | "unsupported" | "missing"
+  reason: string
+  mismatch?: { field: string; expected: unknown; actual: unknown }
+}
+
+function stamp(path: string) {
+  return ["", ".private", ".server"].map((suffix) => {
+    const file = lstatSync(path + suffix, { throwIfNoEntry: false, bigint: true })
+    return file && [file.dev, file.ino, file.size, file.ctimeNs]
+  })
+}
+
+/** Keep one owner per package and recheck the loaded modules before publishing a run. */
+export function provenance(root: string) {
+  const owners = new Map<string, ReturnType<typeof identifyPackage>>()
+  const modules = new Map<string, { path: string; unchanged: () => boolean }>()
+  function owner(name: string) {
+    if (!owners.has(name)) owners.set(name, identifyPackage(root, name))
+    return owners.get(name)
+  }
+  function verify(target: ImportedTarget) {
+    const { module, artifact } = target
+    const pkg = owner(target.package)
+    if (!pkg) return false
+    const key = `${target.package}/${module}`
+    const previous = modules.get(key)
+    if (previous) return previous.path === artifact
+    if (!verifiedArtifact(pkg.dir, module, artifact)) return false
+    const initial = stamp(artifact)
+    modules.set(key, {
+      path: artifact,
+      unchanged: () =>
+        verifiedArtifact(pkg.dir, module, artifact) && isDeepStrictEqual(initial, stamp(artifact)),
+    })
+    return true
+  }
+  function unchanged() {
+    for (const [name, original] of owners)
+      if (!isDeepStrictEqual(original, identifyPackage(root, name))) return false
+    for (const entry of modules.values()) if (!entry.unchanged()) return false
+    return true
+  }
+  return { owner, verify, unchanged }
+}
+
+function key({ owner, range, role, target }: Application | ObservedSite) {
+  return JSON.stringify([
+    owner.line,
+    owner.character,
+    range.start.line,
+    range.start.character,
+    range.end.line,
+    range.end.character,
+    role,
+    target,
+  ])
+}
+
+function trial(target: ImportedTarget): ImportedReading | undefined {
+  if (!target.name.split(".").every((part) => identifier.test(part))) return
+  const slots = target.parameters.map((name) => `$\`${name}\``).join(" ")
+  const template = parseReading(`Prose: ${slots}`, target.parameters)
+  if (template) return { target, template }
+}
+
+/** Only the first pass measures actual output. Each subsequent trial asks whether
+ * one new definition could pass the same guards, without changing that output. */
+export async function classifySites(
+  root: string,
+  path: string,
+  code: string,
+  entries: Declaration[],
+  index: Lexicon,
+  active: Lexicon,
+  facts: ReadingFacts,
+  pins: ReturnType<typeof provenance>,
+  lean: LeanClient,
+  version: number,
+) {
+  const observed = facts.coverage
+  if (!observed) throw Error("missing snapshot")
+  const imports = resolveImports(root, active, facts)
+  const inspections = new Map<Declaration, Awaited<ReturnType<typeof checked>>>()
+  const bound = new Set<string>()
+  const applied = new Set<string>()
+  async function measure(applications: Application[], only?: ImportedReading) {
+    const words = only ? new Map(imports).set(only.target.name, only) : imports
+    const owners = new Set<Declaration>()
+    const tentative = new Set<string>()
+    const readings = bindReadings(code, entries, { ...facts, applications }, words, (app, d) => {
+      if (typeof app.target !== "string" || (only && app.target !== only.target.name)) return
+      owners.add(d)
+      const id = key(app)
+      bound.add(id)
+      return () => tentative.add(id)
+    })
+    for (const d of owners) {
+      const inspection = inspections.get(d) ?? (await checked(d, version, lean))
+      inspections.set(d, inspection)
+      tentative.clear()
+      const result = statementEntry(d, inspection, readings.get(d))
+      if (result.usedReadings) for (const id of tentative) applied.add(id)
+    }
+  }
+  await measure(facts.applications)
+  const targets = Map.groupBy(observed.targets, (target) => target.name)
+  const probes = new Map<string, ImportedReading>()
+  const unique = new Set<string>()
+  const rows = observed.sites.map((site): Site => {
+    const { owner, range, role, target: name, application } = site
+    const id = key(site)
+    if (unique.has(id) || (application && key(application) !== id)) throw Error("inconsistent site")
+    unique.add(id)
+    const matches = targets.get(name)
+    if (!matches?.length) throw Error("missing target")
+    const target = matches[0]
+    const pkg = index.find((item) => item.package === target.package)
+    const expected = pkg?.declarations.find((entry) => entry.name === name)
+    const checkout = pins.owner(target.package)
+    const row = {
+      path,
+      owner,
+      range,
+      role,
+      target: name,
+      package: target.package,
+      module: target.module,
+      parameters: target.parameters,
+      entry: !!expected,
+      source: checkout?.source,
+      revision: checkout?.revision,
+    }
+    if (matches.length !== 1) return { ...row, status: "unverified", reason: "ambiguous-target" }
+    if (!checkout) return { ...row, status: "unverified", reason: "checkout" }
+    if (!pins.verify(target)) return { ...row, status: "unverified", reason: "artifact" }
+    if (target.toolchain !== observed.toolchain) throw Error("inconsistent toolchain")
+    if (expected && (!target.signature || !target.definition))
+      return { ...row, status: "unverified", reason: "declaration-evidence" }
+    const mismatch =
+      (pkg &&
+        (conflict(pkg, checkout, ["source", "revision"]) ||
+          conflict(pkg, target, ["toolchain"]))) ||
+      (expected && declarationConflict(expected, target))
+    if (mismatch) return { ...row, status: "incompatible", reason: mismatch.field, mismatch }
+    if (!application)
+      return {
+        ...row,
+        status: "unsupported",
+        reason: target.parameters.length ? "application" : "declaration",
+      }
+    if (expected) {
+      if (applied.has(id)) return { ...row, status: "rendered", reason: "paragraph" }
+      return { ...row, status: "unsupported", reason: bound.has(id) ? "statement" : "binding" }
+    }
+    if (!active.some((p) => p.package === target.package) && !referenced(code, entries, name))
+      return { ...row, status: "unsupported", reason: "activation" }
+    const candidate = trial(target)
+    if (!candidate) return { ...row, status: "unsupported", reason: "slots" }
+    probes.set(name, candidate)
+    return { ...row, status: "missing", reason: pkg ? "no-entry" : "new-package" }
+  })
+  if (probes.size) {
+    // Unknown named premises can be necessary to validate assignments even when
+    // only one of the surrounding applications has a template.
+    const apps = new Map(facts.applications.map((app) => [key(app), app]))
+    for (const site of observed.sites) if (site.application) apps.set(key(site), site.application)
+    const byLine = Map.groupBy(apps.values(), (app) => app.owner.line)
+    const lines = new Map<string, Set<number>>()
+    for (const { target, owner } of observed.sites) {
+      if (!probes.has(target)) continue
+      const group = lines.get(target) ?? new Set<number>()
+      group.add(owner.line)
+      lines.set(target, group)
+    }
+    for (const [name, probe] of probes) {
+      const relevant = [...(lines.get(name) ?? [])].flatMap((line) => byLine.get(line) ?? [])
+      await measure(relevant, probe)
+    }
+    for (const row of rows) {
+      if (row.status !== "missing" || applied.has(key(row))) continue
+      row.status = "unsupported"
+      row.reason = bound.has(key(row)) ? "statement" : "binding"
+    }
+  }
+  return rows
+}

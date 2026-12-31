@@ -31,13 +31,13 @@ export function decodeSetup(json: string): FileOptions {
 
 // Trusted offline checks only. Ask for the owning library's server options without
 // requesting any imports from disk. Both frontends elaborate the header in stdin.
-export function fileOptions(file: string, project?: string): FileOptions {
+export function fileOptions(file: string, project?: string, env = process.env): FileOptions {
   if (!project || !lakeProject(project)) return { args: [] }
   const header = JSON.stringify({ imports: [], isModule: false })
   const result = execFileSync(
     "lake",
     ["--no-build", "--no-cache", "setup-file", resolve(project, file), header],
-    { cwd: project, encoding: "utf8", timeout: 30_000, stdio: "pipe" },
+    { cwd: project, env, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", stdio: "pipe" },
   )
   return decodeSetup(result)
 }

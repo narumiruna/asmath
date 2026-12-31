@@ -2,12 +2,12 @@ import { join } from "node:path"
 import { type Diagnostic, LeanClient } from "./lean.ts"
 import { lexiconFor, resolveImports } from "./lexicon.ts"
 import { formula, typeset } from "./math.ts"
-import { expectedProof, hasProof, idempotence, idempotenceProof } from "./obligation.ts"
+import { expectedProof, idempotenceProof } from "./obligation.ts"
 import { type Block, compose } from "./paper.ts"
 import { projectRoot } from "./project.ts"
 import { bindReadings, type Readings } from "./reading-uses.ts"
-import { asClaim, type Declaration, parseSource } from "./source.ts"
-import { statementBlocks } from "./statements.ts"
+import { type Declaration, parseSource } from "./source.ts"
+import { checked, statementEntry } from "./statement-entry.ts"
 import { traceProof } from "./trace.ts"
 
 export { projectFile } from "./project.ts"
@@ -150,31 +150,17 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
     return pending
   }
 
-  async function checked(d: Declaration, version: number, lean: LeanClient) {
-    const [hover, proof] = await Promise.all([
-      d.name ? lean.hover(d.position, version).catch(() => null) : null,
-      hasProof(d, lean, version).catch(() => expectedProof(d)),
-    ])
-    const law = proof
-      ? await idempotence(d, hover, lean, version).catch(() => undefined)
-      : undefined
-    return { hover, proof, law }
-  }
-
   async function entry(version: number, index: number) {
     const d = entries[index]
     if (!d || version !== state.version) return
-    const { hover, proof, law } = await inspect(d, version)
+    const info = await inspect(d, version)
     if (version !== state.version) return
-    const claim = proof && !expectedProof(d) ? asClaim(d) : d
-    const original = law?.paragraphs ?? statementBlocks(claim, hover)
-    const gap = original?.some((block) => "missing" in block)
-    const reading = law || gap ? undefined : readings.get(d)
-    const paragraphs = (reading && statementBlocks(claim, hover, reading)) ?? original
+    const { hover, proof } = info
+    const { claim, paragraphs, statementReady } = statementEntry(d, info, readings.get(d))
     return {
       ...d,
       hasProof: proof,
-      statementReady: !!original?.length && !gap,
+      statementReady,
       ...typeset(claim, hover),
       ...(paragraphs && { paragraphs }),
       hover: hover

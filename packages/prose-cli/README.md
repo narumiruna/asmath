@@ -60,6 +60,38 @@ For checked definitions, use a final docstring paragraph such as ``Prose: $`k` i
 
 The CLI also includes the [Lexicon](../../README.md#imported-readings) for selected Mathlib and Optimlib definitions. Use the default command in a project with the reviewed dependencies already built. No docstring is needed for these imports. Unverified versions keep ordinary Paper output. The native `--lean` command does not use the Lexicon.
 
+## Lexicon coverage
+
+Use a trusted, prepared project with built imports. **A project scan checks multiple files. Lean and Lake can execute project code.** This is not a sandbox. Use the same POSIX worker and supported Lean versions as for [readings](../../README.md#author-defined-readings). Git must support `--no-lazy-fetch`. No native extractor is required.
+
+```sh
+prose coverage ../optimlib
+prose coverage --json ../optimlib > coverage.json
+prose coverage ../optimlib/Optimlib/Analysis/KuhnCounting.lean
+```
+
+Pass a Lake project at its own Git root or a saved `.lean` file. Directory mode selects regular Lean files tracked at HEAD, checks the current bytes and marks differences. It excludes Lake configuration files, hidden and dependency directories, symlinks, submodules and nested projects. An explicit file can be untracked; it is a sample, not a full-project result. Use direct checkout paths. For Lake projects, prepare `lake-manifest.json` and the default package directory in advance. Git dependencies must already have the locked commit and origin URL. The command checks [offline setup restrictions](../../README.md#offline-file-options) before starting a document. It does not build dependencies, write phrases or update review baselines.
+
+One site is a direct application of an imported definition or abbreviation that fills a supported definition body, propositional hypothesis, conclusion or `#check` argument. A shared hypothesis type counts once. Local names, proof steps, unapplied names and uses nested inside another term do not count.
+
+| Site status    | Meaning                                                                         | Next step                                                 |
+| -------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `rendered`     | Paper used the phrase in the selected paragraph.                                | Check the English separately.                             |
+| `unverified`   | The owner, source, artifact or declaration evidence is uncertain.               | Check the project and built imports.                      |
+| `incompatible` | The observed version, source or definition conflicts with the review baseline.  | Review the difference before updating a pin.              |
+| `unsupported`  | A declaration, argument or surrounding statement cannot use the reading safely. | Inspect the reason. Adding wording alone will not fix it. |
+| `missing`      | A trial using explicit slots succeeds, but there is no reviewed phrase.         | Inspect the candidate and review its meaning.             |
+
+Text shows the top ten candidates in each queue. Use `--json` for the full report. Format 1 contains:
+
+- `scope`, `head` when available, configuration and Lexicon digests, the observed `toolchain`, `files`, `excluded`, `errors` and `complete`. A wording edit changes the Lexicon digest. A detected input change during collection invalidates the run.
+- `totals`, `packages` and `sites`. Coverage is rendered sites divided by observed imported sites, including fallbacks. An empty denominator gives `N/A`. Unattributed observations are separate. Locations use project-relative paths and zero-based UTF-16 ranges with an exclusive end. Text uses one-based line numbers.
+- `candidates` for reviewed packages and `onboarding` for unreviewed ones. Each list ranks missing readings by distinct affected statements, then files, then sites, with ties broken by identity. Do not sum candidate statement counts: two readings can affect the same statement.
+
+From Node.js in the checkout, import `coverage` and `coverageText` from `@narumitw/prose/coverage`. `await coverage(path)` returns the report. Check `report.complete` before using the totals. `coverageText(report)` returns the CLI text.
+
+For a specific location, match its file, owner position, role and range in `sites`. See [how to maintain the Lexicon](../../README.md#maintain-the-lexicon). An installed CLI uses its bundled index; rebuild and reinstall before measuring edited entries, or use the checkout command.
+
 ## Translate theorems with Lean
 
 From the source checkout, run `prose --lean <file.lean>` to print English with Unicode symbols instead of LaTeX. Use only trusted files and projects. Put `lake` on your `PATH` and install the Lean version in [lean-toolchain](../prose-lean/lean-toolchain) (`v4.38.0-rc2`). Build the project's imports with that same version.
@@ -99,4 +131,6 @@ In Node.js, import `leanFileToMarkdown` from `@narumitw/prose/markdown` and call
 
 ## Exit codes
 
-Both modes return 0 on success, even for incomplete translations. File, tool and Lean errors go to standard error and return 1 without printing an article. Invalid usage returns 2.
+Both article modes return 0 on success, even for incomplete translations. File, tool and Lean errors go to standard error and return 1 without printing an article. Invalid usage returns 2.
+
+Coverage returns 0 for a complete scan, including one with missing readings. It returns 1 for a failed or incomplete scan. A partial report sets `complete` to `false`, identifies failed files and omits their sites. It has no overall percentage. Fatal errors, such as a missing index or changed inputs, go to standard error instead of returning a misleading report. Invalid usage returns 2.
