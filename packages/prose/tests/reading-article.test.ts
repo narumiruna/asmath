@@ -407,6 +407,22 @@ test("partial domains must be distinct from printed inputs", supported, async (t
   assert.deepEqual(ambiguous, checks(await render(withoutTemplates(code))).slice(1))
 })
 
+test("an inline Prose: mention preserves both readings", supported, async (t) => {
+  const render = await manuscript(t)
+  const code = [
+    "/--",
+    "An introduction to Prose: examples.",
+    "",
+    "Prose: $`k` is a decimal digit.",
+    "-/",
+    "def IsDigit (k : Nat) : Prop := k ≤ 9",
+    "#check IsDigit 7",
+  ].join("\n")
+  const md = await render(code)
+  assert(md.includes("We say that $k$ is a decimal digit if and only if $k \\le 9$."))
+  assert.equal(md.split("## Expression\n\n")[1], "$7$ is a decimal digit.\n")
+})
+
 test("extra spaces after Prose: do not indent a Markdown reading", supported, async (t) => {
   const render = await manuscript(t)
   const code = [
