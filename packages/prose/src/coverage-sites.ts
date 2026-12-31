@@ -1,4 +1,5 @@
-import { lstatSync } from "node:fs"
+import { lstatSync, readdirSync, realpathSync } from "node:fs"
+import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { LeanClient } from "./lean.ts"
 import { conflict, declarationConflict, referenced, resolveImports } from "./lexicon.ts"
@@ -36,8 +37,32 @@ function stamp(path: string) {
   })
 }
 
+// The loaded module is known only after the check. Snapshot metadata once,
+// before Lean starts, including builds reached through LEAN_PATH rather
+// than Lake's importArts. Do not follow links or read dependency sources.
+function buildStamps(packages: string[]) {
+  const builds = new Map<string, ReturnType<typeof stamp>>()
+  function visit(dir: string) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory() && identifier.test(entry.name)) visit(path)
+      if (entry.isFile() && entry.name.endsWith(".olean")) builds.set(path, stamp(path))
+    }
+  }
+  for (const pkg of packages) {
+    const dir = join(pkg, ".lake/build/lib/lean")
+    if (
+      lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() &&
+      realpathSync.native(dir) === dir
+    )
+      visit(dir)
+  }
+  return builds
+}
+
 /** Keep one owner per package and recheck the loaded modules before publishing a run. */
-export function provenance(root: string) {
+export function provenance(root: string, packages: string[]) {
+  const builds = buildStamps(packages)
   const owners = new Map<string, { consumer: string; value: ReturnType<typeof identifyPackage> }>()
   const modules = new Map<
     string,
@@ -64,17 +89,26 @@ export function provenance(root: string) {
       previous.consumer = consumer
       return previous.valid && previous.path === artifact
     }
-    // A dirty source restored between files must invalidate the run just as
-    // a clean source edited between files does. Never stat an unverified path.
+    // Keep the first verification outcome even if the direct source is dirty.
+    // Only compare paths captured in the local snapshot, never worker input alone.
     const valid = verifiedArtifact(pkg.dir, module, artifact)
-    const initial = valid && stamp(artifact)
+    const initial = builds.get(artifact)
+    function sameBuild() {
+      if (!initial) return !valid
+      try {
+        return (
+          realpathSync.native(artifact) === artifact && isDeepStrictEqual(initial, stamp(artifact))
+        )
+      } catch {
+        return false
+      }
+    }
+    if (!sameBuild()) changed = true
     modules.set(key, {
       path: artifact,
       consumer,
       valid,
-      unchanged: () =>
-        verifiedArtifact(pkg.dir, module, artifact) === valid &&
-        (!valid || isDeepStrictEqual(initial, stamp(artifact))),
+      unchanged: () => verifiedArtifact(pkg.dir, module, artifact) === valid && sameBuild(),
     })
     return valid
   }

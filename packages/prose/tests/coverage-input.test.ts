@@ -16,7 +16,12 @@ import {
 import { devNull, tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import test, { type TestContext } from "node:test"
-import { coverageEnvironment, coverageInput, coverageSource } from "../src/coverage-input.ts"
+import {
+  coverageEnvironment,
+  coverageInput,
+  coverageSource,
+  guardProject,
+} from "../src/coverage-input.ts"
 
 const source = "#check Nat\n"
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex")
@@ -77,7 +82,7 @@ esac
     process.env = env
   })
   write("lean-toolchain", "leanprover/lean4:v4.37.1")
-  const options = coverageEnvironment(root)
+  const { env: options } = coverageEnvironment(root)
   assert.equal(options.ELAN_TOOLCHAIN, "leanprover/lean4:v4.37.1")
   assert.equal(options.GIT_ALLOW_PROTOCOL, "")
   assert.equal(options.GIT_DIR, undefined)
@@ -170,6 +175,25 @@ test("exclude unsafe paths, symlinks, nested projects, dependencies and submodul
     Submodule: "submodule",
     [`unsafe-${digest("bad\nline.lean")}`]: "unsafe-path",
   })
+})
+
+test("non-UTF-8 Git paths do not hide independent Lean sources", async (t) => {
+  const { root, write, project, git } = fixture(t)
+  write("Good.lean")
+  project()
+  // Add the raw names to Git even on filesystems which cannot store them.
+  const raw = (suffix: string) => Buffer.concat([Buffer.from([0xff]), Buffer.from(suffix)])
+  const prefix = Buffer.from(`100644 ${git("rev-parse", "HEAD:Good.lean")}\t`)
+  const records = [".txt", ".lean"].flatMap((suffix) => [prefix, raw(suffix), Buffer.of(0)])
+  execFileSync("git", ["update-index", "-z", "--index-info"], {
+    cwd: root,
+    input: Buffer.concat(records),
+    env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" },
+  })
+  git("commit", "-qm", "raw filenames")
+  const { files, excluded } = await coverageInput(root)
+  assert.deepEqual(files, [{ path: "Good.lean", digest: digest(source), modified: false }])
+  assert.deepEqual(excluded, [{ path: `unsafe-${digest(raw(".lean"))}`, reason: "unsafe-path" }])
 })
 
 test("deleted, nonregular and malformed selected sources are failures, not exclusions", async (t) => {
@@ -285,6 +309,23 @@ test("reject non-project directories, unsafe samples and redirected configuratio
   rmSync(path("lakefile.lean"))
   rmSync(path("lakefile.toml"))
   await assert.rejects(coverageInput(root))
+})
+
+test("a restored config or a new project owner invalidates the setup", async (t) => {
+  const { root, path, write, project } = fixture(t)
+  const name = "Lib/File.lean"
+  write(name)
+  project()
+  const initial = await coverageInput(root)
+  const check = guardProject(initial)
+  check(path(name))
+  write("replacement", readFileSync(path("lakefile.toml")))
+  renameSync(path("replacement"), path("lakefile.toml"))
+  assert.deepEqual(await coverageInput(root), initial)
+  assert.throws(() => check(path(name)), /inputs changed/)
+  const fresh = guardProject(initial)
+  write("Lib/lakefile.toml")
+  assert.throws(() => fresh(path(name)), /inputs changed/)
 })
 
 test("re-pinning detects config drift; source use rechecks containment, scope and exact bytes", async (t) => {

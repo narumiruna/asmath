@@ -1,6 +1,16 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { coverage, coverageText } from "@narumitw/prose/coverage"
@@ -12,6 +22,7 @@ import { decodeLexicon, type Lexicon } from "../src/lexicon-data.ts"
 import { parseSource } from "../src/source.ts"
 import { inspect } from "../tools/lexicon.ts"
 import { coverageEnv, coverageFixture, coverageLedger } from "./coverage-fixture.ts"
+import { commitFixture } from "./lexicon-fixture.ts"
 
 const supported = { skip: process.platform === "win32" }
 
@@ -128,7 +139,7 @@ test(
   "provenance, compatibility, argument and final statement decisions stay separate",
   supported,
   async (t) => {
-    const { root, path } = await project(t)
+    const { root, path, alpha: first, beta: second } = await project(t)
     const a = await review(root, "alpha", "Alpha.Basic", alpha)
     const b = await review(root, "beta", "Beta.Basic", { "Beta.Good": "$`n` equals zero." })
     const code = `import Bridge
@@ -162,7 +173,7 @@ theorem pair (n : Nat) (h : Alpha.Good (n := n)) (z : Beta.Good n) : n = n := rf
         index,
         index,
         facts,
-        provenance(root),
+        provenance(root, [root, first.dir, second.dir]),
         client,
         1,
       )
@@ -347,6 +358,78 @@ test(
     await assert.rejects(coverage(path), /inputs changed/)
   },
 )
+
+test(
+  "reject a build replaced after its first load but before classification",
+  supported,
+  async (t) => {
+    const { alpha: pkg, root, path, extraPath, env } = await project(t)
+    const index = await review(root, "alpha", "Alpha.Basic", alpha)
+    const source = join(pkg.dir, "Alpha/Basic.lean")
+    const artifact = join(pkg.dir, ".lake/build/lib/lean/Alpha/Basic.olean")
+    const replacement = join(pkg.dir, ".lake/build/next.olean")
+    const original = await readFile(source, "utf8")
+    await writeFile(source, original.replace("0 < n", "n = 0"))
+    execFileSync(
+      "lean",
+      ["--setup", ".lake/build/Alpha.Basic.setup.json", "-o", replacement, "Alpha/Basic.lean"],
+      { cwd: pkg.dir, env },
+    )
+    await writeFile(source, original)
+    await writeFile(extraPath, "import Alpha.Basic\n#check Alpha.Good 0\n")
+
+    const check = LeanClient.prototype.check
+    let replaced = false
+    t.mock.method(
+      LeanClient.prototype,
+      "check",
+      async function (this: LeanClient, ...args: Parameters<typeof check>) {
+        const result = await check.apply(this, args)
+        if (args[0] === path) {
+          await rename(replacement, artifact)
+          replaced = true
+        }
+        return result
+      },
+    )
+    await assert.rejects(
+      scanCoverage(root, () => [index]),
+      /inputs changed/,
+    )
+    assert(replaced)
+  },
+)
+
+test("reject a transient Lake configuration change between files", supported, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "prose-options-")))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const config = join(root, "lakefile.toml")
+  const options =
+    'name = "demo"\n[[lean_lib]]\nname = "Demo"\n[lean_lib.leanOptions]\nautoImplicit = false\n'
+  await writeFile(config, options)
+  await writeFile(join(root, ".gitignore"), "/.lake/\n")
+  await writeFile(
+    join(root, "lake-manifest.json"),
+    '{"version":"1.3.0","packagesDir":".lake/packages","packages":[],"name":"demo","lakeDir":".lake","fixedToolchain":false}',
+  )
+  await mkdir(join(root, "Demo"))
+  await writeFile(join(root, "Demo/A.lean"), "#check Nat\n")
+  await writeFile(join(root, "Demo/B.lean"), "theorem automatic (x : α) : x = x := rfl\n")
+  commitFixture(root, ["Demo", "lake-manifest.json"], "https://github.com/example/demo")
+  const check = LeanClient.prototype.check
+  const checks = t.mock.method(
+    LeanClient.prototype,
+    "check",
+    async function (this: LeanClient, ...args: Parameters<typeof check>) {
+      if (args[0].endsWith("/B.lean")) await writeFile(config, options)
+      const result = await check.apply(this, args)
+      if (args[0].endsWith("/A.lean")) await writeFile(config, options.replace("false", "true"))
+      return result
+    },
+  )
+  await assert.rejects(coverage(root), /inputs changed/)
+  assert.equal(checks.mock.callCount(), 1)
+})
 
 test(
   "restoring a rejected import during statement inspection invalidates the run",

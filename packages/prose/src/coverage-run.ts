@@ -3,7 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { coverageEnvironment, coverageInput, coverageSource } from "./coverage-input.ts"
+import {
+  coverageEnvironment,
+  coverageInput,
+  coverageSource,
+  guardProject,
+  InputsChanged,
+} from "./coverage-input.ts"
 import { report, type Scan } from "./coverage-report.ts"
 import { classifySites, provenance } from "./coverage-sites.ts"
 import { decodeSetup, lakeSetup } from "./file-options.ts"
@@ -25,7 +31,8 @@ function names(index: Lexicon) {
 export async function scanCoverage(input: string, load: () => Lexicon) {
   const before = await coverageInput(input)
   const { root, files, ...meta } = before
-  const pins = provenance(root)
+  const checkProject = guardProject(before)
+  let pins: ReturnType<typeof provenance> | undefined
   const index = load()
   const reviewed = names(index)
   const scan: Scan = { ...meta, files: [], sites: [], lexicon: digest(index) }
@@ -36,16 +43,19 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
     let error = "source-changed"
     let lean: LeanClient | undefined
     let setupDir: string | undefined
+    const path = join(root, file.path)
     try {
-      const path = join(root, file.path)
       const code = await coverageSource(root, file)
       const worker = readingWorker()
       if (!worker) {
         result.error = "worker-unavailable"
         continue
       }
+      checkProject(path)
       error = "setup-rejected"
-      const env = coverageEnvironment(root)
+      const { env, packages } = coverageEnvironment(root)
+      pins ??= provenance(root, packages)
+      checkProject(path)
       if (lakeProject(root)) {
         const setup = JSON.stringify(parseJson(lakeSetup(path, root, env)))
         decodeSetup(setup)
@@ -58,6 +68,7 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
       } else {
         env.LAKE = ""
       }
+      checkProject(path)
       error = "source-changed"
       await coverageSource(root, file)
       error = "check-failed"
@@ -105,18 +116,20 @@ export async function scanCoverage(input: string, load: () => Lexicon) {
       result.unattributed = facts.coverage.unattributed
       result.observed = sites.length
       for (const site of sites) scan.sites.push(site)
-    } catch {
+    } catch (cause) {
+      if (cause instanceof InputsChanged) throw cause
       result.error = error
     } finally {
       await lean?.close()
       if (setupDir) rmSync(setupDir, { recursive: true, force: true })
+      checkProject(path)
     }
   }
   if (
     !isDeepStrictEqual(before, await coverageInput(input)) ||
-    !pins.unchanged() ||
+    (pins && !pins.unchanged()) ||
     scan.lexicon !== digest(load())
   )
-    throw Error("Coverage inputs changed; discard the results and rerun on stable inputs.")
+    throw new InputsChanged()
   return report(scan)
 }

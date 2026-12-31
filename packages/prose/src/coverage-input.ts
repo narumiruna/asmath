@@ -46,37 +46,39 @@ function configFiles(root: string) {
 }
 
 // Only local plumbing. Never consult the index, filters, replacement objects or a parent checkout.
-function git(root: string, ...args: string[]) {
-  return utf8.decode(
-    execFileSync(
-      "git",
-      [
-        "--git-dir=.git",
-        "--no-replace-objects",
-        "--no-lazy-fetch",
-        "--literal-pathspecs",
-        "-c",
-        `core.hooksPath=${devNull}`,
-        "-c",
-        "core.fsmonitor=false",
-        ...args,
-      ],
-      {
-        cwd: root,
-        env: {
-          PATH: process.env.PATH,
-          GIT_CONFIG_GLOBAL: devNull,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_ALLOW_PROTOCOL: "",
-          GIT_OPTIONAL_LOCKS: "0",
-        },
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 10_000,
-        killSignal: "SIGKILL",
-        maxBuffer: 32 << 20,
+function gitBytes(root: string, ...args: string[]) {
+  return execFileSync(
+    "git",
+    [
+      "--git-dir=.git",
+      "--no-replace-objects",
+      "--no-lazy-fetch",
+      "--literal-pathspecs",
+      "-c",
+      `core.hooksPath=${devNull}`,
+      "-c",
+      "core.fsmonitor=false",
+      ...args,
+    ],
+    {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        GIT_CONFIG_GLOBAL: devNull,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_ALLOW_PROTOCOL: "",
+        GIT_OPTIONAL_LOCKS: "0",
       },
-    ),
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 10_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 32 << 20,
+    },
   )
+}
+
+function git(root: string, ...args: string[]) {
+  return utf8.decode(gitBytes(root, ...args))
 }
 
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -130,6 +132,7 @@ function prepared(root: string) {
     (process.env.LAKE_PKG_URL_MAP && process.env.LAKE_PKG_URL_MAP !== "{}")
   )
     throw Error("unsupported-layout")
+  const packages = [root]
   for (const dep of manifest.packages) {
     if (dep.type === "path" && !dep.copy) continue
     const name = typeof dep.name === "string" ? dep.name.replace(/^«(.*)»$/, "$1") : ""
@@ -143,7 +146,9 @@ function prepared(root: string) {
       git(dir, "remote", "get-url", "origin").trimEnd() !== dep.url
     )
       throw Error("unprepared-dependency")
+    packages.push(dir)
   }
+  return packages
 }
 
 function executable(root: string, name: string) {
@@ -197,8 +202,8 @@ function installedToolchain(elan: string, root: string, env: NodeJS.ProcessEnv) 
 
 export function coverageEnvironment(root: string) {
   const lake = lakeProject(root)
+  const packages = lake ? prepared(root) : []
   if (lake) {
-    prepared(root)
     // The server normally honors LAKE even when the command on PATH differs.
     const override = process.env.LAKE
     if (override !== undefined && override !== executable(root, "lake")?.path)
@@ -225,19 +230,35 @@ export function coverageEnvironment(root: string) {
   ) {
     env.ELAN_TOOLCHAIN = installedToolchain(elan.path, root, env)
   }
-  return env
+  return { env, packages }
 }
 
-function tree(root: string, head?: string, sample?: string) {
+function tree({ root, head, excluded }: Input, sample?: string) {
   const entries = new Map<string, { mode: string; blob: string }>()
   if (!head) return entries
   const args = sample ? ["--", sample] : []
-  for (const row of git(root, "ls-tree", "-rz", head, ...args).split("\0")) {
-    if (!row) continue
-    const match = /^(100644|100755|120000|160000) (?:blob|commit) ([0-9a-f]+)\t(.+)$/s.exec(row)
+  // Git paths are byte strings. Do not let an unrelated path break the scan,
+  // or map two distinct filenames to the same replacement character.
+  const bytes = gitBytes(root, "ls-tree", "-rz", head, ...args)
+  for (let start = 0; start < bytes.length; ) {
+    const end = bytes.indexOf(0, start)
+    if (end < 0) throw Error("invalid-tree")
+    const row = bytes.subarray(start, end)
+    start = end + 1
+    const tab = row.indexOf(9)
+    if (tab < 0) throw Error("invalid-tree")
+    const match = /^(100644|100755|120000|160000) (?:blob|commit) ([0-9a-f]+)$/.exec(
+      utf8.decode(row.subarray(0, tab)),
+    )
     if (!match) throw Error("invalid-tree")
-    const [, mode, blob, path] = match
-    entries.set(path, { mode, blob })
+    const [, mode, blob] = match
+    const path = row.subarray(tab + 1)
+    if (!isUtf8(path)) {
+      if (mode === "160000" || path.subarray(-5).equals(Buffer.from(".lean")))
+        excluded.push({ path: `unsafe-${digest(path)}`, reason: "unsafe-path" })
+      continue
+    }
+    entries.set(utf8.decode(path), { mode, blob })
   }
   return entries
 }
@@ -267,7 +288,7 @@ function exclusion(root: string, path: string, tracked?: ReadonlyMap<string, unk
 
 function collect(input: Input, sample?: string) {
   const { root, head, files, excluded } = input
-  const tracked = tree(root, head, sample)
+  const tracked = tree(input, sample)
   for (const path of sample ? [sample] : [...tracked.keys()].sort()) {
     const item = tracked.get(path)
     if (!path.endsWith(".lean") && item?.mode !== "160000") continue
@@ -298,6 +319,46 @@ function collect(input: Input, sample?: string) {
   return input
 }
 
+function configDigest(root: string) {
+  return digest(JSON.stringify(configFiles(root).map((path) => path && digest(readLocal(path)))))
+}
+
+export class InputsChanged extends Error {
+  constructor() {
+    super("Coverage inputs changed; discard the results and rerun on stable inputs.")
+  }
+}
+
+// Content hashes are portable report identities. Also pin local file identity
+// so restoring the original bytes after a setup lookup cannot mask an edit.
+export function guardProject({ root, head, config }: Input) {
+  function versions() {
+    return configFiles(root)
+      .map((path) => {
+        if (!path) return ""
+        const file = lstatSync(path, { bigint: true })
+        return `${file.dev}:${file.ino}:${file.ctimeNs}`
+      })
+      .join("/")
+  }
+  const initial = versions()
+  return (path: string) => {
+    try {
+      if (
+        realpathSync.native(root) === root &&
+        projectRoot(path) === root &&
+        revision(root) === head &&
+        configDigest(root) === config &&
+        versions() === initial
+      )
+        return
+    } catch {
+      // A checkout or config that became unreadable also invalidates the run.
+    }
+    throw new InputsChanged()
+  }
+}
+
 export async function coverageInput(input: string): Promise<Input> {
   try {
     // resolve() alone would erase a symlink followed by ".." before checking it.
@@ -313,8 +374,7 @@ export async function coverageInput(input: string): Promise<Input> {
     if (project && !lakeProject(root)) throw Error("invalid-project")
     const file = project ? undefined : await projectFile(root, path)
     if (file && file.path !== path) throw Error("unsafe-path")
-    const hashes = configFiles(root).map((path) => path && digest(readLocal(path)))
-    const config = digest(JSON.stringify(hashes))
+    const config = configDigest(root)
     const head = revision(root)
     if (project && !head) throw Error("missing-head")
     return collect(
