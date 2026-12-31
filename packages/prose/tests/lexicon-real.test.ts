@@ -4,12 +4,34 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { createDocument, type DocumentState } from "@narumitw/prose/document"
-import { LeanClient } from "../src/lean.ts"
+import { LeanClient, readingWorker } from "../src/lean.ts"
+import { loadLexicon } from "../src/lexicon.ts"
+import { identifyPackage } from "../src/lexicon-project.ts"
 import type { Block } from "../src/paper.ts"
+import { projectRoot } from "../src/project.ts"
 import { assertPrimeReadings, hasLexiconProject, primeExample } from "./lexicon-external.ts"
 
 const project = process.cwd()
-const skip = !hasLexiconProject
+
+function preparedMathlib() {
+  if (
+    !existsSync("Mathlib.lean") ||
+    !existsSync(".lake/build/lib/lean/Mathlib/Data/Nat/Prime/Defs.olean") ||
+    !readingWorker() ||
+    projectRoot(join(project, "Example.lean"), project) !== project
+  )
+    return false
+  const owner = identifyPackage(project, "mathlib")
+  return loadLexicon().some(
+    (pkg) =>
+      pkg.package === "mathlib" &&
+      owner?.dir === project &&
+      owner.source === pkg.source &&
+      owner.revision === pkg.revision,
+  )
+}
+
+const skip = !hasLexiconProject && !preparedMathlib()
 
 function text(blocks: Block[]) {
   return blocks
@@ -59,8 +81,58 @@ test("Mathlib: all five sites in the unannotated Lexicon example", { skip }, asy
   for (const check of rows.slice(1, 3)) assert.equal(check.proof, undefined)
 })
 
+test("Mathlib: set maps, monotonicity and bounds preserve argument direction", {
+  skip,
+}, async (t) => {
+  const code = await readFile(new URL("fixtures/MathlibReadings.lean", import.meta.url), "utf8")
+  const render = article(t)
+  const { rows } = await render(code)
+  const checks = rows.filter((r) => r.kind === "expr")
+  assert.deepEqual(
+    checks.map((r) => r.statement),
+    [
+      "$f$ is injective on $A$.",
+      "every element of $B$ has a preimage in $A$ under $f$.",
+      "every element of $B$ has a preimage in $A$ under $f$.",
+      "$f$ restricts to a bijection from $A$ to $B$.",
+      "$g$ is a left inverse of $f$ on $A$.",
+      "$g$ is a right inverse of $f$ on $B$.",
+      "$g$ is a left inverse of $f$ on $A$ and a right inverse of $f$ on $B$.",
+      "$A$ and $B$ are disjoint.",
+      "$f$ is bijective.",
+      "$f$ semiconjugates $g$ to $h$.",
+      "$f$ is order-preserving.",
+      "$f$ is order-reversing.",
+      "$f$ is strictly increasing.",
+      "$f$ is strictly decreasing.",
+      "$f$ is order-preserving on $A$.",
+      "$f$ is order-reversing on $A$.",
+      "$f$ is strictly increasing on $A$.",
+      "$f$ is strictly decreasing on $A$.",
+      "$A$ is bounded above.",
+      "$0$ is a least element of $A$.",
+      "$1$ is a greatest element of $A$.",
+      "$A$ is cofinal.",
+      "every element of $A$ is less than or equal to some element of $B$.",
+    ],
+  )
+  const theorem = rows.find((r) => r.name === "onto")
+  assert.ok(theorem?.proof)
+  assert.ok(
+    theorem.statement.endsWith(
+      "Suppose that $u$ restricts to a bijection from $S$ to $T$.\n" +
+        "Then every element of $T$ has a preimage in $S$ under $u$.",
+    ),
+  )
+  t.mock.method(LeanClient.prototype, "readings", () => undefined)
+  const ordinary = await render(code)
+  assert.deepEqual(theorem.proof, ordinary.rows.find((r) => r.name === "onto")?.proof)
+})
+
 test("Optimlib and transitive Mathlib: direction, agreement and exact coverage", {
-  skip: skip || !existsSync(".lake/build/lib/lean/Optimlib/Algorithm/BranchAndBound.olean"),
+  skip:
+    !hasLexiconProject ||
+    !existsSync(".lake/build/lib/lean/Optimlib/Algorithm/BranchAndBound.olean"),
 }, async (t) => {
   const code = await readFile(new URL("fixtures/Lexicon.lean", import.meta.url), "utf8")
   const render = article(t)

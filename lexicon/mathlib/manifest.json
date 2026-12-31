@@ -6,12 +6,116 @@
   "toolchain": "4.38.0-rc2",
   "declarations": [
     {
+      "name": "Antitone",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f"],
+      "predicate": true,
+      "signature": "c02eaccf7dc1e80939fe982b066b89cf375f6ae9186c73b009f199113f03d4d5",
+      "definition": "f5dceee73992821eb1875ec66e3be6e46117af3b12421e1353d93a143bbc289d"
+    },
+    {
+      "name": "AntitoneOn",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f", "s"],
+      "predicate": true,
+      "signature": "040c3bfb18cfb6aa0db482b56aa5fca1c5874c750999ef2bb0ec405a7b4bd678",
+      "definition": "2fce6824f8e3128f2a8ddc14f81f9d652787b61da70d4ef83fdf64bbae515cff"
+    },
+    {
+      "name": "BddAbove",
+      "module": "Mathlib.Order.Bounds.Defs",
+      "parameters": ["s"],
+      "predicate": true,
+      "signature": "77b62bbfdfca01dce3a0449db1d0de48d7372c87a6bff1f18e1faf9245d42547",
+      "definition": "30e961209e6146d7a3b47e3833b881ced8c52d8db8fd34739da63f8190e74015"
+    },
+    {
+      "name": "Disjoint",
+      "module": "Mathlib.Order.Disjoint",
+      "parameters": ["a", "b"],
+      "predicate": true,
+      "signature": "bca969d394ff6326d2823e2e80b5930513a457c41437e1b8566fb2598933b072",
+      "definition": "1ef25b427060973fed3aea4d209f41b543a6fdfa62551cbb2a745681774b3239"
+    },
+    {
+      "name": "Function.Bijective",
+      "module": "Mathlib.Logic.Function.Defs",
+      "parameters": ["f"],
+      "predicate": true,
+      "signature": "b93fd8acbd9be162120a2835f5a07e173eabb78df06af977cc8574e60ba19fa5",
+      "definition": "c6b23cd855da1cf0db51ae967fccfb483286f206a6817baac103ba5adc373b79"
+    },
+    {
+      "name": "Function.Semiconj",
+      "module": "Mathlib.Logic.Function.Conjugate",
+      "parameters": ["f", "ga", "gb"],
+      "predicate": true,
+      "signature": "4eabdcd9ab4f74c3d0057dd3b2da081b102a045931c9ef07bf1e5aee4eba84cc",
+      "definition": "b91e4f6c4e21c1f2b963f3345275e86f28d824e44708fbc94cd1be885e38ef85"
+    },
+    {
+      "name": "IsCofinal",
+      "module": "Mathlib.Order.Bounds.Defs",
+      "parameters": ["s"],
+      "predicate": true,
+      "signature": "0ff15366fddc5c431de468a8c9c798bda43bbd4624d67393f33731be3df47353",
+      "definition": "b1921901139df8acf312f058ab9868ea20ffa8a3d9295320d7ee5fd5e0187b5d"
+    },
+    {
+      "name": "IsCofinalFor",
+      "module": "Mathlib.Order.Bounds.Defs",
+      "parameters": ["s", "t"],
+      "predicate": true,
+      "signature": "7d4fe367edfb609ff7aad24fe7a3758e17a1c915fa3d9d74673aa54e808cc3f9",
+      "definition": "d592d91de88e5a0114a596f232d3993c5d6057b8ca3cde8651a025a53aa81771"
+    },
+    {
+      "name": "IsGreatest",
+      "module": "Mathlib.Order.Bounds.Defs",
+      "parameters": ["s", "a"],
+      "predicate": true,
+      "signature": "e81b85641cdec772b1d2292555d3f35d21bfa9ffb0e4e63c8fc434172c03457d",
+      "definition": "f04c373a4c943f5e27377615b6d77970ee4762d9cdafd987aa620e9ad4e8e10b"
+    },
+    {
+      "name": "IsLeast",
+      "module": "Mathlib.Order.Bounds.Defs",
+      "parameters": ["s", "a"],
+      "predicate": true,
+      "signature": "e81b85641cdec772b1d2292555d3f35d21bfa9ffb0e4e63c8fc434172c03457d",
+      "definition": "fbf6066a427501713e4ad80cfd4c9d968ca22ab97b86ae30e871730d6f3f2494"
+    },
+    {
+      "name": "Monotone",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f"],
+      "predicate": true,
+      "signature": "8131dd83b4ede974d98a0105c335f98b5d5709b95e61daa27e10de09ba118af4",
+      "definition": "aff48b3b71178b9c6f2dfa2381f3f3ca0a50dc3670dcd704beb281a660c4f55e"
+    },
+    {
+      "name": "MonotoneOn",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f", "s"],
+      "predicate": true,
+      "signature": "45f61d55864a893420114249acda7cc48c28a5b20acf4a184e1773b419a93f83",
+      "definition": "6bbce3f2f4302c6778f05ba241b299e7633974a2bf0ee17fb4007f978da5f5bb"
+    },
+    {
       "name": "Nat.Prime",
       "module": "Mathlib.Data.Nat.Prime.Defs",
       "parameters": ["p"],
       "predicate": true,
       "signature": "c12a5c1cc5c2f521d42c880d5fa4a111a8841e1c0fd9707fb053a94a18c3c969",
       "definition": "bfd5eda8b5ab62d05b18ff0857b46e58f351c11ff0994d7f7533e22ff1d4a519"
+    },
+    {
+      "name": "Set.BijOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["f", "s", "t"],
+      "predicate": true,
+      "signature": "275abda625ec64a5c2082f618cf40c59ba09d6888ddb3d88d29ee892b2c33aa2",
+      "definition": "b70b4ba203cc72f832ef0a94a4b2c988751e2cd4d43b7c46436d05367784f8a6"
     },
     {
       "name": "Set.EqOn",
@@ -22,12 +126,84 @@
       "definition": "eda890011f4acde54eb9f394bff64da011bbfdd20b3a87b03dfad8cf035bd416"
     },
     {
+      "name": "Set.InjOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["f", "s"],
+      "predicate": true,
+      "signature": "1ad405bd4fc3a37328aefee7978dc3b102b2624c73a99918f394028e544ca19f",
+      "definition": "ca8ca9834f7372e9004424d096e11f2d9bd8c4450416bd5d6f69c2d0ef84e4fb"
+    },
+    {
+      "name": "Set.InvOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["g", "f", "s", "t"],
+      "predicate": true,
+      "signature": "79f5e5cb1f983bff8e12a4649d0719399b7109fefc1807f43e4e996d5ab32b98",
+      "definition": "83e12fad726c9d041856d911a838be1cf41205a275a93ae458b5a47570fb59c5"
+    },
+    {
+      "name": "Set.LeftInvOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["g", "f", "s"],
+      "predicate": true,
+      "signature": "f10c03adcb10f186f7be45735c9ea1ce00a04447b072ef7666bc20b47937f069",
+      "definition": "f91f21984444fbb24eff94933ca7c7c4ebd61857eb04a08badfc2b34444be030"
+    },
+    {
       "name": "Set.MapsTo",
       "module": "Mathlib.Data.Set.Operations",
       "parameters": ["f", "s", "t"],
       "predicate": true,
       "signature": "275abda625ec64a5c2082f618cf40c59ba09d6888ddb3d88d29ee892b2c33aa2",
       "definition": "3da96c8a6349fb23b3df2106f436bccd3567ac703678648c51f32ae0f79dec75"
+    },
+    {
+      "name": "Set.RightInvOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["g", "f", "t"],
+      "predicate": true,
+      "signature": "8b07cfbca9ea162310c6255d8fea963f449f5470153f0d9f5b859f880d62abf7",
+      "definition": "2a85747cc07d3782a173ad5eb5cce965dc07849e92acfdfde843b10f5b564d61"
+    },
+    {
+      "name": "Set.SurjOn",
+      "module": "Mathlib.Data.Set.Operations",
+      "parameters": ["f", "s", "t"],
+      "predicate": true,
+      "signature": "275abda625ec64a5c2082f618cf40c59ba09d6888ddb3d88d29ee892b2c33aa2",
+      "definition": "fba0c2ef40a54953bef9470372b458e08aa241a378e22e7efb776788034ad9ef"
+    },
+    {
+      "name": "StrictAnti",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f"],
+      "predicate": true,
+      "signature": "22b4dc710609ed753f84746df4d27d50e20a2913d178d0a44c918818dda5406f",
+      "definition": "e73efa90ce456d318c74d9b7cf894342122055740ab91a938ec61aa7317fa14d"
+    },
+    {
+      "name": "StrictAntiOn",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f", "s"],
+      "predicate": true,
+      "signature": "553b127d4248ba420a399c7b9c0f2e8c4a4fa916dba8fc5a566fd0d252d9b9be",
+      "definition": "ebf6c9e1d785b3d57399b42152b7a49317e101ae535079b584538c0d6e289224"
+    },
+    {
+      "name": "StrictMono",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f"],
+      "predicate": true,
+      "signature": "926bb486ec1479b2153c98f510d1e32c6d817c673154eb06769c54ce38e188ab",
+      "definition": "027c723004247629fd6c2d458711dd86ac00c23832fca2c2a4cc64894f87b9f2"
+    },
+    {
+      "name": "StrictMonoOn",
+      "module": "Mathlib.Order.Monotone.Defs",
+      "parameters": ["f", "s"],
+      "predicate": true,
+      "signature": "9a6f7663ab8871d87d9bbe24069b856a71c7c2fa5e861b6470a63e8147bf59a4",
+      "definition": "3bee2ce540ae7cd5b63cd8a9b2763255b8715b26f114b1e0f82bbd129485b1ee"
     }
   ]
 }

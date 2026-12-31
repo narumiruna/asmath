@@ -1,2 +1,8 @@
+{"name":"Set.BijOn","reading":"$`f` restricts to a bijection from $`s` to $`t`."}
 {"name":"Set.EqOn","reading":"$`f₁` and $`f₂` agree on $`s`."}
+{"name":"Set.InjOn","reading":"$`f` is injective on $`s`."}
+{"name":"Set.InvOn","reading":"$`g` is a left inverse of $`f` on $`s` and a right inverse of $`f` on $`t`."}
+{"name":"Set.LeftInvOn","reading":"$`g` is a left inverse of $`f` on $`s`."}
 {"name":"Set.MapsTo","reading":"$`f` maps $`s` into $`t`."}
+{"name":"Set.RightInvOn","reading":"$`g` is a right inverse of $`f` on $`t`."}
+{"name":"Set.SurjOn","reading":"every element of $`t` has a preimage in $`s` under $`f`."}

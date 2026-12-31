@@ -1,0 +1,8 @@
+{"name":"Antitone","reading":"$`f` is order-reversing."}
+{"name":"AntitoneOn","reading":"$`f` is order-reversing on $`s`."}
+{"name":"Monotone","reading":"$`f` is order-preserving."}
+{"name":"MonotoneOn","reading":"$`f` is order-preserving on $`s`."}
+{"name":"StrictAnti","reading":"$`f` is strictly decreasing."}
+{"name":"StrictAntiOn","reading":"$`f` is strictly decreasing on $`s`."}
+{"name":"StrictMono","reading":"$`f` is strictly increasing."}
+{"name":"StrictMonoOn","reading":"$`f` is strictly increasing on $`s`."}
