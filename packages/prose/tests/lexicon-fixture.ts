@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { devNull, tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import type { TestContext } from "node:test"
@@ -70,7 +70,7 @@ function commitFixture(dir: string, file: string, url: string) {
 
 /** An offline consumer with two pinned imports. Pass env to Lean, including any server process. */
 export async function lexiconFixture(t: TestContext, good = "0 < n") {
-  const root = await mkdtemp(join(tmpdir(), "prose-lexicon-"))
+  const root = await realpath(await mkdtemp(join(tmpdir(), "prose-lexicon-")))
   t.after(() => rm(root, { recursive: true, force: true }))
   const packages = join(root, ".lake/packages")
   const env = {

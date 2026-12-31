@@ -152,8 +152,10 @@ private partial def printable (stx : Syntax) (input : Expr) : MetaM Bool := do
     | `«term_*_» => e.equal (mkNatMul a b)
     | `«term_-_» => e.equal (mkNatSub a b)
     | `«term_/_» => e.equal (mkNatDiv a b)
-    | `«term_∪_» => e.isAppOfArity ``Union.union 4
-    | `«term_∩_» => e.isAppOfArity ``Inter.inter 4
+    -- Only use abstract operations supplied by the surrounding binders. A
+    -- concrete instance can implement an arbitrary operation on its carrier.
+    | `«term_∪_» => e.isAppOfArity ``Union.union 4 && args[0]!.isFVar && args[1]!.isFVar
+    | `«term_∩_» => e.isAppOfArity ``Inter.inter 4 && args[0]!.isFVar && args[1]!.isFVar
     | _ => false
   unless ok do return false
   return (← printable s[0] a) && (← printable s[2] b)

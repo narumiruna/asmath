@@ -1,4 +1,4 @@
-import { existsSync, unwatchFile, watchFile } from "node:fs"
+import { existsSync, realpathSync, unwatchFile, watchFile } from "node:fs"
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
@@ -32,16 +32,36 @@ export function lakeProject(dir: string) {
   return existsSync(join(dir, "lakefile.lean")) || existsSync(join(dir, "lakefile.toml"))
 }
 
-export function projectRoot(path: string) {
+export function projectRoot(path: string): string
+export function projectRoot(path: string, workspace: string): string | undefined
+export function projectRoot(path: string, workspace?: string) {
   const dir = dirname(path)
+  let boundary: string | undefined
+  function inside(folder: string) {
+    if (!boundary) return true
+    const rel = relative(boundary, folder)
+    return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+  }
+  // Preview checks may only consult projects inside their selected folder.
+  // The CLI resolves the owning project first and uses it as that folder.
+  if (workspace !== undefined) {
+    try {
+      boundary = realpathSync.native(workspace)
+      if (!inside(dir) || realpathSync.native(dir) !== dir) return
+    } catch {
+      return
+    }
+  }
   let root = dir
   while (!lakeProject(root)) {
+    if (root === boundary) return
     if (root === dirname(root)) return dir
     root = dirname(root)
   }
-  // A Lake dependency uses the imports built by its enclosing project.
   const owner = resolve(root, "../../..")
-  return dirname(root) === join(owner, ".lake", "packages") && lakeProject(owner) ? owner : root
+  if (dirname(root) !== join(owner, ".lake", "packages")) return root
+  if (!inside(owner)) return
+  return lakeProject(owner) ? owner : root
 }
 
 export async function projectFile(

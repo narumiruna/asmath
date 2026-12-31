@@ -64,8 +64,8 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
         (d) => (d.kind === "def" || d.kind === "abbrev") && d.docstring?.raw.includes("Prose:"),
       )
       const path = current.path ?? join(cwd, "Prose.lean")
-      const root = projectRoot(path)
-      const lexicon = lexiconFor(root, current.code, entries)
+      const root = projectRoot(path, cwd)
+      const lexicon = root ? lexiconFor(root, current.code, entries) : []
       const observe = annotated || lexicon.length > 0
       if (!lean || lean.observeReadings !== observe) {
         lean?.close()
@@ -81,7 +81,7 @@ export function createDocument(cwd: string, publish: (state: DocumentState) => v
             current.code,
             entries,
             facts,
-            resolveImports(root, lexicon, facts),
+            root ? resolveImports(root, lexicon, facts) : undefined,
           )
       }
       state = { ...state, diagnostics, status: "checked" }

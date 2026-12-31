@@ -6,6 +6,7 @@ import test from "node:test"
 import { LeanClient } from "../src/lean.ts"
 import { evidence, lexiconFor, resolveImports } from "../src/lexicon.ts"
 import { type Lexicon, readLexicon, readPhrases } from "../src/lexicon-data.ts"
+import { projectRoot } from "../src/project.ts"
 import { bindReadings, type ReadingFacts } from "../src/reading-uses.ts"
 import { parseSource } from "../src/source.ts"
 import { statementBlocks } from "../src/statements.ts"
@@ -45,6 +46,21 @@ async function snapshot(lean: LeanClient, path: string, code: string, version: n
   assert.ok(facts?.imports)
   return facts
 }
+
+test(
+  "preview discovery stops at the trusted workspace, including a nested dependency",
+  supported,
+  async (t) => {
+    const { root, alpha } = await lexiconFixture(t)
+    const file = join(alpha.dir, "Alpha/Basic.lean")
+    assert.equal(projectRoot(file), root)
+    assert.equal(projectRoot(file, root), root)
+    assert.equal(projectRoot(file, alpha.dir), undefined)
+    assert.equal(projectRoot(file, join(alpha.dir, "Alpha")), undefined)
+    assert.equal(projectRoot(join(root, "Example.lean"), alpha.dir), undefined)
+    assert.equal(projectRoot(join(root, "Example.lean"), root), root)
+  },
+)
 
 test("review a module offline and apply only its verified uses", supported, async (t) => {
   const { root, path, code, env, alpha } = await lexiconFixture(t)
@@ -160,6 +176,20 @@ theorem independent (n : Nat) (_h : Beta.Good (n := n))
   assert.equal(resolveImports(root, index, removed).size, 0)
   const reopened = await snapshot(lean, join(root, "Reopened.lean"), code, 4)
   assert.deepEqual(render(root, code, index, reopened), rows)
+
+  const custom = `import Bridge
+local instance : Union Nat := ⟨fun a _ => a⟩
+local instance : Inter Nat := ⟨fun a _ => a⟩
+#check Alpha.Good (0 ∪ 7)
+#check Alpha.Good (7 ∩ 0)
+#check Alpha.Good 7
+`
+  const overloaded = await snapshot(lean, path, custom, 5)
+  assert.deepEqual(render(root, custom, index, overloaded).slice(-3), [
+    undefined,
+    undefined,
+    "7 is positive.",
+  ])
 })
 
 test(
@@ -205,6 +235,18 @@ test(
     assert.deepEqual(
       differences(before, changed).map((s) => s.split(" ")[0]),
       ["changed", "unchanged", "changed", "unchanged"],
+    )
+    const absent = { module: "Alpha.Basic", name: "Alpha.Removed" }
+    const lost = { module: "Alpha.Missing", name: "Alpha.Lost" }
+    await assert.rejects(
+      inspect(root, "alpha", [lost, absent, ...requests], before),
+      (error: Error) => {
+        assert.match(error.message, /Alpha.Lost: Alpha.Missing/)
+        assert.match(error.message, /missing or unsupported Alpha.Removed/)
+        assert.match(error.message, /changed Alpha.Basic: Alpha.Good/)
+        assert.match(error.message, /unchanged Alpha.Basic: Alpha.Twice/)
+        return true
+      },
     )
     const moved = { ...above, module: "Elsewhere" }
     assert.deepEqual(

@@ -118,9 +118,9 @@ The CLI and checked previews include these [reviewed entries](lexicon/) for Lean
 | [Mathlib](https://github.com/leanprover-community/mathlib4) | [a75e65fc](lexicon/mathlib/manifest.json)  | `Nat.Prime`, `Set.EqOn`, `Set.MapsTo` |
 | [Optimlib](https://github.com/narumiruna/optimlib)          | [31707b60](lexicon/optimlib/manifest.json) | `Optimlib.BranchTree.Covers`          |
 
-Prose checks each package separately. Lean must identify the imported definition, its module, the loaded artifact, the same signature and the same definition body. The project needs a Lake manifest and standard build paths. Prose checks the checkout's Git origin, commit and defining source file. For dependencies it also requires a matching Git pin in `.lake/packages`. Use a direct Git checkout and a Git version with `--no-lazy-fetch`. Path dependencies, custom directories, linked worktrees, conflicting or missing evidence and other revisions keep ordinary Paper output. Rebuild imports and reopen the preview after changing dependencies.
+Prose checks each package separately. Lean must identify the imported definition, its module, the loaded artifact, the same signature and the same definition body. The project needs a Lake manifest and standard build paths. Prose checks the checkout's Git origin, commit and defining source file. For dependencies it also requires a matching Git pin in `.lake/packages`. Use a direct Git checkout and a Git version with `--no-lazy-fetch`. Path dependencies, custom directories, linked worktrees, conflicting or missing evidence and other revisions keep ordinary Paper output. Previews do not look for an enclosing project outside the selected workspace. Rebuild imports and reopen the preview after changing dependencies.
 
-The [local reading rules](#author-defined-readings) for direct applications, supported arguments and proof status still apply. A local declaration or binder cannot inherit an imported phrase. Re-exporting a definition does not change its owner. Prose does not look for docstrings in imported files. Lean 4.37.1 also supports the worker, but has no bundled entries for these packages. CSLib has no reviewed entries yet.
+The [local reading rules](#author-defined-readings) for direct applications, supported arguments and proof status still apply. A local declaration or binder cannot inherit an imported phrase. Concrete `∪` and `∩` operands keep the ordinary output because their instances can change the operation. Re-exporting a definition does not change its owner. Prose does not look for docstrings in imported files. Lean 4.37.1 also supports the worker, but has no bundled entries for these packages. CSLib has no reviewed entries yet.
 
 ### Maintain the Lexicon
 
@@ -138,7 +138,7 @@ From the Prose root, run `npm run lexicon` to validate the committed data offlin
    {"name":"Nat.Prime","reading":"$`p` is prime."}
    ```
 
-3. Compare the package with its reviewed baseline. Check added, changed, moved and removed declarations against source. A missing or unsupported target needs investigation. Have another reviewer check the English, especially argument direction. For example, the constant function with value 1 maps $\{0\}$ into $\{1\}$, not the reverse.
+3. Compare the package with its reviewed baseline. Check added, changed, moved and removed declarations against source. The check reports missing or unsupported targets alongside changes to other entries. Resolve all failures before updating the baseline. An incomplete inspection cannot write a manifest. Have another reviewer check the English, especially argument direction. For example, the constant function with value 1 maps $\{0\}$ into $\{1\}$, not the reverse.
 
    ```sh
    npm run lexicon -- check "$project" mathlib

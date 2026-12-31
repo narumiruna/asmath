@@ -101,6 +101,40 @@ test("Optimlib and transitive Mathlib: direction, agreement and exact coverage",
   assert.doesNotMatch(stale.rows.map((r) => r.statement).join("\n"), / maps | agree on /)
 })
 
+test("Mathlib: overloaded set operations stay ordinary without instance evidence", {
+  skip,
+}, async (t) => {
+  const code = `import Mathlib.Data.Set.Operations
+
+def f (x : Nat) := x
+def A : Set Nat := {0}
+def B : Set Nat := {1}
+
+local instance (priority := high) : Union (Set Nat) := ⟨fun a _ => a⟩
+local instance (priority := high) : Inter (Set Nat) := ⟨fun a _ => a⟩
+
+#check Set.MapsTo f (A ∪ B) A
+#check Set.MapsTo f (A ∩ B) B
+
+-- Mathlib's own set notation uses Max and Min for Set.
+local instance (priority := high) : Max (Set Nat) := ⟨fun a _ => a⟩
+local instance (priority := high) : Min (Set Nat) := ⟨fun a _ => a⟩
+example : A ∪ B = A := rfl
+example : A ∩ B = A := rfl
+#check Set.MapsTo f (A ∪ B) A
+#check Set.MapsTo f (A ∩ B) B
+#check Set.MapsTo f A B
+`
+  const render = article(t)
+  const { rows } = await render(code)
+  t.mock.method(LeanClient.prototype, "readings", () => undefined)
+  const ordinary = await render(code)
+  const checks = rows.filter((r) => r.kind === "expr")
+  assert.equal(checks.length, 5)
+  assert.deepEqual(checks.slice(0, 4), ordinary.rows.filter((r) => r.kind === "expr").slice(0, 4))
+  assert.equal(checks[4].statement, "$f$ maps $A$ into $B$.")
+})
+
 const local = "/-- Prose: $`n` is at least $`lo` and $`n` is at most $`hi`. -/"
 const mixed = `import Mathlib.Data.Nat.Prime.Defs
 

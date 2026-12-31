@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -42,7 +43,7 @@ const entry = { ...evidence, reading }
 const bundle = { ...manifest, declarations: [entry] }
 
 function fixture(t: TestContext) {
-  const base = mkdtempSync(join(tmpdir(), "prose-lexicon-"))
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "prose-lexicon-")))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const root = join(base, "lexicon")
   const dir = join(root, manifest.package)
