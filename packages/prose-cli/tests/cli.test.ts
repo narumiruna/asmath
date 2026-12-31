@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { after } from "node:test"
@@ -80,6 +80,74 @@ test("--lean requires exactly one path and unknown options are rejected", () => 
     assert.equal(result.stdout, "")
     assert.match(result.stderr, /prose --lean <file\.lean>/)
   }
+})
+
+test("coverage rejects invalid usage before checking the path", () => {
+  for (const args of [
+    ["coverage"],
+    ["coverage", "--json"],
+    ["coverage", "--unknown"],
+    ["coverage", "--json", "-x"],
+    ["coverage", "--json", "--json", "missing.lean"],
+    ["coverage", "missing.lean", "--json"],
+    ["coverage", "a.lean", "b.lean"],
+    ["coverage", "--lean", "missing.lean"],
+    ["--lean", "coverage"],
+    ["--lean", "coverage", "missing.lean"],
+  ]) {
+    const result = run(...args)
+    assert.equal(result.status, 2, args.join(" "))
+    assert.equal(result.stdout, "")
+    assert.match(result.stderr, /prose coverage \[--json\] <project-root\|file\.lean>/)
+  }
+})
+
+test("coverage.lean remains an article path", async () => {
+  await writeFile(join(cwd, "coverage.lean"), "example : 1 = 1 := by rfl")
+  const result = run("coverage.lean")
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /^## Example/)
+})
+
+test("coverage reports an empty inventory, not an article", {
+  skip: process.platform !== "linux",
+}, async () => {
+  const name = "Prose.lean"
+  await copyFile(new URL("../../prose/tests/fixtures/Prose.lean", import.meta.url), join(cwd, name))
+  const text = run("coverage", name)
+  assert.equal(text.status, 0, text.stderr)
+  assert.equal(text.stderr, "")
+  assert.match(text.stdout, /Lexicon coverage/)
+  assert.match(text.stdout, /N\/A/)
+  assert.doesNotMatch(text.stdout, /## Theorem|digit_bound/)
+
+  const result = run("coverage", "--json", name)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stderr, "")
+  const report = JSON.parse(result.stdout)
+  assert.equal(result.stdout, `${JSON.stringify(report, null, 2)}\n`)
+  assert.equal(report.format, 1)
+  assert.equal(report.scope, "file")
+  assert.equal(report.complete, true)
+  assert.ok(Array.isArray(report.files))
+  assert.equal(report.files.length, 1)
+  assert.deepEqual(report.sites, [])
+  assert.deepEqual(report.errors, [])
+  assert.doesNotMatch(result.stdout, /digit_bound|h\.2/)
+})
+
+test("coverage preserves the incomplete JSON report on Lean errors", {
+  skip: process.platform !== "linux",
+}, async () => {
+  const name = "Invalid.lean"
+  await writeFile(join(cwd, name), "example : 1 = 2 := by rfl")
+  const result = run("coverage", "--json", name)
+  assert.equal(result.status, 1, result.stderr)
+  const report = JSON.parse(result.stdout)
+  assert.equal(report.complete, false)
+  assert.ok(Array.isArray(report.errors) && report.errors.length > 0)
+  assert.deepEqual(report.sites, [])
+  assert.match(result.stdout, /Invalid\.lean/)
 })
 
 test("--lean checks the input file before looking for the extractor", async () => {

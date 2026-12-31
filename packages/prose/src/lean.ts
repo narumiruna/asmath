@@ -26,7 +26,7 @@ type Snapshot = {
 }
 
 // Never replace a project's worker override or look for a worker in the project.
-function readingWorker() {
+export function readingWorker() {
   if (process.platform === "win32" || process.env.LEAN_WORKER_PATH !== undefined) return
   const launcher = join(import.meta.dirname, "reading-worker.sh")
   try {
@@ -41,6 +41,7 @@ function readingWorker() {
 /** One Lean server and at most one open document. */
 export class LeanClient {
   private readonly child
+  private readonly stopped: Promise<void>
   private readonly rpc
   private readonly ready: Promise<void>
   private closed = false
@@ -49,14 +50,15 @@ export class LeanClient {
 
   readonly observeReadings: boolean
 
-  constructor(cwd: string, observeReadings = false) {
+  constructor(cwd: string, observeReadings = false, env = process.env) {
     this.observeReadings = observeReadings
     const launcher = observeReadings && readingWorker()
     const child = spawn("lean", ["--server"], {
       cwd,
-      ...(launcher && { env: { ...process.env, LEAN_WORKER_PATH: launcher } }),
+      env: launcher ? { ...env, LEAN_WORKER_PATH: launcher } : env,
       stdio: ["pipe", "pipe", "ignore"],
     })
+    this.stopped = new Promise((resolve) => child.once("close", () => resolve()))
     const rpc = createMessageConnection(child.stdout, child.stdin)
     this.child = child
     this.rpc = rpc
@@ -122,6 +124,7 @@ export class LeanClient {
     text: string,
     version: number,
     proseTargets: string[] = [],
+    proseCoverage?: string[],
   ): Promise<Diagnostic[]> {
     const uri = pathToFileURL(absoluteFilePath).href
     if (this.current?.uri === uri && version <= this.current.version) {
@@ -132,7 +135,7 @@ export class LeanClient {
     await this.ready
     if (this.closed) throw new Error("Lean client closed")
     if (doc !== this.current) throw new Error("Lean check superseded")
-    await this.timed(this.update(uri, text, version, proseTargets))
+    await this.timed(this.update(uri, text, version, proseTargets, proseCoverage))
     if (doc !== this.current) throw new Error("Lean check superseded")
     doc.checked = true
     return doc.diagnostics
@@ -143,7 +146,13 @@ export class LeanClient {
     return doc?.checked && doc.version === version ? doc.readings : undefined
   }
 
-  private async update(uri: string, text: string, version: number, proseTargets: string[]) {
+  private async update(
+    uri: string,
+    text: string,
+    version: number,
+    proseTargets: string[],
+    proseCoverage?: string[],
+  ) {
     const textDocument = { uri, version }
     const { rpc, openUri } = this
     // Queue all document notifications before yielding to another check. The
@@ -164,10 +173,11 @@ export class LeanClient {
         }),
       ])
     }
-    await rpc.sendRequest(
-      "textDocument/waitForDiagnostics",
-      proseTargets.length ? { ...textDocument, proseTargets } : textDocument,
-    )
+    await rpc.sendRequest("textDocument/waitForDiagnostics", {
+      ...textDocument,
+      ...(proseTargets.length && { proseTargets }),
+      proseCoverage,
+    })
   }
 
   // A timeout closes the client and clears the snapshot before the query rejects.
@@ -239,11 +249,13 @@ export class LeanClient {
     return result?.contents.value ?? null
   }
 
-  close(): void {
-    if (this.closed) return
-    this.closed = true
-    this.current = undefined
-    void this.shutdown()
+  close() {
+    if (!this.closed) {
+      this.closed = true
+      this.current = undefined
+      void this.shutdown()
+    }
+    return this.stopped
   }
 
   private async shutdown() {

@@ -7,34 +7,40 @@ private structure Site where
   role : String
   term : Syntax
   binders : Array String := #[]
+  eligible : Bool := true
 
 -- Only examine a whole RHS, binder type, conclusion, or #check argument.
 -- Never search inside an arbitrary term (in particular, a proof) for applications.
-private def sites (d : Syntax) : Array Site := Id.run do
-  if d.isOfKind ``Parser.Command.check then return #[⟨"check", d[1], #[]⟩]
+private def sites (d : Syntax) (observe : Bool) : Array Site := Id.run do
+  if d.isOfKind ``Parser.Command.check then return #[{ role := "check", term := d[1] }]
   let exampleDecl := d.isOfKind ``Parser.Command.example
   let sig := if exampleDecl then d[1] else d[2]
   let mut out := #[]
   -- Paper may rename shadowed binders. A name is a valid site key only
   -- when it identifies one binder throughout the enclosing signature.
   let mut names : NameSet := {}
+  let mut duplicate := false
   for b in sig[0].getArgs do
     let ids := if b.isIdent then #[b] else b[1].getArgs
     for id in ids do
       if id.isIdent then
         let name := id.getId.eraseMacroScopes
-        if names.contains name then return #[]
+        if names.contains name then
+          unless observe do return #[]
+          duplicate := true
         names := names.insert name
-    if b.isOfKind ``Parser.Term.explicitBinder && b[3].isNone then
-      if !ids.isEmpty && ids.all Syntax.isIdent then
+    if b.isOfKind ``Parser.Term.explicitBinder then
+      if b[3].isNone && !ids.isEmpty && ids.all Syntax.isIdent then
         out := out.push { role := "hypothesis", term := b[2][1], binders := ids.map (·.getId.toString) }
+      else if observe then
+        out := out.push { role := "hypothesis", term := b[2][1], eligible := false }
   if exampleDecl then
     out := out.push { role := "conclusion", term := sig[1][0][1] }
   else if d.isOfKind ``Parser.Command.theorem then
     out := out.push { role := "conclusion", term := sig[1][1] }
   else if d[3].isOfKind ``Parser.Command.declValSimple then
     out := out.push { role := "body", term := d[3][1] }
-  return out
+  return if duplicate then out.map fun site => { site with eligible := false } else out
 
 private structure Record where
   ctx : ContextInfo
@@ -61,11 +67,15 @@ private def index (tree : InfoTree) (stop : String.Pos.Raw) : Index :=
 
 -- A shared binder can give several records for a single occurrence. Never
 -- disambiguate by traversal order, or by searching for an equal value elsewhere.
-private def record? (idx : Index) (s : Syntax) (binder := false) : Option Record := do
+private def uniqueRecord? (idx : Index) (s : Syntax) (binder := false) : Option Record := do
   let rs ← idx.get? (← key? s)
   let r :: rest := rs.filter (·.info.isBinder == binder) | none
-  guard (!r.expr.hasMVar && !r.expr.hasSorry)
   guard (rest.all fun x => x.ctx.parentDecl? == r.ctx.parentDecl? && x.expr.equal r.expr)
+  return r
+
+private def record? (idx : Index) (s : Syntax) (binder := false) : Option Record := do
+  let r ← uniqueRecord? idx s binder
+  guard (!r.expr.hasMVar && !r.expr.hasSorry)
   return r
 
 private structure Slot where
@@ -206,33 +216,39 @@ private def loadedPaths (env : Environment) : Option (Std.HashMap Name System.Fi
   for mod in mods, path in paths do result := result.insert mod.module path
   return result
 
-private def importedTargets (snap : Language.Lean.InitialSnapshot) (names : Array String)
-    : IO (Targets × Array Json) := do
-  let mut targets : Targets := {}
-  let mut imports := #[]
-  if names.isEmpty then return (targets, imports)
-  let some parsed := snap.result? | return (targets, imports)
-  let some header := parsed.processedSnap.get.result? | return (targets, imports)
-  let env := header.cmdState.env
-  let some paths := loadedPaths env | return (targets, imports)
-  let cwd ← IO.currentDir
-  for name in names do
-    let n := name.toName
-    let some idx := env.getModuleIdxFor? n | continue
-    let some pkg := env.getModulePackageByIdx? idx | continue
-    let some mod := env.header.moduleNames[idx]? | continue
-    let some path := paths[mod]? | continue
-    let some (.defnInfo c) := env.find? n | continue
-    unless c.safety == .safe && c.name == n && n.toString == name do continue
-    let some target := target? env c (toJson name) none | continue
-    if target.parameters.isEmpty then continue
-    targets := targets.insert n target
-    imports := imports.push <| Json.mkObj [
-      ("name", toJson name), ("module", toJson mod.toString), ("package", toJson pkg),
-      ("artifact", toJson (cwd / path).toString), ("toolchain", toJson Lean.versionString),
-      ("parameters", toJson target.parameters), ("predicate", toJson target.predicate),
-      ("signature", toJson (reprStr (c.levelParams, c.type))), ("definition", toJson (reprStr c.value))]
-  return (targets, imports)
+private structure Imports where
+  env : Environment -- header only, before any local declarations
+  paths : Std.HashMap Name System.FilePath
+  cwd : System.FilePath
+
+-- Paper requires both loaded artifact evidence and a usable telescope. Coverage
+-- retains the identity even if one of those checks fails.
+private def Imports.lookup? (src : Imports) (n : Name) (strict := true) (details := true)
+    : Option (Option Target × Json) := do
+  let env := src.env
+  let idx ← env.getModuleIdxFor? n
+  let pkg := env.getModulePackageByIdx? idx
+  let mod := env.header.moduleNames[idx]?
+  let path := mod.bind (src.paths.get? ·)
+  guard (!strict || (pkg.isSome && path.isSome))
+  let .defnInfo c ← env.find? n | none
+  guard (c.name == n)
+  let name := n.toString
+  let target : Option Target := do
+    guard (c.safety == .safe && name.toName == n)
+    let t ← target? env c (toJson name) none
+    guard (!t.parameters.isEmpty)
+    return t
+  guard (!strict || target.isSome)
+  let info := Json.mkObj [
+    ("name", toJson name), ("module", toJson ((mod.map Name.toString).getD "")),
+    ("package", (pkg.map toJson).getD ""), ("toolchain", toJson Lean.versionString),
+    ("artifact", toJson ((path.map fun p => (src.cwd / p).toString).getD "")),
+    ("parameters", toJson ((target.map Target.parameters).getD #[])),
+    ("predicate", toJson ((target.map Target.predicate).getD false)),
+    ("signature", toJson (if details then reprStr (c.levelParams, c.type) else "")),
+    ("definition", toJson (if details then reprStr c.value else ""))]
+  return (target, info)
 
 private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner : Lsp.Position)
     (site : Site) (s : Syntax) (r : Record) : OptionT MetaM Json := do
@@ -328,6 +344,7 @@ private def application? (m : FileMap) (idx : Index) (targets : Targets) (owner 
 
 private def collectSite (m : FileMap) (idx : Index) (targets : Targets) (owner : Lsp.Position)
     (parent : Name) (site : Site) : IO (Option Json) := do
+  unless site.eligible do return none
   let s := Parser.Term.dropParens site.term
   let some r := record? idx s | return none
   unless r.ctx.parentDecl? == some parent && r.expr.isApp do return none
@@ -339,14 +356,76 @@ private def collectSite (m : FileMap) (idx : Index) (targets : Targets) (owner :
     r.info.runMetaM r.ctx (application? m idx targets owner site s r).run
   catch _ => return none
 
-private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) (names : Array String) : IO Json := do
+private structure Coverage where
+  seen : Std.HashMap Name (Option Target) := {}
+  targets : Array Json := #[]
+  sites : Array Json := #[]
+  unattributed : Nat := 0
+
+private def Coverage.unknown (cov : Coverage) : Coverage :=
+  { cov with unattributed := cov.unattributed + 1 }
+
+-- Resolve the source head, not an inserted coercion or a name inside an
+-- argument. Holes can rule out a reading without hiding an imported head.
+private def Coverage.observe (cov : Coverage) (src : Imports) (reviewed : Array String)
+    (m : FileMap) (idx : Index) (owner : Lsp.Position) (parent : Name) (site : Site)
+    (targets : Targets) (normal : Option Json) : IO Coverage := do
+  let s := Parser.Term.dropParens site.term
+  let head := Parser.Term.dropParens s[0]
+  let head := if head.isOfKind ``Parser.Term.explicit then head[1] else head
+  unless head.isIdent do return cov
+  let some h := uniqueRecord? idx head | return cov.unknown
+  unless h.ctx.parentDecl? == some parent do return cov.unknown
+  let some n := h.expr.getAppFn.constName? | return cov
+  unless (src.env.getModuleIdxFor? n).isSome do
+    return if src.env.contains n then cov.unknown else cov
+  let some r := uniqueRecord? idx s | return cov.unknown
+  unless r.ctx.parentDecl? == some parent do return cov.unknown
+  let eligible ← r.info.runMetaM r.ctx do
+    if site.role == "hypothesis" then isProp r.expr else return !(← isProof r.expr)
+  unless eligible do return cov
+  let some range := m.lspRangeOfStx? s | return cov.unknown
+  let name := n.toString
+  let mut cov := cov
+  if !cov.seen.contains n then
+    let some (target, info) := src.lookup? n (strict := false) (details := reviewed.contains name)
+      | return cov
+    cov := { cov with seen := cov.seen.insert n target, targets := cov.targets.push info }
+  let mut fields := [("owner", toJson owner), ("role", toJson site.role),
+    ("range", toJson range), ("target", toJson name)]
+  if let some (some target) := cov.seen.get? n then
+    if r.expr.getAppFn.isConstOf n then
+      -- Reuse Paper's decision for a requested target (or a checked named
+      -- argument). Try a new target in isolation, never adding it to Paper.
+      let app ← if targets.contains n || normal.isSome then pure normal
+        else collectSite m idx (({} : Targets).insert n target) owner parent site
+      if let some a := app then fields := ("application", a) :: fields
+  return { cov with sites := cov.sites.push (Json.mkObj fields) }
+
+private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) (names : Array String)
+    (coverage : Option (Array String)) : IO Json := do
+  let empty := [("declarations", Json.arr #[]), ("imports", Json.arr #[]), ("applications", Json.arr #[])]
+  let some header := snap.processedResult.get | do
+    if coverage.isSome then throw <| IO.userError "Missing import snapshot"
+    return Json.mkObj empty
+  let env := header.cmdState.env
+  let paths := if names.isEmpty && coverage.isNone then {} else (loadedPaths env).getD {}
+  let src : Imports := ⟨env, paths, ← IO.currentDir⟩
+  let mut targets : Targets := {}
+  let mut imports := #[]
+  for name in names do
+    let n := name.toName
+    unless n.toString == name do continue
+    let some (some target, info) := src.lookup? n | continue
+    targets := targets.insert n target
+    imports := imports.push info
+  let reading := !targets.isEmpty || m.source.contains "Prose:"
+  unless reading || coverage.isSome do return Json.mkObj empty
   let mut declarations := #[]
   let mut applications := #[]
-  let (initial, imports) ← importedTargets snap names
-  if initial.isEmpty && !m.source.contains "Prose:" then
-    return Json.mkObj [("declarations", Json.arr #[]), ("imports", Json.arr #[]), ("applications", Json.arr #[])]
-  let mut targets := initial
-  for cmd in (Language.Lean.foldCmdSnaps? snap #[] (·.push ·)).getD #[] do
+  let mut cov : Coverage := {}
+  let some cmds := Language.Lean.foldCmdSnaps? snap #[] (·.push ·) | throw <| IO.userError "Missing command snapshots"
+  for cmd in cmds do
     let check := cmd.stx.isOfKind ``Parser.Command.check
     unless check || cmd.stx.isOfKind ``Parser.Command.declaration do continue
     let d := if check then cmd.stx else cmd.stx[1]
@@ -355,23 +434,32 @@ private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) (names 
     unless check || definition || exampleDecl || d.isOfKind ``Parser.Command.theorem do continue
     let ref := if check || exampleDecl then d[0] else getDeclarationSelectionRef d
     let some selection := m.lspRangeOfStx? ref | continue
-    let uses := (sites d).filter fun site => (Parser.Term.dropParens site.term).isOfKind ``Parser.Term.app
+    let uses := (sites d coverage.isSome).filter fun site => (Parser.Term.dropParens site.term).isOfKind ``Parser.Term.app
     if uses.isEmpty && !definition then continue
     let some stop := ((uses.back?.map (·.term)).getD ref).getTailPos? | continue
-    let some tree := cmd.elabSnap.infoTreeSnap.get.infoTree? | continue
+    let some tree := cmd.elabSnap.infoTreeSnap.get.infoTree? | do
+      if coverage.isSome then throw <| IO.userError "Missing command info tree"
+      continue
     let idx := index tree stop
     let env := cmd.elabSnap.resultSnap.get.cmdState.env
-    let mut parent := `_check
-    unless check do
-      let some r := record? idx ref true | continue
-      let some n := r.expr.constName? | continue
+    let parent? : Option Name := do
+      if check then return `_check
+      let r ← record? idx ref true
+      let n ← r.expr.constName?
       unless exampleDecl do
-        let some dr := declRangeExt.find? env n | continue
-        unless (Lsp.DeclInfo.ofDeclarationRanges dr).selectionRange == selection do continue
-      parent := n
+        let dr ← declRangeExt.find? env n
+        guard ((Lsp.DeclInfo.ofDeclarationRanges dr).selectionRange == selection)
+      return n
+    let some parent := parent? | do
+      if coverage.isSome then cov := { cov with unattributed := cov.unattributed + uses.size }
+      continue
     for site in uses do
-      if let some app ← collectSite m idx targets selection.start parent site then
-        applications := applications.push app
+      let app ← if reading || (site.term.find? (·.isToken ":=")).isSome then
+          collectSite m idx targets selection.start parent site
+        else pure none
+      if let some a := app then applications := applications.push a
+      if let some reviewed := coverage then
+        cov ← cov.observe src reviewed m idx selection.start parent site targets app
     if definition then
       let some (.defnInfo c) := env.find? parent | continue
       let some slots := sourceSlots d | continue
@@ -379,8 +467,22 @@ private def collect (m : FileMap) (snap : Language.Lean.InitialSnapshot) (names 
       targets := targets.insert parent target
       declarations := declarations.push <| Json.mkObj [("selection", toJson selection),
         ("name", toJson parent.toString), ("parameters", toJson target.parameters), ("predicate", toJson target.predicate)]
-  return Json.mkObj [("declarations", Json.arr declarations), ("imports", Json.arr imports),
+  let fields := [("declarations", Json.arr declarations), ("imports", Json.arr imports),
     ("applications", Json.arr applications)]
+  if coverage.isNone then return Json.mkObj fields
+  -- A new entry would activate checked named premises even in files where
+  -- Paper currently collects nothing. Keep that context out of production.
+  let support := if reading || applications.isEmpty then [] else [("support", Json.mkObj fields)]
+  -- A re-export can affect resolution without being a target. Keep the
+  -- loaded paths internal so the runner can reject builds it did not pin.
+  let builtin := (← getLibDir (← getBuildDir)).toString ++ "/"
+  let artifacts := env.header.regions.filterMap fun r =>
+    let path := (src.cwd / r.filePath).toString
+    if path.startsWith builtin && !path.contains "/../" then none else some path
+  let report := Json.mkObj <| support ++ [("toolchain", toJson Lean.versionString),
+    ("artifacts", toJson artifacts), ("targets", Json.arr cov.targets),
+    ("sites", Json.arr cov.sites), ("unattributed", toJson cov.unattributed)]
+  return Json.mkObj (("coverage", report) :: if reading then fields else empty)
 
 open Lean Lean.Server Lean.Server.FileWorker Lean.Lsp
 
@@ -391,9 +493,10 @@ private def sendReadings (params : Json) : WorkerM Unit := do
   let doc := (← get).doc
   let m := doc.meta.text
   let names := (params.getObjValAs? (Array String) "proseTargets").toOption.getD #[]
-  unless !names.isEmpty || m.source.contains "Prose:" do return
+  let coverage := (params.getObjValAs? (Array String) "proseCoverage").toOption
+  unless coverage.isSome || !names.isEmpty || m.source.contains "Prose:" do return
   try
-    let facts ← collect m doc.initSnap names
+    let facts ← collect m doc.initSnap names coverage
     let message := Json.mkObj [("uri", toJson doc.meta.uri), ("version", toJson doc.meta.version),
       ("facts", facts)]
     (← read).chanOut.sync.send <| .ofMsg <| JsonRpc.Notification.mk "$/prose/readings" message

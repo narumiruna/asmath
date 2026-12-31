@@ -15,7 +15,7 @@ type Dependency = {
   key: string | { className: string; parameter: string }
   type?: PremiseType
 }
-type Application = {
+export type Application = {
   owner: Position
   role: "body" | "check" | "hypothesis" | "conclusion"
   binders: string[]
@@ -34,7 +34,20 @@ export type ImportedTarget = Omit<Target, "selection"> & {
   signature: string
   definition: string
 }
+export type ObservedSite = Pick<Application, "owner" | "role" | "range"> & {
+  target: string
+  application?: Application
+}
+export type Observation = {
+  toolchain: string
+  artifacts: string[]
+  targets: ImportedTarget[]
+  support?: { declarations: Target[]; applications: Application[] }
+  sites: ObservedSite[]
+  unattributed: number
+}
 export type ReadingFacts = {
+  coverage?: Observation
   declarations: Target[]
   applications: Application[]
   imports?: ImportedTarget[]
@@ -42,6 +55,7 @@ export type ReadingFacts = {
 export type ImportedReading = { target: ImportedTarget; template: ReadingPart[] }
 
 export type Phrase = {
+  onUse?: () => void
   template: ReadingPart[]
   predicate: boolean
   values: Map<string, Part[]>
@@ -80,6 +94,7 @@ export function bindReadings(
   entries: Declaration[],
   facts: ReadingFacts,
   imported?: Map<string, ImportedReading>,
+  onBind?: (app: Application, owner: Declaration) => (() => void) | undefined,
 ) {
   const readings = new Map<Declaration, Readings>()
   const lines = [0]
@@ -198,6 +213,7 @@ export function bindReadings(
     }
     if (!target || !template) continue
     const phrase: Phrase = {
+      ...(onBind && { onUse: onBind(app, d) }),
       template,
       predicate: target.predicate,
       values,

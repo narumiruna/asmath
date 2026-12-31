@@ -29,15 +29,25 @@ export function decodeSetup(json: string): FileOptions {
   return name === "_unknown" ? { args } : { module: name, args }
 }
 
-// Trusted offline checks only. Ask for the owning library's server options without
-// requesting any imports from disk. Both frontends elaborate the header in stdin.
+// With no header override, Lake resolves the actual saved imports, including
+// their artifact paths and any additional dynamic libraries they request.
+export function lakeSetup(file: string, project: string, env: NodeJS.ProcessEnv, header?: string) {
+  const args = ["--no-build", "--no-cache", "setup-file", resolve(project, file)]
+  if (header) args.push(header)
+  return execFileSync("lake", args, {
+    cwd: project,
+    env,
+    encoding: "utf8",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+    maxBuffer: 64 << 20,
+    stdio: "pipe",
+  })
+}
+
+// The inventory and native extractor elaborate the supplied header from stdin.
 export function fileOptions(file: string, project?: string): FileOptions {
   if (!project || !lakeProject(project)) return { args: [] }
   const header = JSON.stringify({ imports: [], isModule: false })
-  const result = execFileSync(
-    "lake",
-    ["--no-build", "--no-cache", "setup-file", resolve(project, file), header],
-    { cwd: project, encoding: "utf8", timeout: 30_000, stdio: "pipe" },
-  )
-  return decodeSetup(result)
+  return decodeSetup(lakeSetup(file, project, process.env, header))
 }

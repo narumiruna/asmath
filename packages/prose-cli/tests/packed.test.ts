@@ -7,6 +7,7 @@ import { join, resolve } from "node:path"
 import test from "node:test"
 import { fileToMarkdown } from "@narumitw/prose/markdown"
 import { readLexicon } from "../../prose/src/lexicon-data.ts"
+import { coverageEnv, coverageFixture, coverageLedger } from "../../prose/tests/coverage-fixture.ts"
 import pkg from "../package.json" with { type: "json" }
 
 test("the packed command runs outside the checkout without the private workspace", async (t) => {
@@ -37,12 +38,12 @@ test("the packed command runs outside the checkout without the private workspace
   assert.doesNotMatch(index, /Alpha\.Good|Beta\.Good|example\.com/)
 
   const entry = join(installed, manifest.bin.prose)
-  function run(args: string[], env = process.env) {
-    const result = spawnSync(process.execPath, [entry, ...args], {
+  function run(args: string[], env = process.env, command = entry) {
+    const result = spawnSync(process.execPath, [command, ...args], {
       cwd: dir,
       env,
       encoding: "utf8",
-      timeout: 30_000,
+      timeout: args[0] === "coverage" ? 90_000 : 30_000,
     })
     assert.ifError(result.error)
     return result
@@ -56,11 +57,11 @@ test("the packed command runs outside the checkout without the private workspace
   assert.equal(article.stdout, await fileToMarkdown(file))
   assert.match(article.stdout, /The two sides agree by definition/)
 
+  const fixture = join(dir, "Prose.lean")
+  await copyFile(new URL("../../prose/tests/fixtures/Prose.lean", import.meta.url), fixture)
   await t.test("packed readings", { skip: process.platform !== "linux" }, async () => {
     await access(join(installed, "dist", "reading-worker.sh"), constants.X_OK)
     await access(join(installed, "dist", "ReadingWorker.lean"), constants.R_OK)
-    const fixture = join(dir, "Prose.lean")
-    await copyFile(new URL("../../prose/tests/fixtures/Prose.lean", import.meta.url), fixture)
     const stdout = execFileSync(process.execPath, [entry, "Prose.lean"], {
       cwd: dir,
       timeout: 60_000,
@@ -76,6 +77,60 @@ test("the packed command runs outside the checkout without the private workspace
     ]) {
       assert(markdown.includes(reading), `Missing reading: ${reading}\n${markdown}`)
     }
+  })
+
+  await t.test("packed coverage", { skip: process.platform !== "linux" }, async (t) => {
+    const { root, path, env } = await coverageFixture(t)
+    const checkedEnv = await coverageEnv(root, env)
+    const checkout = resolve(import.meta.dirname, "..", pkg.bin.prose)
+    const args = ["coverage", "--json", root]
+    const source = run(args, checkedEnv, checkout)
+    const packed = run(args, checkedEnv)
+    for (const result of [source, packed]) {
+      assert.equal(result.status, 0, result.stderr || result.stdout)
+      assert.equal(result.stderr, "")
+    }
+    assert.equal(packed.stdout, source.stdout)
+    const report = JSON.parse(packed.stdout)
+    assert.equal(report.format, 1)
+    assert.equal(report.scope, "project")
+    assert.equal(report.complete, true)
+    assert.equal(report.files.length, Object.keys(coverageLedger).length)
+    assert.equal(report.sites.length, Object.values(coverageLedger).flat().length)
+    assert.deepEqual(report.errors, [])
+    assert.ok(!packed.stdout.includes(root))
+
+    function fails(input: string, reason: RegExp, env = process.env) {
+      const result = run(["coverage", "--json", input], env)
+      assert.equal(result.status, 1, result.stderr || result.stdout)
+      if (result.stdout) {
+        const report = JSON.parse(result.stdout)
+        assert.equal(report.complete, false)
+        assert.match(JSON.stringify(report.errors), reason)
+      } else {
+        assert.match(result.stderr, reason)
+      }
+    }
+
+    const ordinary = run([path], checkedEnv)
+    assert.equal(ordinary.status, 0, ordinary.stderr)
+    assert.match(ordinary.stdout, /GoodCopy/)
+    await rm(asset)
+    for (const replacement of [undefined, "not JSON"]) {
+      if (replacement) await writeFile(asset, replacement)
+      fails(path, /lexicon|index/i, checkedEnv)
+      const fallback = run([path], checkedEnv)
+      assert.equal(fallback.status, 0, fallback.stderr)
+      assert.equal(fallback.stdout, ordinary.stdout)
+    }
+    await writeFile(asset, index)
+
+    await rm(join(installed, "dist", "reading-worker.sh"))
+    fails("Prose.lean", /worker/i)
+    const fallback = run(["Prose.lean"])
+    assert.equal(fallback.status, 0, fallback.stderr)
+    assert.match(fallback.stdout, /## Theorem `digit_bound`/)
+    assert.doesNotMatch(fallback.stdout, /is a decimal digit/)
   })
 
   await writeFile(join(dir, "Broken.lean"), "example : 1 = 2 := by rfl")

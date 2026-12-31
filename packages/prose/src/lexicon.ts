@@ -11,25 +11,35 @@ let bundled: Lexicon | undefined
 
 // Only the checkout reads the authored data. An installation never searches the
 // user's project or a parent of the installation for a replacement dictionary.
-export function lexiconFor(root: string, code: string, entries: { code: string }[]): Lexicon {
+export function loadLexicon(): Lexicon {
+  const dir = import.meta.dirname
+  return basename(dir) === "src"
+    ? readLexicon(join(dir, "../../../lexicon"))
+    : decodeLexicon(readFileSync(join(dir, "lexicon.json"), "utf8"))
+}
+
+function cachedLexicon() {
+  bundled ??= loadLexicon()
+  return bundled
+}
+
+// This only gates work, never identity. Direct uses (including open/export)
+// generally retain the last name component unless explicitly renamed.
+export function referenced(code: string, entries: { code: string }[], name: string) {
+  const short = name.slice(name.lastIndexOf(".") + 1)
+  return code.includes("renaming") || entries.some((entry) => entry.code.includes(short))
+}
+
+export function lexiconFor(
+  root: string,
+  code: string,
+  entries: { code: string }[],
+  index?: Lexicon,
+): Lexicon {
   if (!/\bimport\b/.test(code) || !existsSync(join(root, "lake-manifest.json"))) return []
   try {
-    const dir = import.meta.dirname
-    bundled ??=
-      basename(dir) === "src"
-        ? readLexicon(join(dir, "../../../lexicon"))
-        : decodeLexicon(readFileSync(join(dir, "lexicon.json"), "utf8"))
-    // Avoid starting the custom worker just because a module name appeared in
-    // the import header. A direct use (including open/export) retains the last
-    // name component unless it was explicitly renamed. This only gates work;
-    // it never selects a reading.
-    if (code.includes("renaming")) return bundled
-    return bundled.filter((pkg) =>
-      pkg.declarations.some((d) => {
-        const short = d.name.slice(d.name.lastIndexOf(".") + 1)
-        return entries.some((entry) => entry.code.includes(short))
-      }),
-    )
+    const data = index ?? cachedLexicon()
+    return data.filter((pkg) => pkg.declarations.some((d) => referenced(code, entries, d.name)))
   } catch {
     return []
   }
@@ -50,7 +60,38 @@ export function evidence(target: ImportedTarget): Evidence {
   }
 }
 
-export function resolveImports(root: string, lexicon: Lexicon, facts: ReadingFacts) {
+export function conflict<K extends string>(
+  expected: Record<K, unknown>,
+  actual: Record<K, unknown>,
+  keys: readonly K[],
+) {
+  for (const field of keys) {
+    if (!isDeepStrictEqual(expected[field], actual[field]))
+      return { field, expected: expected[field], actual: actual[field] }
+  }
+}
+
+export function declarationConflict(expected: Evidence, actual: ImportedTarget) {
+  return conflict(expected, evidence(actual), [
+    "name",
+    "module",
+    "parameters",
+    "predicate",
+    "signature",
+    "definition",
+  ])
+}
+
+export function resolveImports(
+  root: string,
+  lexicon: Lexicon,
+  facts: ReadingFacts,
+  checks = {
+    owner: (name: string) => identifyPackage(root, name),
+    verify: (target: ImportedTarget, dir: string) =>
+      verifiedArtifact(dir, target.module, target.artifact),
+  },
+) {
   const readings = new Map<string, ImportedReading>()
   if (!facts.imports?.length) return readings
   const used = new Set(facts.applications.map((app) => app.target))
@@ -64,20 +105,19 @@ export function resolveImports(root: string, lexicon: Lexicon, facts: ReadingFac
       if (
         !actual?.signature ||
         !actual.definition ||
-        actual.package !== pkg.package ||
-        actual.toolchain !== pkg.toolchain ||
-        !isDeepStrictEqual(expected, evidence(actual))
+        conflict(pkg, actual, ["package", "toolchain"]) ||
+        declarationConflict(expected, actual)
       )
         return []
       return [{ target: actual, reading }]
     })
     if (!targets.length) continue
-    const owner = identifyPackage(root, pkg.package)
-    if (!owner || owner.revision !== pkg.revision || owner.source !== pkg.source) continue
+    const owner = checks.owner(pkg.package)
+    if (!owner || conflict(pkg, owner, ["source", "revision"])) continue
     const artifacts = new Map<string, string>()
     for (const { target, reading } of targets) {
       if (!artifacts.has(target.module)) {
-        if (!verifiedArtifact(owner.dir, target.module, target.artifact)) continue
+        if (!checks.verify(target, owner.dir)) continue
         artifacts.set(target.module, target.artifact)
       }
       if (artifacts.get(target.module) !== target.artifact) continue

@@ -122,6 +122,22 @@ Prose checks each package separately. Lean must identify the imported definition
 
 The [local reading rules](#author-defined-readings) for direct applications, supported arguments and proof status still apply. A local declaration or binder cannot inherit an imported phrase. Concrete `∪` and `∩` operands keep the ordinary output because their instances can change the operation. Re-exporting a definition does not change its owner. Prose does not look for docstrings in imported files. Lean 4.37.1 also supports the worker, but has no bundled entries for these packages. CSLib has no reviewed entries yet.
 
+### Find missing readings
+
+Use `prose coverage` on **trusted** projects with built imports. A project scan can execute Lean and Lake code in many files. From the Prose checkout after `npm ci`, set `project` to the root of the Lake project you want to check:
+
+```sh
+project=../optimlib
+node_modules/.bin/prose coverage "$project"
+node_modules/.bin/prose coverage --json "$project" > coverage.json
+```
+
+The report counts direct uses of imported definitions in Paper statements, not mentions in proofs. An entry only counts as rendered if its words reach the final paragraph. Two uses in one theorem can improve two phrases, but they count as **one affected statement** when ranking candidates.
+
+1. Check `complete` and `errors` before using the results. Resolve checkout and version problems first. For example, an existing `Optimlib.BranchTree.Covers` entry at another revision needs review, not a duplicate phrase.
+2. Pick a definition from `candidates`, ranked by affected statements, then files and sites. `onboarding` lists candidates from packages that have no review baseline. Locations and rejection reasons are in `sites`. See the [report format and limits](packages/prose-cli/README.md#lexicon-coverage).
+3. Follow the maintenance steps below using the package, defining module and full name from the report. After review, rerun the checkout command on the same sources and dependencies. Compare site locations and actual articles. A potential improvement is not a guarantee that a particular phrase will render. Adding an entry must not change the proof or its completion mark.
+
 ### Maintain the Lexicon
 
 From the Prose root, run `npm run lexicon` to validate the committed data offline. Builds use the same validator and never refresh the review baseline. For a new entry:
@@ -156,6 +172,8 @@ root=$PWD
   "$root/packages/pi-lean-prose/tests/preview.test.ts" \
   "$root/packages/vscode-lean-prose/tests/preview.test.ts")
 ```
+
+To cross-check coverage in a prepared consumer with both reviewed pins, save the [Prime example](docs/prd/lexicon.md#reader-experience) and the [two-library example](packages/prose/tests/fixtures/Lexicon.lean) as separate files in that project. Run `prose coverage --json Example.lean` and `prose Example.lean` on each from the project root, substituting its filename. The Prime example has five uses in four statements. In the second example, the named theorems and `#check` commands account for nine Mathlib and four Optimlib uses. Check the positive `example` separately. The use inside negation is nested and does not count. A different verified Optimlib revision must not disable compatible Mathlib readings.
 
 ## Reading a mathematical article
 
@@ -245,9 +263,22 @@ Only `prose --lean` uses this extractor in the CLI. Live previews do not use it.
 ### Offline file options
 
 Use only trusted files in prepared projects. After authorization and path
-checks, `prose --lean`, the replay inventory and the Lean pilot look up
-settings in the Lake project that owns the file, including for dependencies. With
-`ABSOLUTE` set to the full source path, the lookup is:
+checks, `prose coverage` asks Lake for the saved file's setup, including the
+artifacts for its actual imports. With `ABSOLUTE` set to the full source path:
+
+```sh
+lake --no-build --no-cache setup-file "$ABSOLUTE"
+```
+
+Coverage checks this result and the saved file’s identity before starting
+the document. A change during setup invalidates the scan. The worker uses
+the same setup without running Lake again. If `LAKE` is set, it must match
+the absolute path of `lake` on `PATH`. Coverage checks the loaded modules
+against the recorded builds, including local path dependencies. See the
+[CLI guide](packages/prose-cli/README.md#lexicon-coverage) for supported layouts.
+
+`prose --lean`, the replay inventory and the Lean pilot look up settings in
+the Lake project that owns the file, including for dependencies:
 
 ```sh
 lake --no-build --no-cache setup-file "$ABSOLUTE" '{"imports":[],"isModule":false}'
